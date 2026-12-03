@@ -181,17 +181,17 @@ defmodule ConfluencePhxMirror.MixProject do
       # Every environment but `:desktop`. The library's Makefile has no Windows
       # branch at all — no `-shared`, and it names the result `.so` — so it cannot
       # build on the platform the tool must ship for, and its newest release
-      # (4.1.3) is the same. Nothing in the tool hashes or checks a token: it has
+      # (5.0.0) is the same. Nothing in the tool hashes or checks a token: it has
       # one local reader, no sign-in, and no API clients. `Accounts.TokenHash`
       # decides what a build without a hasher can do, in one place.
-      {:argon2_elixir, "~> 4.1", only: [:dev, :test, :prod]},
+      {:argon2_elixir, "~> 5.0", only: [:dev, :test, :prod]},
       {:req, "~> 0.5"},
       {:floki, "~> 0.38"},
       # Converted page bodies, for the MCP server and its repeated reads of one
       # page. Entries are keyed by content, so a sync that changes a body
       # simply misses rather than needs invalidating.
       {:cachex, "~> 4.1"},
-      {:hammer, "~> 7.5"},
+      {:hammer, "~> 7.6"},
       {:oban, "~> 2.20"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},
@@ -209,12 +209,12 @@ defmodule ConfluencePhxMirror.MixProject do
       # A Credo plugin for the contracts LiveView otherwise only enforces at run
       # time: a `phx-click` no `handle_event/3` answers, an assign a template
       # reads before `mount/3` sets it, a stream loop whose parent has no
-      # `phx-update`. It is 0.2.x from one maintainer and says so itself, so it
+      # `phx-update`. It is a 0.x from one maintainer and says so itself, so it
       # is *not* wired into `mix lint` — nothing here may turn a red build on a
       # plugin that changes shape between patch releases. `mix soundcheck` runs
       # it on demand; a finding is only worth acting on once the code has been
       # read.
-      {:soundcheck, "~> 0.2.1", only: [:dev, :test], runtime: false},
+      {:soundcheck, "~> 0.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.38", only: :dev, runtime: false}
     ]
   end
