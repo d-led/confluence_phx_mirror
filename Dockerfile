@@ -27,10 +27,10 @@
 # bookworm: the same image scans with one CRITICAL and 59 HIGH findings on
 # bookworm and none of either on trixie, all of them unfixed either way.
 
-ARG ELIXIR_VERSION=1.20.4
-ARG OTP_VERSION=29.1.2
+ARG ELIXIR_VERSION=1.20.5
+ARG OTP_VERSION=29.1.3
 ARG DEBIAN_VERSION=trixie-20261020-slim
-ARG NODE_VERSION=24.22.1-trixie-slim
+ARG NODE_VERSION=26-slim
 
 ARG BUILDER_IMAGE="docker.io/hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="docker.io/debian:${DEBIAN_VERSION}"
