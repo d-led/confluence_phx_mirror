@@ -1,25 +1,14 @@
 defmodule ConfluencePhxMirrorWeb.Router do
   use ConfluencePhxMirrorWeb, :router
 
-  alias ConfluencePhxMirror.Sync.Embeds
+  alias ConfluencePhxMirrorWeb.ContentSecurityPolicy
   alias ConfluencePhxMirrorWeb.LiveUserAuth
   alias ConfluencePhxMirrorWeb.Plugs
 
-  # One policy for every HTML surface the application serves. Scripts may only
-  # come from the mirror itself (LiveView is bundled into assets/js/app.js);
-  # styles stay inline-friendly because Confluence's HTML carries style
-  # attributes and the palette is emitted per request.
-  #
-  # `frame-src` is built per request from `Sync.Embeds`: the hosts an operator
-  # allowed a widget connector to embed, and nothing else. Built here rather
-  # than written down twice, so the renderer that writes a frame and the policy
-  # that permits it cannot drift apart — a host nobody named is not framed by
-  # the renderer, and a frame it did write is never blocked.
+  # One policy for every HTML surface the application serves; what it allows
+  # and why is `ContentSecurityPolicy`'s to say.
   defp secure_browser_headers do
-    %{
-      "content-security-policy" =>
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src #{Enum.join(["'self'" | Embeds.frame_src()], " ")}; frame-ancestors 'none'"
-    }
+    %{"content-security-policy" => ContentSecurityPolicy.policy()}
   end
 
   # sobelow_skip ["Config.Headers"]

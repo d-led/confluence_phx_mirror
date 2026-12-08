@@ -113,6 +113,21 @@ defmodule ConfluencePhxMirrorWeb.OAuthTest do
       assert html =~ "_csrf_token"
     end
 
+    test "the consent page lets the approve button reach the client's callback", %{conn: conn} do
+      reader = user_fixture(%{email: "consent-policy@example.com"})
+      client = register(conn)
+
+      [policy] =
+        conn
+        |> signed_in(reader)
+        |> get(authorize_path(client["client_id"]))
+        |> get_resp_header("content-security-policy")
+
+      # The answer to the form is a redirect to the client's callback, and the
+      # browser checks `form-action` on that redirect as well as on the POST.
+      assert policy =~ "form-action 'self' http://127.0.0.1:33418;"
+    end
+
     test "approving redirects back with a code", %{conn: conn} do
       reader = user_fixture(%{email: "approve@example.com"})
       client = register(conn)

@@ -168,6 +168,7 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
     [policy] = get_resp_header(conn, "content-security-policy")
     assert policy =~ "script-src 'self'"
     assert policy =~ "connect-src 'self' ws: wss:"
+    assert policy =~ "form-action 'self';"
     assert policy =~ "frame-ancestors 'none'"
     refute policy =~ "'unsafe-eval'"
   end

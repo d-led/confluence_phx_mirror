@@ -17,6 +17,7 @@ defmodule ConfluencePhxMirrorWeb.OAuthController do
   use ConfluencePhxMirrorWeb, :controller
 
   alias ConfluencePhxMirror.OAuth
+  alias ConfluencePhxMirrorWeb.ContentSecurityPolicy
 
   # Everything the consent form has to hand back unchanged, so the approval is
   # about exactly the request the client made.
@@ -55,7 +56,9 @@ defmodule ConfluencePhxMirrorWeb.OAuthController do
   def authorize(conn, params) do
     with :ok <- signed_in(conn),
          {:ok, request} <- authorize_request(params) do
-      render(conn, :authorize,
+      conn
+      |> allow_the_callback(request["redirect_uri"])
+      |> render(:authorize,
         form: Phoenix.Component.to_form(%{}),
         client_name: request["client_name"],
         email: conn.assigns.current_user.email,
@@ -125,6 +128,24 @@ defmodule ConfluencePhxMirrorWeb.OAuthController do
   defp pkce(_params), do: invalid("PKCE with `code_challenge_method=S256` is required.")
 
   defp invalid(message), do: {:error, :invalid_request, message}
+
+  # The approval is a form submission whose *answer* is a redirect to the
+  # client's callback — a different origin. The browser checks `form-action`
+  # on the redirect too, so under the page's `form-action 'self'` it drops the
+  # redirect that hands the code over and reports the violation against this
+  # route, which reads as if the form itself had been refused. The consent
+  # page therefore names the one origin its form may reach, and that is the
+  # callback the client registered: `authorize_request/1` has already checked
+  # it against the client, so nothing here is user-controlled.
+  defp allow_the_callback(conn, redirect_uri) do
+    origins = ["'self'", origin(redirect_uri)]
+    put_resp_header(conn, "content-security-policy", ContentSecurityPolicy.policy(origins))
+  end
+
+  defp origin(uri) do
+    uri = URI.parse(uri)
+    URI.to_string(%URI{scheme: uri.scheme, host: uri.host, port: uri.port})
+  end
 
   # ---------------------------------------------------------------------------
   # Results
