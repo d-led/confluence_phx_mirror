@@ -159,7 +159,10 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   #     Confluence" does not say which one the fields belong to.
   # 52: a deck is kept as a page of the mirror and the still's title links there,
   #     instead of sending a reader to a product they may have no licence for.
-  def revision, do: 52
+  # 53: a file a Data Center body names by its page's title
+  #     (`/download/attachments/embedded-page/…`) is the mirror's own file, so a
+  #     DC mirror's pictures are served here instead of from the site.
+  def revision, do: 53
 
   @type context :: %{
           optional(:page) => ConfluencePhxMirror.Mirror.Page.t(),
@@ -169,6 +172,8 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
           optional(:pages) => %{integer() => page_ref()},
           optional(:attachments) => %{{integer(), String.t()} => attachment_ref()},
           optional(:attachment_lookup) => (integer(), String.t() -> attachment_ref() | nil),
+          optional(:attachment_title_lookup) => (String.t(), String.t(), String.t() ->
+                                                   attachment_ref() | nil),
           optional(:space_lookup) => (String.t() -> ConfluencePhxMirror.Mirror.Space.t() | nil),
           optional(:person_lookup) => (String.t() -> map() | nil)
         }
@@ -1373,14 +1378,31 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   # mistaken for one another, and the mirror still serves both under the page
   # they belong to.
   defp attachment_link({owner_id, filename}, href, context) do
-    case find_attachment(owner_id, filename, context) do
-      %{confluence_id: attachment_id, page_confluence_id: page_id, space_key: space_key} ->
-        {:attachment, URLs.attachment_path(space_key, page_id, attachment_id, filename)}
-
-      _ ->
-        {:external, absolutise(href, context)}
-    end
+    resolve_attachment(find_attachment(owner_id, filename, context), filename, href, context)
   end
+
+  # DC names the owner of a file by title rather than by id, so the middle of the
+  # path says nothing about which page the file belongs to; the mirror is asked.
+  defp attachment_link({:embedded_page, space_key, title, filename}, href, context) do
+    resolve_attachment(
+      attachment_on_page(space_key, title, filename, context),
+      filename,
+      href,
+      context
+    )
+  end
+
+  defp resolve_attachment(
+         %{confluence_id: attachment_id, page_confluence_id: page_id, space_key: space_key},
+         filename,
+         _href,
+         _context
+       ) do
+    {:attachment, URLs.attachment_path(space_key, page_id, attachment_id, filename)}
+  end
+
+  defp resolve_attachment(_missing, _filename, href, context),
+    do: {:external, absolutise(href, context)}
 
   # The page's own files are already in the context. One it does not own is
   # asked of the mirror, because a download URL names the owner and a link to
@@ -1394,6 +1416,17 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   defp ask_mirror(owner_id, filename, context) do
     case Map.get(context, :attachment_lookup) do
       lookup when is_function(lookup, 2) -> lookup.(owner_id, filename)
+      _ -> nil
+    end
+  end
+
+  # A file named by its page's title is a file the page may not own: DC writes
+  # `embedded-page` for every reference it renders, a file on another page's
+  # body included. The mirror answers, and a title it does not hold leaves the
+  # address to the site it came from.
+  defp attachment_on_page(space_key, title, filename, context) do
+    case Map.get(context, :attachment_title_lookup) do
+      lookup when is_function(lookup, 3) -> lookup.(space_key, title, filename)
       _ -> nil
     end
   end
@@ -1413,8 +1446,25 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
     end)
   end
 
+  # DC renders a reference to a file as
+  # `/download/attachments/embedded-page/<space key>/<page title>/<file>`: the
+  # owner is named, not numbered, and the page it names may be another one.
+  @embedded_page_href ~r{/download/(?:thumbnails|attachments)/embedded-page/([^/?#]+)/([^/?#]+)/([^?#]+)}
+
   @doc false
-  def attachment_from_path(href) do
+  def attachment_from_path(href) when is_binary(href) do
+    case Regex.run(@embedded_page_href, href) do
+      [_, space_key, title, filename | _] ->
+        {:embedded_page, URI.decode(space_key), URI.decode(title), URI.decode(filename)}
+
+      _by_id ->
+        attachment_by_id_from_path(href)
+    end
+  end
+
+  def attachment_from_path(_absent), do: nil
+
+  defp attachment_by_id_from_path(href) do
     patterns = [
       ~r{/download/(?:thumbnails|attachments)/(\d+)/([^?#]+)},
       ~r{/download/attachments/(\d+)/([^?#]+)}

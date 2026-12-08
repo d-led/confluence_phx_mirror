@@ -405,6 +405,42 @@ defmodule ConfluencePhxMirror.Sync.RendererTest do
       assert Renderer.render(html, context()).html =~
                ~s(src="https://dled.atlassian.net/wiki/download/attachments/300/diagram.svg")
     end
+
+    # DC renders a reference to a file as `embedded-page/<space>/<page title>/
+    # <file>`: the owner is named, not numbered, and the title may be another
+    # page's. Read as an id it resolves to nothing, and every picture in a Data
+    # Center mirror is fetched from the site the mirror was built to spare.
+    test "a Data Center body names its file by page title, and the mirror answers" do
+      html =
+        ~s{<img src="http://dc.example.test/download/attachments/embedded-page/ds/Lay%20out%20your%20page%20(step%206%20of%209)/step06-image01.png?api=v2" />}
+
+      titled =
+        context(%{
+          attachment_title_lookup: fn
+            "ds", "Lay out your page (step 6 of 9)", filename ->
+              %{
+                confluence_id: 9003,
+                page_confluence_id: 131_089,
+                space_key: "DS",
+                filename: filename
+              }
+
+            _space, _title, _filename ->
+              nil
+          end
+        })
+
+      assert Renderer.render(html, titled).html =~
+               ~s(src="/attachments/DS/131089/9003/step06-image01.png")
+    end
+
+    test "and a Data Center file the mirror does not hold stays at the site" do
+      html =
+        ~s{<img src="http://dc.example.test/download/attachments/embedded-page/ds/Elsewhere/gone.png" />}
+
+      assert Renderer.render(html, context()).html =~
+               ~s(src="http://dc.example.test/download/attachments/embedded-page/ds/Elsewhere/gone.png")
+    end
   end
 
   describe "external links" do

@@ -3014,6 +3014,26 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   @doc """
+  The attachment a Data Center body names by its page's title.
+
+  DC renders a reference to a file as
+  `/download/attachments/embedded-page/<space key>/<page title>/<file>`, naming
+  the page rather than numbering it — and it names another page just as readily
+  when the page embeds one. Resolving the title here keeps the picture inside the
+  mirror instead of leaving the reader's browser to fetch it from the site.
+
+  A page or a file the mirror does not hold answers `nil`, which the renderer
+  reads as "this one is the site's".
+  """
+  @spec attachment_ref_on_page(String.t(), String.t(), String.t()) :: map() | nil
+  def attachment_ref_on_page(space_key, title, filename) do
+    case find_page_by_title(space_key, title) do
+      {:ok, page} -> attachment_ref(page.confluence_id, filename)
+      {:error, :not_found} -> nil
+    end
+  end
+
+  @doc """
   Live pages whose body names a Confluence download path.
 
   A page that links a file it does not own can be rendered before the owner's

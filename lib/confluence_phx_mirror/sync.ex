@@ -2304,6 +2304,7 @@ defmodule ConfluencePhxMirror.Sync do
       pages: index,
       attachments: attachment_map,
       attachment_lookup: &Mirror.attachment_ref/2,
+      attachment_title_lookup: &Mirror.attachment_ref_on_page/3,
       space_lookup: &Mirror.get_space_by_key/1,
       person_lookup: &Mirror.find_author/1,
       storage: dto.body.storage
@@ -2460,7 +2461,8 @@ defmodule ConfluencePhxMirror.Sync do
           space_key: page.space.key,
           base_url: base_url,
           attachments: %{},
-          attachment_lookup: &Mirror.attachment_ref/2
+          attachment_lookup: &Mirror.attachment_ref/2,
+          attachment_title_lookup: &Mirror.attachment_ref_on_page/3
         }
 
         html = Renderer.relink_attachments(page.body_export, context)
