@@ -140,7 +140,11 @@
     a page states outright (`#c0392b` on a highlight) alone.
   */
   --ds-text: var(--color-base-content);
-  --ds-text-subtle: color-mix(in oklab, var(--color-base-content) 70%, transparent);
+  --ds-text-subtle: color-mix(
+    in oklab,
+    var(--color-base-content) 70%,
+    transparent
+  );
   --ds-link: var(--color-primary);
   --ds-link-pressed: var(--color-primary);
   --ds-heading: var(--color-base-content);

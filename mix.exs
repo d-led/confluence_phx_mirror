@@ -170,7 +170,7 @@ defmodule ConfluencePhxMirror.MixProject do
        depth: 1},
       {:daisyui,
        github: "saadeghi/daisyui",
-       tag: "v5.8.1",
+       tag: "v5.8.3",
        sparse: "packages/bundle",
        app: false,
        compile: false,
@@ -199,7 +199,7 @@ defmodule ConfluencePhxMirror.MixProject do
       # there is no Markdown one, and Markdown reads fine as itself.
       {:makeup, "~> 1.2"},
       {:makeup_elixir, "~> 1.0"},
-      {:makeup_html, "~> 0.1"},
+      {:makeup_html, "~> 1.0"},
       # Erlang docs are what most of a Data Center dependency's manual is written
       # in; without this lexer they are shown as uncoloured code.
       {:makeup_erlang, "~> 1.1"},
