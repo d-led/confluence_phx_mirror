@@ -53,13 +53,34 @@ end
 # `CM_ATL_TOKEN`) means the real thing — a deployment that has them should not
 # silently mirror fixtures — and otherwise the demo snapshot keeps the app
 # usable.
+# --- Edition ----------------------------------------------------------------
+#
+# `CM_CONFLUENCE_EDITION` says what kind of Confluence the site is: `cloud`
+# (the default) or `data_center`. It picks the *client*, not a code path inside
+# one: each edition has its own module for URLs, credentials and paging, so a
+# DC configuration cannot reach Cloud's transport and vice versa.
+edition =
+  case System.get_env("CM_CONFLUENCE_EDITION", "cloud") |> String.downcase() do
+    "data_center" -> :data_center
+    "dc" -> :data_center
+    _cloud -> :cloud
+  end
+
+config :confluence_phx_mirror, :edition, edition
+
+live_source =
+  case edition do
+    :data_center -> ConfluencePhxMirror.Confluence.DcHttpSource
+    :cloud -> ConfluencePhxMirror.Confluence.HttpSource
+  end
+
 source =
   case {System.get_env("CM_SOURCE"), config_env()} do
     {"http", _env} ->
-      ConfluencePhxMirror.Confluence.HttpSource
+      live_source
 
     {"live", _env} ->
-      ConfluencePhxMirror.Confluence.HttpSource
+      live_source
 
     {"demo", _env} ->
       ConfluencePhxMirror.Confluence.DemoSource
@@ -73,14 +94,54 @@ source =
       ConfluencePhxMirror.Confluence.DemoSource
 
     {_unset, _env} ->
-      default_source.({
-        System.get_env("CM_CONFLUENCE_SITE"),
-        System.get_env("CM_ATL_EMAIL"),
-        System.get_env("CM_ATL_TOKEN")
-      })
+      case default_source.({
+             System.get_env("CM_CONFLUENCE_SITE"),
+             System.get_env("CM_ATL_EMAIL"),
+             System.get_env("CM_ATL_TOKEN")
+           }) do
+        ConfluencePhxMirror.Confluence.HttpSource -> live_source
+        other -> other
+      end
   end
 
 config :confluence_phx_mirror, :source, source
+
+# The Data Center client keeps its own settings: the same site and token
+# variables a Cloud deployment uses, plus optional Basic credentials for an
+# instance that has Basic enabled. A token wins over Basic when both are set.
+dc_settings =
+  Application.get_env(
+    :confluence_phx_mirror,
+    ConfluencePhxMirror.Confluence.DcHttpSource,
+    []
+  )
+
+config :confluence_phx_mirror,
+       ConfluencePhxMirror.Confluence.DcHttpSource,
+       Keyword.merge(dc_settings,
+         base_url: System.get_env("CM_CONFLUENCE_SITE"),
+         # A DC deployment names its own token first, so a Cloud token sitting in
+         # the operator's environment cannot be sent to a Data Center host.
+         api_token: System.get_env("CM_DC_TOKEN") || System.get_env("CM_ATL_TOKEN"),
+         username: System.get_env("CM_DC_USERNAME"),
+         password: System.get_env("CM_DC_PASSWORD"),
+         page_size:
+           String.to_integer(
+             System.get_env("CM_HTTP_PAGE_SIZE") ||
+               Integer.to_string(Keyword.get(dc_settings, :page_size, 50))
+           ),
+         retries:
+           String.to_integer(
+             System.get_env("CM_HTTP_RETRIES") ||
+               Integer.to_string(Keyword.get(dc_settings, :retries, 3))
+           ),
+         spaces:
+           case System.get_env("CM_SPACES") do
+             nil -> Keyword.get(dc_settings, :spaces, :all)
+             "" -> :all
+             keys -> keys |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+           end
+       )
 
 # --- Generated content -------------------------------------------------------
 #

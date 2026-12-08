@@ -112,8 +112,11 @@ together or not at all, so a save that reports an error changed nothing.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `CM_SOURCE` | see below | `demo`, `http` or `synthetic` |
-| `CM_CONFLUENCE_SITE` | – | `https://acme.atlassian.net` (with or without `/wiki`) |
-| `CM_ATL_EMAIL` / `CM_ATL_TOKEN` | – | API credentials |
+| `CM_CONFLUENCE_EDITION` | `cloud` | `cloud` or `data_center`. It selects the **client**: Cloud keeps `Confluence.HttpSource` (`/wiki/rest/api`, API token or bearer), Data Center gets `Confluence.DcHttpSource` (`/rest/api` under whatever context path `CM_CONFLUENCE_SITE` names, bearer PAT first, groups by name, DC pagination). Neither module is reachable from the other's configuration |
+| `CM_CONFLUENCE_SITE` | – | `https://acme.atlassian.net` (with or without `/wiki`) on Cloud; on Data Center the install's own URL, context path included, e.g. `https://wiki.example.com/confluence` |
+| `CM_ATL_EMAIL` / `CM_ATL_TOKEN` | – | Cloud API credentials (Basic when both are set, bearer otherwise) |
+| `CM_DC_TOKEN` | – | Data Center personal access token, sent as `Authorization: Bearer`. Falls back to `CM_ATL_TOKEN`; naming it separately keeps a Cloud token in the environment from being sent to a DC host |
+| `CM_DC_USERNAME` / `CM_DC_PASSWORD` | – | Data Center Basic credentials, for an instance that has Basic enabled. A token wins when both are configured |
 | `CM_SYNTHETIC_SPACES` / `CM_SYNTHETIC_PAGES` | `10` / `100` | generated spaces, and pages per space, when `CM_SOURCE=synthetic` |
 | `CM_SYNTHETIC_BRANCHING` | `10` | children per page in the generated tree |
 | `CM_SPACES` | all | comma-separated space keys: naming any makes them the whitelist, and a snapshot then trashes every mirrored space the listing does not contain (see [pulling content](site-admin-guide.md#pulling-content)). `sync.spaces` adds to this list at runtime |

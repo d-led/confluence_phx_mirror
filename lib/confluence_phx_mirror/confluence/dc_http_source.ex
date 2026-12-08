@@ -1,0 +1,742 @@
+defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
+  @moduledoc """
+  Reads content from a Confluence **Data Center** site over its REST API.
+
+  This is a separate client on purpose, not a mode of `HttpSource`. A Data
+  Center install differs in things a shared implementation would have to guess
+  at, and a guess is what breaks the other edition:
+
+    * **where the REST root is.** Cloud serves its wiki under `/wiki`; a DC
+      install is served from whatever context path it was deployed at — the
+      root, or `/confluence`. Here the base URL *is* the install's URL and
+      `/rest/api` is appended to it. Nothing is inferred from the host name.
+    * **how credentials are sent.** DC's production door is a personal access
+      token (bearer). Basic is only used when a username *and* password are
+      configured, because DC 10 blocks Basic by default.
+    * **how a list pages.** DC answers `start`/`limit` and its `_links.next` is
+      an absolute URL built from the server's own base URL, which behind a
+      reverse proxy can point somewhere this process cannot reach. Paging is
+      therefore done with offsets when the site allows it.
+    * **how people and groups are named.** DC has `username`/`userKey` (no
+      `accountId`), publishes groups without ids, and still serves
+      `/group/{name}/member`, the route Cloud removed.
+
+  The parsing of *content* is shared with `HttpSource` (`parse_page/2`,
+  `parse_comment/2`, `parse_restrictions/1`, …): a page is a page on both
+  editions, and the mirror's ingestion must not fork with the client.
+
+  Configuration (`config :confluence_phx_mirror, DcHttpSource`, or environment):
+
+    * `:base_url` – the install's URL, e.g. `http://localhost:8090` or
+      `https://wiki.example.com/confluence` (`CM_CONFLUENCE_SITE`)
+    * `:api_token` – a personal access token, sent as `Authorization: Bearer`
+      (`CM_ATL_TOKEN`)
+    * `:username` + `:password` – optional Basic credentials, for an instance
+      that has Basic enabled and no token (`CM_DC_USERNAME`, `CM_DC_PASSWORD`)
+    * `:spaces`, `:page_size`, `:requests_per_second`, `:burst`, `:retries` as
+      for the Cloud client (`CM_SPACES`, `CM_HTTP_PAGE_SIZE`, …)
+  """
+
+  @behaviour ConfluencePhxMirror.Confluence.Source
+
+  alias ConfluencePhxMirror.Confluence.{HttpSource, RateLimiter, SafeURL, Traffic}
+  alias ConfluencePhxMirror.Settings
+  alias ConfluencePhxMirror.Sync.Log
+  alias ConfluencePhxMirror.Sync.SpaceScope
+
+  @page_expand "body.storage,body.export_view,version,ancestors,metadata.labels,space,history"
+  @anonymous_expand "body.anonymous_export_view"
+  @comment_expand "body.storage,body.export_view,version,history"
+  @page_types ["page", "blogpost"]
+  @max_retry_after_ms 60_000
+
+  defp page_limit, do: Settings.confluence_page_size()
+  defp max_attempts, do: config()[:retries] || 3
+  defp retry_backoff_ms, do: config()[:retry_backoff_ms] || 250
+
+  # ---------------------------------------------------------------------------
+  # Source behaviour
+  # ---------------------------------------------------------------------------
+
+  @impl true
+  def name, do: "confluence-dc-http"
+
+  @impl true
+  def kind, do: :live
+
+  @impl true
+  def web_url, do: (config()[:base_url] || "") |> String.trim_trailing("/")
+
+  @impl true
+  def spaces(_opts) do
+    with {:ok, results} <-
+           paginate_json("/space", %{
+             "limit" => page_limit(),
+             "expand" => "description.plain,homepage,icon,metadata.labels"
+           }) do
+      {:ok, Enum.map(results, &HttpSource.parse_space/1)}
+    end
+  end
+
+  # DC filters on one `type` at a time as well, so the two listings stay two.
+  @impl true
+  def pages(space_key, opts) do
+    with {:ok, pages} <- paginate_json("/content", content_params(space_key, "page", opts)),
+         {:ok, posts} <- paginate_json("/content", content_params(space_key, "blogpost", opts)) do
+      {:ok, Enum.map(pages ++ posts, &HttpSource.parse_page(&1, space_key))}
+    end
+  end
+
+  defp content_params(space_key, type, opts) do
+    %{
+      "spaceKey" => space_key,
+      "type" => type,
+      "status" => "current",
+      "limit" => page_limit(),
+      "expand" => page_expand(opts)
+    }
+  end
+
+  defp page_expand(opts) do
+    if Keyword.get(opts, :anonymous_body?, false),
+      do: @page_expand <> "," <> @anonymous_expand,
+      else: @page_expand
+  end
+
+  @impl true
+  def page_ids(space_key, _opts) do
+    with {:ok, pages} <- paginate_json("/content", ids_params(space_key, "page")),
+         {:ok, posts} <- paginate_json("/content", ids_params(space_key, "blogpost")) do
+      {:ok,
+       %{
+         page: Enum.map(pages, &parse_id(&1["id"])),
+         blogpost: Enum.map(posts, &parse_id(&1["id"]))
+       }}
+    end
+  end
+
+  defp ids_params(space_key, type) do
+    %{"spaceKey" => space_key, "type" => type, "status" => "current", "limit" => page_limit()}
+  end
+
+  @impl true
+  def counts(space_key, _opts) do
+    with {:ok, pages} <- total_of(space_key, "page"),
+         {:ok, posts} <- total_of(space_key, "blogpost") do
+      {:ok, %{page: pages, blogpost: posts}}
+    end
+  end
+
+  defp total_of(space_key, type) do
+    cql = ~s(space="#{space_key |> to_string() |> String.replace("\"", "")}" and type=#{type})
+
+    with {:ok, body} <- request_json("/content/search", %{"cql" => cql, "limit" => 1}) do
+      case body["totalSize"] do
+        total when is_integer(total) -> {:ok, total}
+        _no_total -> {:error, :no_total}
+      end
+    end
+  end
+
+  @impl true
+  def page(confluence_id, _opts) do
+    path = "/content/#{confluence_id}"
+
+    with {:ok, body} <- request_json(path, %{"expand" => page_expand(anonymous_body?: true)}) do
+      {:ok, HttpSource.parse_page(body, space_key_of(body))}
+    end
+  end
+
+  @impl true
+  def comments(confluence_id, _opts) do
+    path = "/content/#{confluence_id}/child/comment"
+
+    with {:ok, results} <- paginate_json(path, %{"limit" => 100, "expand" => @comment_expand}),
+         comments = Enum.map(results, &HttpSource.parse_comment(&1, confluence_id)),
+         {:ok, files} <- comment_attachments(comments, confluence_id) do
+      {:ok, Enum.map(comments, &Map.put(&1, :attachments, Map.get(files, &1.id, [])))}
+    end
+  end
+
+  @impl true
+  def attachments(confluence_id, _opts) do
+    path = "/content/#{confluence_id}/child/attachment"
+
+    with {:ok, results} <- paginate_json(path, %{"limit" => 100, "expand" => "version,metadata"}) do
+      {:ok, Enum.map(results, &parse_attachment(&1, confluence_id))}
+    end
+  end
+
+  @impl true
+  def restrictions(confluence_id, _opts) do
+    with {:ok, body} <-
+           request_json("/content/#{confluence_id}/restriction/byOperation/read", %{}) do
+      {:ok, HttpSource.parse_restrictions(body)}
+    end
+  end
+
+  @impl true
+  def attachment_data(attachment, _opts) do
+    with {:ok, url} <- download_url(attachment.download_url) do
+      fetch_bytes(url, & &1.body)
+    end
+  end
+
+  @impl true
+  def space_icon(%{path: path}, _opts) when is_binary(path) do
+    with {:ok, url} <- download_url(path) do
+      fetch_bytes(url, fn response ->
+        %{body: response.body, media_type: media_type(response)}
+      end)
+    end
+  end
+
+  # DC answers the *same* grant records on the space itself (`?expand=permissions`)
+  # and on `/space/{key}/permissions`. Both are flat: one row per operation and
+  # subject, where the subject carries `name` for a group, `userKey`/`username`
+  # for a person, and nothing for anonymous access.
+  @impl true
+  def space_permissions(space_key, _opts) when is_binary(space_key) and space_key != "" do
+    path = "/space/#{URI.encode_www_form(space_key)}"
+
+    case request_json(path, %{"expand" => "permissions"}) do
+      {:ok, body} ->
+        {:ok, parse_space_permissions(body)}
+
+      {:error, :not_found} ->
+        # An older build may not expand permissions on the space; the explicit
+        # resource is the documented route, and answers with the same records.
+        with {:ok, rows} <- request_json("#{path}/permissions", %{}) do
+          {:ok, parse_space_permissions(rows)}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  The `read` grants in a Data Center permissions answer.
+
+  Two envelopes carry them: the space record's `permissions: {data: [...]}` and
+  the bare array from `/space/{key}/permissions`. A subject is a group name, a
+  person's `userKey`/`username`, or anonymous.
+  """
+  def parse_space_permissions(%{"permissions" => %{"data" => rows}})
+      when is_list(rows),
+      do: rows |> Enum.flat_map(&read_grant/1) |> Enum.uniq()
+
+  def parse_space_permissions(rows) when is_list(rows),
+    do: rows |> Enum.flat_map(&read_grant/1) |> Enum.uniq()
+
+  def parse_space_permissions(_no_permissions), do: []
+
+  defp read_grant(%{"operation" => %{"operationKey" => "read"}} = row),
+    do: grant_subjects(row["subject"])
+
+  defp read_grant(_other_operation), do: []
+
+  defp grant_subjects(%{"type" => "group", "name" => name}) when is_binary(name),
+    do: [subject("group", name |> String.trim() |> String.downcase())]
+
+  defp grant_subjects(%{"type" => "user"} = subject) do
+    for key <- [subject["userKey"], subject["username"]], present?(key), do: subject("user", key)
+  end
+
+  defp grant_subjects(%{"type" => "anonymous"}), do: [subject("anonymous", nil)]
+  defp grant_subjects(_unknown), do: []
+
+  defp subject(type, key), do: %{operation: "read", subject_type: type, subject_key: key}
+  defp present?(value), do: is_binary(value) and value != ""
+
+  # DC lists groups with a name and no id, and still serves the name-addressed
+  # member route that Cloud removed — so the name is what membership is keyed by.
+  @impl true
+  def groups(_opts) do
+    with {:ok, results} <- paginate_json("/group", %{"limit" => page_limit()}) do
+      {:ok, Enum.map(results, &%{name: &1["name"], id: &1["id"]})}
+    end
+  end
+
+  @impl true
+  def each_group_member_page(%{name: name}, _opts, sink) when is_binary(name) do
+    path = "/group/#{URI.encode_www_form(name)}/member"
+    page_members(path, %{"limit" => page_limit()}, sink, 0)
+  end
+
+  def each_group_member_page(%{name: name}, _opts, _sink), do: {:error, {:no_group_name, name}}
+
+  # A group whose id *is* published can be read that way too; DC builds without
+  # ids simply never take this clause.
+  def each_group_member_page(%{id: id}, _opts, sink) when is_binary(id) do
+    page_members("/group/#{URI.encode_www_form(id)}/member", %{"limit" => page_limit()}, sink, 0)
+  end
+
+  defp page_members(path, params, sink, count) do
+    with {:ok, body} <- request_json(path, params) do
+      members =
+        body |> Map.get("results", []) |> Enum.map(&parse_member/1) |> Enum.reject(&is_nil/1)
+
+      Enum.each(members, &sink.([&1]))
+
+      case get_in(body, ["_links", "next"]) do
+        next when is_binary(next) ->
+          page_members(next, %{}, sink, count + length(members))
+
+        _last_page ->
+          {:ok, count + length(members)}
+      end
+    end
+  end
+
+  # DC says `username` and `userKey`; the e-mail is present for an admin caller.
+  defp parse_member(member) do
+    %{
+      account_id: member["userKey"] || member["accountId"],
+      email: blank(member["email"]),
+      display_name: member["displayName"]
+    }
+  end
+
+  defp blank(""), do: nil
+  defp blank(value), do: value
+
+  @impl true
+  def groups_of_account(account_id, _opts) when is_binary(account_id) and account_id != "" do
+    params = %{"username" => account_id, "limit" => page_limit()}
+
+    with {:ok, results} <- paginate_json("/user/memberof", params) do
+      {:ok, results |> Enum.map(& &1["name"]) |> Enum.reject(&is_nil/1)}
+    end
+  end
+
+  @impl true
+  def user_status(account_id, _opts) when is_binary(account_id) and account_id != "" do
+    with {:ok, body} <-
+           request_json("/user?username=#{URI.encode_www_form(account_id)}", %{
+             "expand" => "status"
+           }) do
+      {:ok,
+       %{
+         account_status: body["status"],
+         email: body["email"],
+         display_name: body["displayName"]
+       }}
+    end
+  end
+
+  @impl true
+  def person(account_id, _opts) when is_binary(account_id) and account_id != "" do
+    with {:ok, body} <-
+           request_json("/user?username=#{URI.encode_www_form(account_id)}", %{}) do
+      {:ok, %{display_name: body["displayName"], avatar: picture(body)}}
+    end
+  end
+
+  # DC publishes the picture's own path (`/images/icons/profilepics/default.svg`
+  # or an uploaded file); there is no account-id avatar route to build.
+  defp picture(body) do
+    case get_in(body, ["profilePicture", "path"]) do
+      path when is_binary(path) and path != "" ->
+        with {:ok, url} <- download_url(path),
+             {:ok, image} <- fetch_bytes(url, fn r -> %{body: r.body, media_type: media_type(r)} end) do
+          image
+        else
+          _unavailable -> nil
+        end
+
+      _none ->
+        nil
+    end
+  end
+
+  @impl true
+  def changed_since(since, opts) do
+    cql = ~s[lastmodified >= "#{format_cql_time(since)}" and type in (page, blogpost)]
+    params = %{"cql" => cql, "limit" => page_limit(), "expand" => page_expand(opts)}
+
+    with {:ok, results} <- paginate_json("/content/search", params) do
+      allowed = SpaceScope.wanted()
+
+      pages =
+        results
+        |> Enum.map(&HttpSource.parse_page(&1, space_key_of(&1)))
+        |> Enum.filter(&SpaceScope.import?(allowed, &1.space_key))
+
+      {:ok, pages}
+    end
+  end
+
+  @impl true
+  def touched_since(since, _opts) do
+    params = %{"cql" => touched_cql(since), "limit" => page_limit(), "expand" => "container"}
+
+    with {:ok, results} <- paginate_json("/content/search", params) do
+      resolve_owners(results, %{
+        pages: [],
+        space_attachments: 0,
+        comments: comment_owners(results)
+      })
+    end
+  end
+
+  defp comment_owners(results) do
+    for %{"type" => "comment", "id" => id, "container" => %{"type" => type, "id" => page}} <-
+          results,
+        type in @page_types,
+        into: %{},
+        do: {to_string(id), parse_id(page)}
+  end
+
+  defp touched_cql(nil), do: "type in (comment, attachment)"
+
+  defp touched_cql(since) do
+    ~s[lastmodified >= "#{format_cql_time(since)}" and type in (comment, attachment)]
+  end
+
+  defp resolve_owners([], acc),
+    do: {:ok, %{acc | pages: acc.pages |> Enum.reverse() |> Enum.uniq()}}
+
+  defp resolve_owners([result | rest], acc) do
+    case HttpSource.owner_of(result) do
+      {:page, page_id} ->
+        resolve_owners(rest, %{acc | pages: [page_id | acc.pages]})
+
+      :space ->
+        resolve_owners(rest, %{acc | space_attachments: acc.space_attachments + 1})
+
+      {:comment, comment_id} ->
+        case Map.fetch(acc.comments, to_string(comment_id)) do
+          {:ok, page_id} -> resolve_owners(rest, %{acc | pages: [page_id | acc.pages]})
+          :error -> resolve_comment_owner(rest, acc, comment_id)
+        end
+
+      {:unexpected, type} ->
+        {:error, {:unexpected_container, type}}
+
+      :no_container ->
+        {:error, :no_container}
+    end
+  end
+
+  defp resolve_comment_owner(rest, acc, comment_id) do
+    case request_json("/content/#{comment_id}", %{"expand" => "container"}) do
+      {:ok, %{"container" => %{"type" => type, "id" => id}}} when type in @page_types ->
+        resolve_owners(rest, %{acc | pages: [parse_id(id) | acc.pages]})
+
+      {:ok, body} ->
+        {:error, {:comment_container, body["container"]}}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp comment_attachments([], _page_id), do: {:ok, %{}}
+
+  defp comment_attachments(comments, page_id) do
+    ids = Enum.map_join(comments, ", ", & &1.id)
+
+    params = %{
+      "cql" => "container in (#{ids}) and type = attachment",
+      "limit" => page_limit(),
+      "expand" => "container,version"
+    }
+
+    with {:ok, results} <- paginate_json("/content/search", params) do
+      {:ok, HttpSource.group_comment_files(results, page_id)}
+    end
+  end
+
+  defp parse_attachment(content, page_id) do
+    %{
+      id: to_string(content["id"]),
+      page_id: page_id,
+      filename: content["title"],
+      media_type: get_in(content, ["extensions", "mediaType"]) || "application/octet-stream",
+      byte_size: get_in(content, ["extensions", "fileSize"]),
+      version: get_in(content, ["version", "number"]) || 1,
+      download_url: content["_links"]["download"],
+      updated_at: parse_time(get_in(content, ["version", "when"]))
+    }
+  end
+
+  defp space_key_of(content) do
+    cond do
+      is_binary(get_in(content, ["space", "key"])) -> content["space"]["key"]
+      is_binary(get_in(content, ["_expandable", "space"])) -> Path.basename(content["_expandable"]["space"])
+      true -> nil
+    end
+  end
+
+  defp parse_id(nil), do: nil
+  defp parse_id(id) when is_integer(id), do: id
+  defp parse_id(id) when is_binary(id), do: String.to_integer(id)
+
+  defp parse_time(nil), do: nil
+
+  defp parse_time(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, datetime, _offset} -> datetime
+      _ -> nil
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # URLs
+  # ---------------------------------------------------------------------------
+
+  # The install's own URL plus `/rest/api`. `base_url` is configured whole —
+  # `http://host:8090` or `https://host/confluence` — so a context path is the
+  # operator's statement, not a guess made here.
+  defp api_base do
+    base = (config()[:base_url] || "") |> String.trim_trailing("/")
+
+    cond do
+      String.ends_with?(base, "/rest/api") -> base
+      base == "" -> "/rest/api"
+      true -> base <> "/rest/api"
+    end
+  end
+
+  defp build_url(path, params) do
+    path = String.replace_prefix(path, "/rest/api", "")
+
+    url =
+      if String.starts_with?(path, ["http://", "https://"]),
+        do: path,
+        else: api_base() <> path
+
+    url = if params == %{}, do: url, else: url <> "?" <> URI.encode_query(params)
+    SafeURL.resolve(url, config()[:base_url])
+  end
+
+  # Web links DC publishes are paths below the install root (`/display/KEY`,
+  # `/spaces/KEY/overview`), so they are resolved against `base_url` itself.
+  defp download_url(path) when is_binary(path) do
+    if String.starts_with?(path, "/rest/api"),
+      do: build_url(path, %{}),
+      else: SafeURL.resolve(path, config()[:base_url])
+  end
+
+  # ---------------------------------------------------------------------------
+  # HTTP
+  # ---------------------------------------------------------------------------
+
+  defp paginate_json(path, params), do: paginate(path, params, [])
+
+  defp paginate(path, params, acc) do
+    with {:ok, body} <- request_json(path, params) do
+      results = body["results"] || []
+      acc = acc ++ results
+
+      case get_in(body, ["_links", "next"]) do
+        next when is_binary(next) -> paginate(next, %{}, acc)
+        _ -> {:ok, acc}
+      end
+    end
+  end
+
+  defp request_json(path, params) do
+    with {:ok, url} <- build_url(path, params) do
+      attempt(url, 1)
+    end
+  end
+
+  # One call, one line in the sync log, one tick in `Traffic` — the same account
+  # the Cloud client keeps.
+  defp attempt(url, attempt) do
+    {:ok, waited_ms} = RateLimiter.acquire()
+    Traffic.throttled(waited_ms)
+
+    started = System.monotonic_time(:millisecond)
+
+    response =
+      Req.request(
+        [
+          method: :get,
+          url: url,
+          headers: credential_for(url),
+          receive_timeout: config()[:request_timeout_ms] || 30_000,
+          connect_options: [timeout: config()[:connect_timeout_ms] || 10_000],
+          redirect: false,
+          retry: false,
+          decode_body: false
+        ] ++ (config()[:req_options] || [])
+      )
+
+    elapsed = System.monotonic_time(:millisecond) - started
+
+    case response do
+      {:ok, %Req.Response{} = response} ->
+        settle(response, url, attempt, elapsed, waited_ms)
+
+      # `max_attempts/0` reads configuration, so it cannot sit in a guard.
+      {:error, reason} ->
+        if attempt < max_attempts() do
+          Process.sleep(retry_backoff_ms() * Integer.pow(2, attempt - 1))
+          attempt(url, attempt + 1)
+        else
+          Traffic.failed(:transport)
+
+          Log.add(:error, "GET #{url} transport error #{inspect(reason)}", %{
+            kind: :http,
+            url: url
+          })
+
+          {:error, {:transport, reason}}
+        end
+    end
+  end
+
+  defp settle(%Req.Response{status: status} = response, url, attempt, elapsed, waited_ms) do
+    bytes = if is_binary(response.body), do: byte_size(response.body), else: 0
+    Traffic.request(status, elapsed, bytes)
+
+    cond do
+      status in 200..299 ->
+        waited = if waited_ms > 0, do: " (waited #{waited_ms} ms)", else: ""
+
+        Log.add(:debug, "GET #{url} #{status} #{elapsed} ms#{waited}", %{
+          kind: :http,
+          url: url,
+          status: status
+        })
+
+        decode_json(response.body)
+
+      (status == 429 or status >= 500) and attempt < max_attempts() ->
+        Traffic.retry()
+        Process.sleep(retry_wait(attempt, response))
+        attempt(url, attempt + 1)
+
+      status == 401 ->
+        Traffic.failed(status)
+        {:error, {:unauthorized, body_snippet(response.body)}}
+
+      status == 403 ->
+        Traffic.failed(status)
+        {:error, {:forbidden, body_snippet(response.body)}}
+
+      status == 404 ->
+        Log.add(:debug, "GET #{url} 404", %{kind: :http, url: url, status: 404})
+        {:error, :not_found}
+
+      true ->
+        Traffic.failed(status)
+        {:error, {:http, status, body_snippet(response.body)}}
+    end
+  end
+
+  defp retry_wait(attempt, response) do
+    asked = retry_after_ms(Req.Response.get_header(response, "retry-after"))
+
+    if asked > @max_retry_after_ms do
+      # Too long for a request to sit still: report it and let the run reschedule,
+      # exactly as the Cloud client does.
+      retry_backoff_ms() * Integer.pow(2, attempt - 1)
+    else
+      max(retry_backoff_ms() * Integer.pow(2, attempt - 1), asked)
+    end
+  end
+
+  defp retry_after_ms([value | _rest]), do: retry_after_ms(value)
+  defp retry_after_ms(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {seconds, _} when seconds > 0 -> seconds * 1000
+      _not_a_number -> 0
+    end
+  end
+
+  defp retry_after_ms(_absent), do: 0
+
+  defp fetch_bytes(url, shape, attempt \\ 1) do
+    case Req.request(
+           [
+             method: :get,
+             url: url,
+             headers: credential_for(url),
+             receive_timeout: config()[:request_timeout_ms] || 30_000,
+             redirect: false,
+             retry: false,
+             decode_body: false
+           ] ++ (config()[:req_options] || [])
+         ) do
+      {:ok, %Req.Response{status: status} = response} when status in 200..299 ->
+        {:ok, shape.(response)}
+
+      {:ok, %Req.Response{status: status} = response} when status in [301, 302, 303, 307, 308] and attempt < 4 ->
+        with [location | _] <- List.wrap(response.headers["location"]),
+             target = url |> URI.merge(location) |> URI.to_string(),
+             true <- download_host?(target) do
+          fetch_bytes(target, shape, attempt + 1)
+        else
+          _ -> {:error, {:redirect_not_allowed, response.headers["location"]}}
+        end
+
+      {:ok, %Req.Response{status: status}} ->
+        {:error, {:http, status}}
+
+      {:error, reason} ->
+        {:error, {:transport, reason}}
+    end
+  end
+
+  defp download_host?(url) do
+    host = url |> URI.parse() |> Map.get(:host) || ""
+    site = config()[:base_url] |> URI.parse() |> Map.get(:host)
+    host == site
+  end
+
+  defp media_type(response) do
+    response.headers
+    |> Map.get("content-type", [])
+    |> List.wrap()
+    |> List.first()
+    |> case do
+      nil -> "application/octet-stream"
+      value -> value |> String.split(";") |> hd() |> String.trim()
+    end
+  end
+
+  defp decode_json(body) when is_binary(body) do
+    case JSON.decode(body) do
+      {:ok, decoded} -> {:ok, decoded}
+      {:error, _} -> {:error, :invalid_json}
+    end
+  end
+
+  defp decode_json(_empty), do: {:ok, %{}}
+
+  defp body_snippet(body) when is_binary(body), do: String.slice(body, 0, 200)
+  defp body_snippet(_), do: ""
+
+  # A personal access token is the production door on DC; Basic is only used when
+  # an operator configured a username and password (and the instance allows it).
+  defp credential_for(url) do
+    site = config()[:base_url] |> URI.parse() |> Map.get(:host)
+
+    if URI.parse(url) |> Map.get(:host) == site, do: auth_headers(), else: []
+  end
+
+  defp auth_headers do
+    config = config()
+
+    cond do
+      is_binary(config[:api_token]) and config[:api_token] != "" ->
+        [{"authorization", "Bearer " <> config[:api_token]}]
+
+      is_binary(config[:username]) and is_binary(config[:password]) ->
+        [{"authorization", "Basic " <> Base.encode64("#{config[:username]}:#{config[:password]}")}]
+
+      true ->
+        []
+    end
+  end
+
+  defp format_cql_time(%DateTime{} = time) do
+    time |> DateTime.truncate(:second) |> Calendar.strftime("%Y-%m-%d %H:%M")
+  end
+
+  defp config, do: Application.get_env(:confluence_phx_mirror, __MODULE__, [])
+end

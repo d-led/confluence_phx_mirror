@@ -76,15 +76,26 @@ and removing `admin` from `LIMITED`. The difference in the other direction is
 real: `bdmin` cannot read the `mirror-readers` page, and an account in neither
 group cannot read `LIMITED` at all.
 
+Verified on this instance: `bdmin` is in `confluence-users` and
+`mirror-restricted` only, is refused `/rest/api/admin/*` (403), is refused
+`/user/memberof` **even for its own username** — a non-admin credential cannot
+read memberships at all, so the sync credential must be an administrator — and
+gets **404** on the `mirror-readers` page where `admin` gets 200. That last one
+matters: on DC a page you may not read answers 404, not 403, so "404" never
+means "deleted".
+
 ## Pointing the mirror at it
 
+    export CM_SOURCE=http
+    export CM_CONFLUENCE_EDITION=data_center
     export CM_CONFLUENCE_SITE=http://localhost:8090
-    export CM_ATL_EMAIL=admin CM_ATL_TOKEN=admin    # Basic, this sandbox only
+    export CM_DC_USERNAME=admin CM_DC_PASSWORD=admin   # Basic, this sandbox only
     mix phx.server
 
-A real deployment authenticates with a personal access token or a JWT instead:
-leave `CM_ATL_EMAIL` unset and put the token in `CM_ATL_TOKEN` (the client then
-sends `Authorization: Bearer …`).
+`CM_CONFLUENCE_EDITION=data_center` selects `Confluence.DcHttpSource`; Cloud
+keeps its own client and is untouched by anything here. A real Data Center
+deployment uses `CM_DC_TOKEN` (a personal access token) instead of the Basic
+pair — a token wins when both are set.
 
 ## What this instance actually answered
 
