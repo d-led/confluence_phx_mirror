@@ -29,6 +29,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     site = escape(assigns[:site] || Settings.site() || Settings.suggested_site() || "")
     email = escape(assigns[:email] || Settings.email() || Settings.suggested_email() || "")
     folder = escape(assigns[:root] || Settings.root() || "")
+
     edition =
       Settings.edition(assigns[:edition] || Settings.suggested_edition() || Settings.edition())
 
