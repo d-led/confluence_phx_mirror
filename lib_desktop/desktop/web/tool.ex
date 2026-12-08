@@ -59,7 +59,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
       scope: conn.params["scope"],
       email: conn.params["email"],
       secret: conn.params["secret"],
-      root: conn.params["root"]
+      workspace: conn.params["workspace"]
     }
 
     # A first run has nothing to read, so it continues to the one thing left to
@@ -87,10 +87,39 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
             client_id: attrs.client_id,
             scope: attrs.scope,
             email: attrs.email,
-            root: attrs.root,
+            workspace: attrs.workspace,
             error: explain(reason)
           })
         )
+    end
+  end
+
+  # Another workspace: the catalogue is reopened on that folder, so the press
+  # lands on the mirror it just switched to — or on the connection form, for a
+  # folder that has never held a site.
+  post "/__tool/switch" do
+    case Settings.switch(conn.params["workspace"] || "") do
+      :ok ->
+        redirect_to(conn, if(Settings.configured?(), do: "/", else: "/__tool/setup"))
+
+      {:error, :unknown_workspace} ->
+        send_resp(
+          conn,
+          404,
+          Page.setup(%{error: "That workspace is not in the library any more."})
+        )
+    end
+  end
+
+  # The tidier layout, for a workspace that predates the library: the same files,
+  # renamed into a folder of their own, so a second site has somewhere to go.
+  post "/__tool/separate" do
+    case Settings.separate(conn.params["workspace"] || "") do
+      :ok ->
+        redirect_to(conn, "/__tool")
+
+      {:error, reason} ->
+        send_resp(conn, 409, Page.setup(%{error: explain(reason)}))
     end
   end
 
@@ -389,8 +418,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   # the first-run redirect asks, answered as data.
   defp state do
     case Settings.readiness() do
-      :ready -> %{readiness: "ready", site: Settings.site()}
-      {:needs, missing} -> %{readiness: "needs", missing: Enum.map(missing, &Atom.to_string/1)}
+      :ready ->
+        %{readiness: "ready", site: Settings.site(), workspace: Settings.workspace()}
+
+      {:needs, missing} ->
+        %{readiness: "needs", missing: Enum.map(missing, &Atom.to_string/1)}
     end
   end
 
@@ -452,6 +484,23 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
 
   defp explain({:cannot_create, path, reason}),
     do: "The folder #{path} could not be created (#{reason})."
+
+  # Two workspaces cannot share one folder, and a folder that already holds a
+  # catalogue belongs to somebody: the move says so rather than merging two
+  # catalogues under one name.
+  defp explain({:folder_taken, path}),
+    do:
+      "#{path} already holds a workspace. Choose another name, or open that one " <>
+        "from the list instead."
+
+  defp explain(:already_there),
+    do: "That workspace already keeps its files in a folder of its own."
+
+  defp explain(:not_shared),
+    do: "That workspace is not in the library folder, so there is nothing to move."
+
+  defp explain({:cannot_move, path, reason}),
+    do: "#{path} could not be moved (#{reason}). Nothing else was touched."
 
   defp explain({:not_writable, path, reason}),
     do: "The folder #{path} exists but cannot be written to (#{reason})."

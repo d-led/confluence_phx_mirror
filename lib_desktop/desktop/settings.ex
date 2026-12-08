@@ -1,36 +1,32 @@
 defmodule ConfluencePhxMirror.Desktop.Settings do
   @moduledoc """
-  What the tool remembers about a workspace, and where it keeps it.
+  What the tool remembers about a workspace, and as whom it signs in.
 
-  A workspace is one folder and one Confluence site. The folder is fixed —
-  `root/0`, under the user's application data directory — and it holds the
-  catalogue and the attachments. The settings file beside it records which site
-  that is and which account it signs in as; the secret is not in the file, and
-  belongs to the OS credential store under a constant key (see
+  A workspace is one folder and one Confluence site: the folder holds the
+  catalogue and the attachments, and the settings file inside it records which
+  site that is and which account it signs in as. The secret is not in the file,
+  and belongs to the OS credential store under a key that carries the site (see
   `ConfluencePhxMirror.Desktop.Credentials`).
 
-  Nothing here is chosen at run time. A folder that can be picked is a path that
-  has to be remembered, in a file that can be lost, stale or unreadable — for a
-  decision a person made once. One tool on one machine is one workspace, and the
-  credential store says so too: losing the record costs the site's address, not
-  the token.
+  Which folders exist, and which one is open, is the *library's* business —
+  `ConfluencePhxMirror.Desktop.Workspaces`. This module is the open workspace:
+  the form saves into it, the client reads its address, and opening another one
+  is `switch/1`.
 
-  None of this is configuration either. `config/*.exs` is read before the
-  application starts and before there is anyone to ask; everything here is read
-  at boot from a file in the OS's per-user directory, which is how an app finds
-  what it was told.
+  None of this is configuration. `config/*.exs` is read before the application
+  starts and before there is anyone to ask; everything here is read at boot from
+  files in the OS's per-user directory, which is how an app finds what it was
+  told.
   """
 
   require Logger
 
   alias ConfluencePhxMirror.Blobs.LocalStore
   alias ConfluencePhxMirror.Confluence.{DcHttpSource, HttpSource}
-  alias ConfluencePhxMirror.Desktop.Credentials
+  alias ConfluencePhxMirror.Desktop.{Credentials, Workspaces}
   alias ConfluencePhxMirror.Sites
 
   @app :confluence_phx_mirror
-  @app_name "confluence-export"
-  @settings "settings.json"
 
   # The prefix of every credential-store account. The account itself is the
   # prefix *and the site* — see `account/1`.
@@ -93,28 +89,34 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The folder this workspace is kept in: the same one on every machine.
+  The folder this workspace is kept in.
 
-  It is fixed rather than chosen — see the module doc.
+  The open workspace's folder in the library — see `ConfluencePhxMirror.Desktop.
+  Workspaces`. Several sites on one machine are several folders, and this is the
+  one the window is looking at.
   """
   @spec root() :: Path.t()
-  def root, do: read()["root"] || default_root()
+  def root, do: Workspaces.root()
 
-  @doc "The folder a workspace uses until somebody names another one."
+  @doc "The folder every workspace lives in."
   @spec default_root() :: Path.t()
-  def default_root, do: :filename.basedir(:user_data, @app_name)
+  def default_root, do: Workspaces.home()
+
+  @doc "The slug of the open workspace, or `nil` before one is recorded."
+  @spec workspace() :: String.t() | nil
+  def workspace, do: Workspaces.current()
 
   @doc """
   The file that records which site this workspace mirrors, and as whom.
 
-  Its home is the application data directory, not the workspace folder: the file
-  says *where* the workspace is, so it cannot be found by first knowing the
-  workspace. In the default case the two are the same folder and the record sits
-  beside the catalogue; when a folder is chosen, the record stays here and points
-  at it.
+  Beside the catalogue it describes: the library's own record
+  (`workspaces.json`) says *which folders exist*, and this says what *this*
+  folder mirrors. A folder copied to another machine therefore still knows what
+  it is, which is what makes a workspace a folder rather than a row in a hidden
+  file.
   """
   @spec file() :: Path.t()
-  def file, do: Application.get_env(@app, :settings_file) || Path.join(default_root(), @settings)
+  def file, do: Workspaces.settings_file(root())
 
   @doc "The catalogue."
   @spec database() :: Path.t()
@@ -139,7 +141,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   @spec port() :: :inet.port_number()
   def port do
     Enum.find_value(
-      [from_env("CONFLUENCE_EXPORT_PORT"), read()["port"]],
+      [from_env("CONFLUENCE_EXPORT_PORT"), Workspaces.port(), read()["port"]],
       default_port(),
       &to_port/1
     )
@@ -351,30 +353,19 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   @spec store(map()) :: :ok | {:error, term()}
   def store(attrs) when is_map(attrs) do
     with {:ok, site} <- validate_site(attrs),
-         {:ok, folder} <- validate_root(attrs) do
-      before = root()
-
+         before = root(),
+         {:ok, _entry} <- Workspaces.place(site, attrs) do
       update(fn settings ->
         settings
         |> Map.put("site", site)
         |> Map.put("edition", edition(attrs[:edition] || attrs["edition"]))
         |> Map.put("email", blank(attrs[:email] || attrs["email"]))
         |> put_auth(attrs)
-        |> put_folder(folder)
       end)
 
       apply_runtime_config()
 
-      if root() != before do
-        restart_repo()
-
-        # A folder nobody has used has no schema: the migrations run at boot, for
-        # the folder the tool booted with. Reopening the repo on a new file is not
-        # enough — every query would answer "no such table" and the window would
-        # show a connection error about a site that is perfectly reachable.
-        ConfluencePhxMirror.Desktop.Setup.prepare(database())
-        ConfluencePhxMirror.Desktop.Setup.migrate()
-      end
+      if root() != before, do: reopen()
 
       # A window keeps running when it disagrees with its folder, so the question
       # is asked again whenever the connection changes: saving the right site
@@ -384,40 +375,109 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     end
   end
 
-  # No folder in the form means "the one in force": a field nobody touched must
-  # not move the catalogue.
-  defp put_folder(settings, nil), do: settings
-  defp put_folder(settings, folder), do: Map.put(settings, "root", folder)
+  @doc """
+  Opens another workspace: the one thing a mirror of several sites needs.
 
-  defp validate_root(attrs) do
-    case blank(attrs[:root] || attrs["root"]) do
-      nil ->
-        {:ok, nil}
+  A workspace is a catalogue and a site, and every process that reads them has
+  read them once — the repo its database path, the totals their version, the
+  settings their rows. So opening another folder is not an assign: the catalogue
+  is reopened, and every answer that was about the previous one is dropped.
+  """
+  @spec switch(String.t()) :: :ok | {:error, :unknown_workspace}
+  def switch(slug) do
+    before = root()
 
-      path ->
-        expanded = Path.expand(path)
+    with {:ok, _entry} <- Workspaces.switch(slug) do
+      apply_runtime_config()
 
-        with :ok <- create(expanded),
-             :ok <- prove_writable(expanded) do
-          {:ok, expanded}
-        end
+      if root() != before do
+        reopen()
+        apply_credentials()
+        ConfluencePhxMirror.Desktop.TokenKeeper.refresh()
+        ConfluencePhxMirror.Desktop.Health.clear()
+        ConfluencePhxMirror.Desktop.Spaces.refresh()
+      end
+
+      :ok
     end
+  end
+
+  # A different folder is a different schema, a different site and a different set
+  # of rows — so the connection, the answers held in memory, and the caches that
+  # were about the old catalogue all go.
+  defp reopen do
+    stop_repo()
+    start_repo()
+    reopen_catalogue()
+  end
+
+  @doc """
+  Moves a workspace out of the library folder into a folder of its own.
+
+  The connection is closed first and reopened after: SQLite has the old file open,
+  and a rename under an open connection leaves the tool writing to a file nobody
+  can see. Nothing is copied — every item is renamed inside the one directory — so
+  a failure half way leaves the files that moved where they moved and the record
+  pointing at neither, which is why the record is written last.
+  """
+  @spec separate(String.t()) :: :ok | {:error, term()}
+  def separate(slug) do
+    stop_repo()
+
+    case Workspaces.move(slug) do
+      {:ok, _workspace} ->
+        apply_runtime_config()
+        reopen_catalogue()
+        start_repo()
+        apply_credentials()
+        ConfluencePhxMirror.Desktop.TokenKeeper.refresh()
+        ConfluencePhxMirror.Desktop.Health.clear()
+        ConfluencePhxMirror.Desktop.Spaces.refresh()
+        :ok
+
+      {:error, reason} ->
+        start_repo()
+        {:error, reason}
+    end
+  end
+
+  # Run before the repo is started, for a folder whose schema may not exist yet.
+  defp reopen_catalogue do
+    ConfluencePhxMirror.Desktop.Setup.prepare(database())
+    ConfluencePhxMirror.Desktop.Setup.migrate()
+    forget_answers()
+  end
+
+  # What was true of the previous catalogue. Counters are keyed by content
+  # version and would answer the old numbers for a new file; the settings tables
+  # are different rows; and the space directory is the *site's* list, which is
+  # exactly what changed.
+  defp forget_answers do
+    ConfluencePhxMirror.Mirror.Counters.clear()
+    ConfluencePhxMirror.SiteSettings.forget()
+    ConfluencePhxMirror.Settings.forget()
+    ConfluencePhxMirror.SiteSettings.load()
+    ConfluencePhxMirror.Settings.reload()
+    Sites.refresh_conflict()
   end
 
   @doc """
   Reopens the catalogue in the folder in force now.
 
-  A repo reads its `:database` once, when it starts; this is how a folder chosen
-  in the window takes effect without restarting the tool.
+  A repo reads its `:database` once, when it starts; this is how another
+  workspace takes effect without restarting the tool.
   """
   @spec restart_repo() :: {:ok, pid()} | {:error, term()}
   def restart_repo do
-    supervisor = ConfluencePhxMirror.Desktop.Supervisor
-    repo = ConfluencePhxMirror.Repo
+    with :ok <- stop_repo(), do: start_repo()
+  end
 
-    with :ok <- Supervisor.terminate_child(supervisor, repo) do
-      Supervisor.restart_child(supervisor, repo)
-    end
+  defp stop_repo do
+    Supervisor.terminate_child(ConfluencePhxMirror.Desktop.Supervisor, ConfluencePhxMirror.Repo)
+  end
+
+  defp start_repo do
+    Supervisor.restart_child(ConfluencePhxMirror.Desktop.Supervisor, ConfluencePhxMirror.Repo)
   end
 
   @doc """
@@ -895,22 +955,6 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     case File.mkdir_p(path) do
       :ok -> :ok
       {:error, reason} -> {:error, {:cannot_create, path, reason}}
-    end
-  end
-
-  # A directory can exist and still refuse a write — a read-only volume, somebody
-  # else's folder. Answered once, here, rather than on the first page that will
-  # not save.
-  defp prove_writable(path) do
-    probe = Path.join(path, ".write-test-#{System.unique_integer([:positive])}")
-
-    case File.write(probe, "") do
-      :ok ->
-        File.rm(probe)
-        :ok
-
-      {:error, reason} ->
-        {:error, {:not_writable, path, reason}}
     end
   end
 end

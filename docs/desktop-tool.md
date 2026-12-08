@@ -283,7 +283,8 @@ lib_desktop/
   desktop/
     application.ex          the tree: the server's, less what has no peer here
     setup.ex                migrations before the first query
-    settings.ex             the site, the account and the folder, from a file
+    workspaces.ex           the library: every site's folder, and which is open
+    settings.ex             the open workspace's site, account and edition
     credentials.ex          the token, in the OS keychain (NIF, see native/)
     credentials/keyring.ex  the real store
     credentials/memory.ex   the test double
@@ -486,6 +487,45 @@ for it: **Show the folder in Finder** (`open`, `xdg-open` or `explorer`, whichev
 the platform has). It only *reveals* the folder. Deleting the catalogue is how
 somebody starts over, and that is a decision to make with the folder in front of
 you — one click in here would be one click from an empty mirror with no undo.
+
+### Several sites on one machine
+
+A person who mirrors a wiki usually mirrors two — an intranet and a product
+space, a client's site and their own — and a copy of the tool per site is not an
+answer: a second copy is a second window, a second port and a second token to
+paste. So the data folder is a **library**: it holds `workspaces.json`, which
+names the folders and says which is open, and one folder per site beside it.
+
+```
+~/Library/Application Support/confluence-export/   (or %APPDATA%\confluence-export)
+  workspaces.json            which folders exist, which is open, the port
+  acme.atlassian.net/        one workspace: settings.json, catalogue.db, blobs/, logs/
+  confluence.example.com/    another
+```
+
+A folder's name is the site's address (`localhost-8090` for a Data Center install
+on a port), so the file manager is an honest list of what this machine mirrors,
+and the folder carries its own `settings.json` — a workspace moved to another disk
+still knows what it is. `/__tool/setup` lists the library and opens any of them;
+the same form adds another one (the "Folder name" field names its folder, and
+leaving it empty uses the site's address). Saving a site that already has a
+workspace **opens that workspace** instead of making a second catalogue of the
+same wiki.
+
+Opening another workspace is not a repaint: `Desktop.Settings.switch/1` reopens the
+catalogue (the repo reads its path once), applies the new site's credentials, and
+drops everything that was an answer about the old one — the counters, the settings
+rows, the site guard's verdict, the space list. The port is *not* per workspace:
+it belongs to the library, because there is one window and one MCP address.
+
+**The layout before the library is read, not migrated.** The first installs kept
+`catalogue.db`, `blobs/` and `settings.json` directly in the library folder. That
+folder is still a workspace — `Desktop.Workspaces` reads it as one whose root *is*
+the library (`shared?/1`) — so nothing moves behind anybody's back. The home
+screen says so and offers the one press that renames those items into
+`<library>/<site>/` (`POST /__tool/separate`): a rename inside one directory, with
+the connection closed first, and a refusal rather than a merge if the target folder
+already holds a workspace.
 
 Oban runs on `Oban.Engines.Lite`, because the store is a file; the queues are one
 process each, because one SQLite connection cannot feed fourteen consumers.

@@ -16,12 +16,13 @@ defmodule ConfluencePhxMirror.Desktop.Web.RefusedCredentialsTest do
   @site "http://localhost:8090"
 
   setup do
-    file = Path.join(System.tmp_dir!(), "cm-refused-#{System.unique_integer([:positive])}.json")
-    File.write!(file, JSON.encode_to_iodata!(%{"site" => @site, "root" => System.tmp_dir!()}))
+    home = Path.join(System.tmp_dir!(), "cm-refused-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(home)
+    File.write!(Path.join(home, "settings.json"), JSON.encode_to_iodata!(%{"site" => @site}))
 
-    previous_settings = Application.get_env(:confluence_phx_mirror, :settings_file)
+    previous_home = Application.get_env(:confluence_phx_mirror, :workspace_home)
     previous_store = Application.get_env(:confluence_phx_mirror, :desktop_credentials)
-    Application.put_env(:confluence_phx_mirror, :settings_file, file)
+    Application.put_env(:confluence_phx_mirror, :workspace_home, home)
     Application.put_env(:confluence_phx_mirror, :desktop_credentials, Memory)
 
     Health.clear()
@@ -30,9 +31,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.RefusedCredentialsTest do
     on_exit(fn ->
       Health.clear()
       Credentials.delete(Settings.account(@site))
-      restore(:settings_file, previous_settings)
+      restore(:workspace_home, previous_home)
       restore(:desktop_credentials, previous_store)
-      File.rm_rf!(file)
+      File.rm_rf!(home)
     end)
 
     :ok

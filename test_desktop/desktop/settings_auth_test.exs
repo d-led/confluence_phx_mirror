@@ -2,7 +2,7 @@ defmodule ConfluencePhxMirror.Desktop.SettingsAuthTest do
   @moduledoc """
   How the desktop workspace signs in, and where its secret is filed.
 
-  The settings file is redirected to a temporary path: these cases are about a
+  The library is redirected to a temporary folder: these cases are about a
   recorded workspace, and a test that wrote the real one would be a test about
   somebody's machine.
   """
@@ -12,20 +12,22 @@ defmodule ConfluencePhxMirror.Desktop.SettingsAuthTest do
   alias ConfluencePhxMirror.Desktop.Settings
 
   setup do
-    file = Path.join(System.tmp_dir!(), "cm-auth-#{System.unique_integer([:positive])}.json")
+    home = Path.join(System.tmp_dir!(), "cm-auth-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(home)
 
-    previous = Application.get_env(:confluence_phx_mirror, :settings_file)
-    Application.put_env(:confluence_phx_mirror, :settings_file, file)
+    previous = Application.get_env(:confluence_phx_mirror, :workspace_home)
+    Application.put_env(:confluence_phx_mirror, :workspace_home, home)
 
     on_exit(fn ->
       if previous,
-        do: Application.put_env(:confluence_phx_mirror, :settings_file, previous),
-        else: Application.delete_env(:confluence_phx_mirror, :settings_file)
+        do: Application.put_env(:confluence_phx_mirror, :workspace_home, previous),
+        else: Application.delete_env(:confluence_phx_mirror, :workspace_home)
 
-      File.rm_rf!(file)
+      File.rm_rf!(home)
     end)
 
-    %{settings: file}
+    # The workspace's own record, which is what a folder says about itself.
+    %{settings: Path.join(home, "settings.json")}
   end
 
   defp record(file, recorded), do: File.write!(file, JSON.encode_to_iodata!(recorded))

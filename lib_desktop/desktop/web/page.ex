@@ -10,15 +10,16 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   round trip to save.
   """
 
-  alias ConfluencePhxMirror.Desktop.Settings
+  alias ConfluencePhxMirror.Desktop.{Settings, Workspaces}
   alias ConfluencePhxMirror.Sites
 
   @doc """
   The configuration form.
 
-  `assigns` may carry `:site`, `:edition` and `:email` to keep what was typed,
-  and `:error` to say why the last submission was not accepted — a form that
-  clears itself and says nothing is the one thing a first run must not do.
+  `assigns` may carry `:site`, `:edition`, `:email` and `:workspace` to keep what
+  was typed, and `:error` to say why the last submission was not accepted — a
+  form that clears itself and says nothing is the one thing a first run must not
+  do.
   """
   @spec setup(map()) :: String.t()
   def setup(assigns \\ %{}) do
@@ -28,7 +29,8 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     # still has to be saved for the tool to use it.
     site = escape(assigns[:site] || Settings.site() || Settings.suggested_site() || "")
     email = escape(assigns[:email] || Settings.email() || Settings.suggested_email() || "")
-    folder = escape(assigns[:root] || Settings.root() || "")
+    folder = escape(assigns[:workspace] || "")
+    home = Workspaces.home()
 
     edition =
       Settings.edition(assigns[:edition] || Settings.suggested_edition() || Settings.edition())
@@ -71,6 +73,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         Nothing is sent anywhere except the site you name here.
       </p>
       #{error}
+      #{workspaces_panel()}
       <form method="post" action="/__tool/setup" autocomplete="off">
         <label>
           <span>Site URL</span>
@@ -134,9 +137,14 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           <small>#{secret_hint}</small>
         </label>
         <label>
-          <span>Folder</span>
-          <input name="root" type="text" value="#{folder}" spellcheck="false">
-          <small>Where the catalogue, the attachments and the pages are kept.</small>
+          <span>Folder name</span>
+          <input name="workspace" type="text" value="#{folder}" spellcheck="false"
+                 placeholder="#{escape(Workspaces.suggested_slug(Settings.site() || Settings.suggested_site()))}">
+          <small>
+            One folder per site, under <code>#{escape(home)}</code>. Leave it empty
+            and the site's own address names the folder. Saving a site that already
+            has one opens that workspace instead of making a second copy.
+          </small>
         </label>
         <button type="submit">Save and continue</button>
       </form>
@@ -147,6 +155,50 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
       nav: not Settings.first_run?(),
       current: "/__tool/setup"
     )
+  end
+
+  # The library, as a list to choose from. Several sites are several folders, and
+  # retyping the address of one that is already here is how a second catalogue of
+  # the same wiki appears — so the folders that exist are on the screen that
+  # connects a site, and opening one is a press.
+  defp workspaces_panel do
+    case Workspaces.list() do
+      [] ->
+        ""
+
+      workspaces ->
+        """
+        <section class="workspaces">
+          <h2>Workspaces on this machine</h2>
+          <p class="hint">Every folder in <code>#{escape(Workspaces.home())}</code>. Opening
+          one switches the window to that site, and its catalogue stays with it.</p>
+          <ul class="workspaces-list">#{Enum.map_join(workspaces, "", &workspace_row/1)}</ul>
+        </section>
+        """
+    end
+  end
+
+  defp workspace_row(workspace) do
+    """
+    <li#{if workspace.current?, do: ~s( aria-current="true"), else: ""}>
+      <strong>#{escape(workspace.name)}</strong>
+      <small>#{escape(workspace.site || "not connected yet")} · #{escape(workspace.root)}</small>
+      #{open_workspace(workspace)}
+    </li>
+    """
+  end
+
+  defp open_workspace(%{current?: true}) do
+    ~s(<span class="current">open</span>)
+  end
+
+  defp open_workspace(workspace) do
+    """
+    <form method="post" action="/__tool/switch" class="inline">
+      <input type="hidden" name="workspace" value="#{escape(workspace.slug)}">
+      <button type="submit" class="secondary">Open</button>
+    </form>
+    """
   end
 
   @doc "The tool's home: what this workspace is, and what to do next."
@@ -161,6 +213,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           #{refusal_notice()}
           #{site_warning()}
           <p class="lede">This workspace mirrors <strong>#{escape(Settings.site() || "")}</strong>.</p>
+          #{workspace_notice()}
           #{way_forward("/__tool/spaces", "Choose spaces to mirror")}
           <dl>
             <dt>Folder</dt><dd>#{escape(Settings.root())}</dd>
@@ -179,6 +232,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           #{site_warning()}
           <p class="lede">Everything works on what is in the folder below — mirroring
           is what needs a site and a token.</p>
+          #{workspace_notice()}
           <p class="error" role="status">Still needed: #{Enum.map_join(missing, ", ", &Atom.to_string/1)}</p>
           #{way_forward("/__tool/setup", "Connect to Confluence")}
           <dl>
@@ -188,6 +242,52 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           """,
           current: "/__tool"
         )
+    end
+  end
+
+  # Which of the library's workspaces this window is looking at. A mirror of
+  # several sites is several folders, and a screen that never named the open one
+  # would leave a person unable to tell which catalogue they are reading.
+  defp workspace_notice do
+    case Enum.find(Workspaces.list(), & &1.current?) do
+      nil ->
+        ""
+
+      workspace ->
+        """
+        <p class="where">Workspace <strong>#{escape(workspace.name)}</strong>
+        <span class="hint">#{count(Workspaces.list())} on this machine ·
+        <a href="/__tool/setup">switch or add one</a></span></p>
+        #{separate_form(workspace)}
+        """
+    end
+  end
+
+  defp count([_one]), do: "1 workspace"
+  defp count(workspaces), do: "#{length(workspaces)} workspaces"
+
+  # A workspace from before the library keeps its catalogue in the library folder
+  # itself. It is not moved behind anybody's back: the files are theirs, and a
+  # rename nobody asked for is how a person loses their trust in a tool that
+  # already holds their mirror. So it is said, and it is one press.
+  defp separate_form(workspace) do
+    if workspace.shared? do
+      """
+      <div class="notice" role="status">
+        <strong>This workspace keeps its files in the library folder itself.</strong>
+        That is the layout the tool had before it could hold more than one site, and
+        it is why a second one has nowhere to go. Pressing the button renames the
+        catalogue, the attachments and the record into
+        <code>#{escape(Path.join(Workspaces.home(), workspace.slug))}</code> —
+        nothing is copied, and nothing is deleted.
+        <form method="post" action="/__tool/separate" class="inline">
+          <input type="hidden" name="workspace" value="#{escape(workspace.slug)}">
+          <button type="submit" class="secondary">Move it into its own folder</button>
+        </form>
+      </div>
+      """
+    else
+      ""
     end
   end
 
@@ -1133,6 +1233,30 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           font-variant-numeric: tabular-nums;
         }
         a.read { font-size: .9375rem; font-weight: 600; }
+        /* The library: one row per workspace, the open one marked rather than
+           listed as a button that would do nothing. */
+        ul.workspaces-list { list-style: none; margin: .75rem 0 0; padding: 0; }
+        ul.workspaces-list li {
+          display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+          padding: .7rem .5rem; border-top: 1px solid var(--line);
+        }
+        ul.workspaces-list li strong { flex: 0 0 auto; font-weight: 600; }
+        ul.workspaces-list li small {
+          flex: 1 1 14rem; margin: 0; font-size: .875rem; color: var(--muted);
+          overflow-wrap: anywhere;
+        }
+        ul.workspaces-list form.inline { margin: 0; }
+        ul.workspaces-list .current {
+          padding: .15rem .5rem; border-radius: 999px;
+          background: var(--accent-soft); color: var(--accent);
+          font-size: .8125rem; font-weight: 600;
+        }
+        .notice {
+          max-width: 66ch; margin: 1rem 0 1.5rem; padding: .8rem 1rem;
+          border: 1px solid var(--line); border-radius: var(--radius);
+          background: var(--hover); font-size: .9375rem;
+        }
+        .notice form.inline { margin: .75rem 0 0; }
         /* A run in progress says so where the decision is: a dot, the words the
            run reports, and the way to it. */
         .run {
