@@ -236,18 +236,35 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   defp read_grant(_other_operation), do: []
 
-  defp grant_subjects(%{"type" => "group", "name" => name}) when is_binary(name),
-    do: [subject("group", name |> String.trim() |> String.downcase())]
+  defp grant_subjects(%{"type" => "group", "name" => name}) when is_binary(name) do
+    case non_blank(name) do
+      nil -> []
+      group -> [subject("group", String.downcase(group))]
+    end
+  end
 
-  defp grant_subjects(%{"type" => "user"} = subject) do
-    for key <- [subject["userKey"], subject["username"]], present?(key), do: subject("user", key)
+  defp grant_subjects(%{"type" => "user"} = row) do
+    [row["userKey"], row["username"]]
+    |> Enum.map(&non_blank/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&subject("user", &1))
   end
 
   defp grant_subjects(%{"type" => "anonymous"}), do: [subject("anonymous", nil)]
   defp grant_subjects(_unknown), do: []
 
   defp subject(type, key), do: %{operation: "read", subject_type: type, subject_key: key}
-  defp present?(value), do: is_binary(value) and value != ""
+
+  # A subject a grant cannot be about is no grant at all: a blank name stored as
+  # a permission row would narrow the space to nobody instead of to somebody.
+  defp non_blank(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      present -> present
+    end
+  end
+
+  defp non_blank(_absent), do: nil
 
   # DC lists groups with a name and no id, and still serves the name-addressed
   # member route that Cloud removed — so the name is what membership is keyed by.
@@ -313,9 +330,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   @impl true
   def user_status(account_id, _opts) when is_binary(account_id) and account_id != "" do
     with {:ok, body} <-
-           request_json("/user?username=#{URI.encode_www_form(account_id)}", %{
-             "expand" => "status"
-           }) do
+           request_json("/user", %{"username" => account_id, "expand" => "status"}) do
       {:ok,
        %{
          account_status: body["status"],
@@ -327,8 +342,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   @impl true
   def person(account_id, _opts) when is_binary(account_id) and account_id != "" do
-    with {:ok, body} <-
-           request_json("/user?username=#{URI.encode_www_form(account_id)}", %{}) do
+    with {:ok, body} <- request_json("/user", %{"username" => account_id}) do
       {:ok, %{display_name: body["displayName"], avatar: picture(body)}}
     end
   end
@@ -339,7 +353,8 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
     case get_in(body, ["profilePicture", "path"]) do
       path when is_binary(path) and path != "" ->
         with {:ok, url} <- download_url(path),
-             {:ok, image} <- fetch_bytes(url, fn r -> %{body: r.body, media_type: media_type(r)} end) do
+             {:ok, image} <-
+               fetch_bytes(url, fn r -> %{body: r.body, media_type: media_type(r)} end) do
           image
         else
           _unavailable -> nil
@@ -463,9 +478,14 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   defp space_key_of(content) do
     cond do
-      is_binary(get_in(content, ["space", "key"])) -> content["space"]["key"]
-      is_binary(get_in(content, ["_expandable", "space"])) -> Path.basename(content["_expandable"]["space"])
-      true -> nil
+      is_binary(get_in(content, ["space", "key"])) ->
+        content["space"]["key"]
+
+      is_binary(get_in(content, ["_expandable", "space"])) ->
+        Path.basename(content["_expandable"]["space"])
+
+      true ->
+        nil
     end
   end
 
@@ -641,6 +661,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   end
 
   defp retry_after_ms([value | _rest]), do: retry_after_ms(value)
+
   defp retry_after_ms(value) when is_binary(value) do
     case Integer.parse(value) do
       {seconds, _} when seconds > 0 -> seconds * 1000
@@ -665,13 +686,16 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
       {:ok, %Req.Response{status: status} = response} when status in 200..299 ->
         {:ok, shape.(response)}
 
-      {:ok, %Req.Response{status: status} = response} when status in [301, 302, 303, 307, 308] and attempt < 4 ->
-        with [location | _] <- List.wrap(response.headers["location"]),
+      {:ok, %Req.Response{status: status} = response}
+      when status in [301, 302, 303, 307, 308] and attempt < 4 ->
+        location = List.wrap(response.headers["location"]) |> List.first()
+
+        with true <- is_binary(location),
              target = url |> URI.merge(location) |> URI.to_string(),
              true <- download_host?(target) do
           fetch_bytes(target, shape, attempt + 1)
         else
-          _ -> {:error, {:redirect_not_allowed, response.headers["location"]}}
+          _ -> {:error, {:redirect_not_allowed, location}}
         end
 
       {:ok, %Req.Response{status: status}} ->
@@ -727,7 +751,10 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
         [{"authorization", "Bearer " <> config[:api_token]}]
 
       is_binary(config[:username]) and is_binary(config[:password]) ->
-        [{"authorization", "Basic " <> Base.encode64("#{config[:username]}:#{config[:password]}")}]
+        [
+          {"authorization",
+           "Basic " <> Base.encode64("#{config[:username]}:#{config[:password]}")}
+        ]
 
       true ->
         []

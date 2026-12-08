@@ -1,0 +1,556 @@
+defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
+  @moduledoc """
+  The Data Center client: where it sends its requests, how it authenticates, how
+  it pages, and how it reads what a DC install actually answers.
+
+  The fixtures are the shapes the 10.2.22 sandbox returned rather than the
+  published schemas, which describe several of these answers as stubs (a `User`
+  with no `username`, a `Subject` with no identity at all).
+  """
+  use ExUnit.Case, async: false
+
+  alias ConfluencePhxMirror.Confluence.DcHttpSource
+  alias ConfluencePhxMirror.TestConfig
+
+  @base_url "http://dc.example.test"
+
+  setup do
+    put_config([])
+    :ok
+  end
+
+  defp put_config(opts) do
+    base = [
+      base_url: @base_url,
+      api_token: "dc-pat",
+      retries: 2,
+      retry_backoff_ms: 0,
+      req_options: [plug: {Req.Test, __MODULE__}]
+    ]
+
+    TestConfig.put(DcHttpSource, Keyword.merge(base, opts))
+  end
+
+  defp stub(fun), do: Req.Test.stub(__MODULE__, fun)
+
+  defp space_json(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "id" => 42,
+        "key" => "ds",
+        "name" => "Demonstration Space",
+        "type" => "global",
+        "description" => %{"plain" => %{"value" => "A demo space"}},
+        "homepage" => %{"id" => 77},
+        "metadata" => %{
+          "labels" => %{"results" => [%{"prefix" => "team", "name" => "demo"}]}
+        },
+        "_links" => %{"webui" => "/display/ds"}
+      },
+      overrides
+    )
+  end
+
+  describe "where the requests go" do
+    test "the install's own URL plus /rest/api, with no /wiki anywhere" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/space"
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "a context path is the operator's statement, not a guess" do
+      put_config(base_url: "https://wiki.example.test/confluence")
+
+      stub(fn conn ->
+        assert conn.request_path == "/confluence/rest/api/space"
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "a base URL that already names the REST root is not given a second one" do
+      put_config(base_url: @base_url <> "/rest/api")
+
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/space"
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "a space is read into the mirror's own shape" do
+      stub(fn conn -> Req.Test.json(conn, %{"results" => [space_json()]}) end)
+
+      assert {:ok, [space]} = DcHttpSource.spaces([])
+
+      assert space.key == "ds"
+      assert space.name == "Demonstration Space"
+      assert space.homepage_id == 77
+      assert space.labels == ["demo"]
+    end
+  end
+
+  describe "credentials" do
+    test "a personal access token is sent as a bearer token" do
+      stub(fn conn ->
+        assert header(conn, "authorization") == "Bearer dc-pat"
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "a username and password are used when no token is configured" do
+      put_config(api_token: nil, username: "admin", password: "admin")
+
+      stub(fn conn ->
+        assert header(conn, "authorization") ==
+                 "Basic " <> Base.encode64("admin:admin")
+
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "neither is sent when neither is configured" do
+      put_config(api_token: nil)
+
+      stub(fn conn ->
+        assert header(conn, "authorization") == nil
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+  end
+
+  describe "a space's permission grants" do
+    test "are read from the space itself, wherever the site spells them" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/space/ds"
+        assert conn.query_params["expand"] == "permissions"
+
+        Req.Test.json(conn, %{
+          "key" => "ds",
+          "permissions" => %{
+            "data" => [
+              read_by(%{"type" => "group", "name" => "Mirror-Restricted"}),
+              read_by(%{"type" => "user", "userKey" => "2c96bdmin", "username" => "bdmin"}),
+              read_by(%{"type" => "anonymous"}),
+              %{
+                "operation" => %{"operationKey" => "administer"},
+                "subject" => %{"type" => "user", "userKey" => "an-admin"}
+              }
+            ]
+          }
+        })
+      end)
+
+      assert {:ok, grants} = DcHttpSource.space_permissions("ds", [])
+
+      assert grants == [
+               %{operation: "read", subject_type: "group", subject_key: "mirror-restricted"},
+               %{operation: "read", subject_type: "user", subject_key: "2c96bdmin"},
+               %{operation: "read", subject_type: "user", subject_key: "bdmin"},
+               %{operation: "read", subject_type: "anonymous", subject_key: nil}
+             ]
+    end
+
+    test "fall back to the explicit resource when an older build cannot expand them" do
+      stub(fn conn ->
+        case conn.request_path do
+          "/rest/api/space/ds" ->
+            Plug.Conn.send_resp(conn, 404, "")
+
+          "/rest/api/space/ds/permissions" ->
+            Req.Test.json(conn, [
+              read_by(%{"type" => "group", "name" => "confluence-users"})
+            ])
+        end
+      end)
+
+      assert {:ok, [grant]} = DcHttpSource.space_permissions("ds", [])
+      assert grant.subject_key == "confluence-users"
+    end
+
+    test "a credential that may not read permissions is reported, not read as open" do
+      stub(fn conn -> Plug.Conn.send_resp(conn, 403, ~s({"message":"not permitted"})) end)
+
+      assert {:error, {:forbidden, _body}} = DcHttpSource.space_permissions("ds", [])
+    end
+
+    test "a circle of principals nobody identifies grants nothing" do
+      assert DcHttpSource.parse_space_permissions(%{"permissions" => %{"data" => []}}) == []
+      assert DcHttpSource.parse_space_permissions([]) == []
+      assert DcHttpSource.parse_space_permissions(nil) == []
+
+      assert DcHttpSource.parse_space_permissions([
+               read_by(%{"type" => "group", "name" => "  "}),
+               read_by(%{"type" => "user"}),
+               read_by(%{"type" => "ghost"})
+             ]) == []
+    end
+  end
+
+  describe "groups" do
+    test "are listed by name, because DC publishes no id" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/group"
+        Req.Test.json(conn, %{"results" => [%{"type" => "group", "name" => "mirror-readers"}]})
+      end)
+
+      assert {:ok, [group]} = DcHttpSource.groups([])
+      assert group.name == "mirror-readers"
+      assert group.id == nil
+    end
+
+    test "are read by name, and their members carry what the site says" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/group/mirror-readers/member"
+
+        Req.Test.json(conn, %{
+          "results" => [
+            %{
+              "type" => "known",
+              "username" => "bdmin",
+              "userKey" => "2c96bdmin",
+              "email" => "bdmin@example.com",
+              "displayName" => "B Dmin"
+            },
+            %{"type" => "known", "username" => "nobody", "email" => ""}
+          ],
+          "_links" => %{}
+        })
+      end)
+
+      {:ok, count} =
+        DcHttpSource.each_group_member_page(%{name: "mirror-readers"}, [], &send(self(), &1))
+
+      assert count == 2
+
+      assert_received [
+        %{account_id: "2c96bdmin", email: "bdmin@example.com", display_name: "B Dmin"}
+      ]
+
+      assert_received [%{account_id: nil, email: nil, display_name: nil}]
+    end
+
+    test "page through the absolute next link the site publishes" do
+      stub(fn conn ->
+        case conn.query_params["start"] do
+          nil ->
+            Req.Test.json(conn, %{
+              "results" => [%{"username" => "one"}],
+              "_links" => %{"next" => @base_url <> "/rest/api/group/g/member?start=1&limit=1"}
+            })
+
+          "1" ->
+            Req.Test.json(conn, %{"results" => [%{"username" => "two"}], "_links" => %{}})
+        end
+      end)
+
+      assert {:ok, 2} =
+               DcHttpSource.each_group_member_page(%{name: "g"}, [], fn _page -> :ok end)
+    end
+
+    test "a group without a name cannot be asked about" do
+      assert {:error, {:no_group_name, nil}} =
+               DcHttpSource.each_group_member_page(%{name: nil}, [], fn _page -> :ok end)
+    end
+  end
+
+  describe "people" do
+    test "are read by username, with the status the site reports" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/user"
+        assert conn.query_params["username"] == "bdmin"
+        assert conn.query_params["expand"] == "status"
+
+        Req.Test.json(conn, %{
+          "type" => "known",
+          "username" => "bdmin",
+          "displayName" => "B Dmin",
+          "email" => "bdmin@example.com",
+          "status" => "current"
+        })
+      end)
+
+      assert {:ok, %{account_status: "current", email: "bdmin@example.com"}} =
+               DcHttpSource.user_status("bdmin", [])
+    end
+
+    test "carry the picture path DC publishes, fetched from the install itself" do
+      stub(fn conn ->
+        case conn.request_path do
+          "/rest/api/user" ->
+            Req.Test.json(conn, %{
+              "displayName" => "B Dmin",
+              "profilePicture" => %{"path" => "/images/icons/profilepics/default.svg"}
+            })
+
+          "/images/icons/profilepics/default.svg" ->
+            conn
+            |> Plug.Conn.put_resp_content_type("image/svg+xml")
+            |> Plug.Conn.send_resp(200, "<svg/>")
+        end
+      end)
+
+      assert {:ok, %{display_name: "B Dmin", avatar: avatar}} = DcHttpSource.person("bdmin", [])
+      assert avatar.media_type == "image/svg+xml"
+      assert avatar.body == "<svg/>"
+    end
+
+    test "have no avatar when the site names no picture" do
+      stub(fn conn -> Req.Test.json(conn, %{"displayName" => "B Dmin"}) end)
+
+      assert {:ok, %{avatar: nil}} = DcHttpSource.person("bdmin", [])
+    end
+
+    test "answer with their groups by username" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/user/memberof"
+        assert conn.query_params["username"] == "bdmin"
+        Req.Test.json(conn, %{"results" => [%{"name" => "confluence-users"}, %{"name" => nil}]})
+      end)
+
+      assert {:ok, ["confluence-users"]} = DcHttpSource.groups_of_account("bdmin", [])
+    end
+  end
+
+  describe "content" do
+    test "a page names its space inline, or in the expandable link when it must" do
+      stub(fn conn ->
+        Req.Test.json(conn, %{
+          "id" => "1002",
+          "type" => "page",
+          "title" => "Overview",
+          "space" => %{"key" => "ds"},
+          "body" => %{"storage" => %{"value" => "<p>hi</p>"}}
+        })
+      end)
+
+      assert {:ok, page} = DcHttpSource.page(1002, [])
+      assert page.space_key == "ds"
+    end
+
+    test "a count comes from the search total" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/content/search"
+        Req.Test.json(conn, %{"totalSize" => 4, "results" => []})
+      end)
+
+      assert {:ok, %{page: 4, blogpost: 4}} = DcHttpSource.counts("ds", [])
+    end
+
+    test "an answer without a total is not read as zero" do
+      stub(fn conn -> Req.Test.json(conn, %{"results" => []}) end)
+
+      assert {:error, :no_total} = DcHttpSource.counts("ds", [])
+    end
+  end
+
+  describe "bytes" do
+    test "an attachment is downloaded from the install" do
+      stub(fn conn ->
+        assert conn.request_path == "/download/attachments/1/fixture.csv"
+        Plug.Conn.send_resp(conn, 200, "a,b\n1,2\n")
+      end)
+
+      attachment = %{download_url: "/download/attachments/1/fixture.csv"}
+
+      assert {:ok, "a,b\n1,2\n"} = DcHttpSource.attachment_data(attachment, [])
+    end
+
+    test "a redirect is followed only inside the install" do
+      stub(fn conn ->
+        case conn.request_path do
+          "/download/attachments/1/moved.png" ->
+            conn
+            |> Plug.Conn.put_resp_header(
+              "location",
+              @base_url <> "/download/attachments/2/moved.png"
+            )
+            |> Plug.Conn.send_resp(302, "")
+
+          "/download/attachments/2/moved.png" ->
+            Plug.Conn.send_resp(conn, 200, "png-bytes")
+        end
+      end)
+
+      attachment = %{download_url: "/download/attachments/1/moved.png"}
+
+      assert {:ok, "png-bytes"} = DcHttpSource.attachment_data(attachment, [])
+    end
+
+    test "a redirect off the install is refused" do
+      stub(fn conn ->
+        conn
+        |> Plug.Conn.put_resp_header("location", "http://elsewhere.test/x.png")
+        |> Plug.Conn.send_resp(302, "")
+      end)
+
+      attachment = %{download_url: "/download/attachments/1/away.png"}
+
+      assert {:error, {:redirect_not_allowed, "http://elsewhere.test/x.png"}} =
+               DcHttpSource.attachment_data(attachment, [])
+    end
+
+    test "an error status is reported with the code" do
+      stub(fn conn -> Plug.Conn.send_resp(conn, 500, "") end)
+
+      attachment = %{download_url: "/download/attachments/1/gone.png"}
+
+      assert {:error, {:http, 500}} = DcHttpSource.attachment_data(attachment, [])
+    end
+
+    test "a space icon comes with the media type the site served" do
+      stub(fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("image/png; charset=binary")
+        |> Plug.Conn.send_resp(200, "png")
+      end)
+
+      assert {:ok, %{body: "png", media_type: "image/png"}} =
+               DcHttpSource.space_icon(%{path: "/download/attachments/9/icon.png"}, [])
+    end
+  end
+
+  describe "a request that fails" do
+    test "is retried, and the retry may succeed" do
+      stub(fn conn ->
+        case Process.get(:calls, 0) do
+          0 ->
+            Process.put(:calls, 1)
+            Plug.Conn.send_resp(conn, 503, "")
+
+          _second ->
+            Req.Test.json(conn, %{"results" => []})
+        end
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "a server error after the last attempt is reported" do
+      stub(fn conn -> Plug.Conn.send_resp(conn, 503, "try later") end)
+
+      assert {:error, {:http, 503, "try later"}} = DcHttpSource.spaces([])
+    end
+
+    test "an unauthorized answer is reported at once, with the body for the operator" do
+      put_config(retries: 5)
+
+      stub(fn conn ->
+        send(self(), :asked)
+        Plug.Conn.send_resp(conn, 401, ~s({"message":"Basic Authentication has been disabled"}))
+      end)
+
+      assert {:error, {:unauthorized, body}} = DcHttpSource.spaces([])
+      assert body =~ "Basic Authentication has been disabled"
+      assert_received :asked
+      refute_received :asked
+    end
+
+    test "a missing space is not_found, which the sync reads as a case to skip" do
+      stub(fn conn -> Plug.Conn.send_resp(conn, 404, "") end)
+
+      assert {:error, :not_found} = DcHttpSource.page(1002, [])
+    end
+
+    test "a transport error is retried and then reported as transport" do
+      stub(fn conn -> Req.Test.transport_error(conn, :timeout) end)
+
+      assert {:error, {:transport, %Req.TransportError{reason: :timeout}}} =
+               DcHttpSource.spaces([])
+    end
+
+    test "a body that is not JSON is not a page" do
+      stub(fn conn -> Plug.Conn.send_resp(conn, 200, "<html>login</html>") end)
+
+      assert {:error, :invalid_json} = DcHttpSource.spaces([])
+    end
+  end
+
+  describe "what changed, by owner" do
+    test "is resolved from each result's container" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/content/search"
+
+        Req.Test.json(conn, %{
+          "results" => [
+            %{
+              "type" => "comment",
+              "id" => "5001",
+              "container" => %{"type" => "page", "id" => "77"}
+            },
+            %{
+              "type" => "attachment",
+              "id" => "5002",
+              "container" => %{"type" => "blogpost", "id" => "78"}
+            },
+            %{
+              "type" => "attachment",
+              "id" => "5003",
+              "container" => %{"type" => "global", "id" => "9"}
+            }
+          ]
+        })
+      end)
+
+      assert {:ok, %{pages: pages, space_attachments: 1, comments: comments}} =
+               DcHttpSource.touched_since(nil, [])
+
+      assert Enum.sort(pages) == [77, 78]
+      assert comments == %{"5001" => 77}
+    end
+
+    test "asks the site when a comment sits in a thread" do
+      stub(fn conn ->
+        case conn.request_path do
+          "/rest/api/content/search" ->
+            Req.Test.json(conn, %{
+              "results" => [
+                %{
+                  "type" => "attachment",
+                  "id" => "5004",
+                  "container" => %{"type" => "comment", "id" => "5009"}
+                }
+              ]
+            })
+
+          "/rest/api/content/5009" ->
+            Req.Test.json(conn, %{"container" => %{"type" => "page", "id" => "79"}})
+        end
+      end)
+
+      assert {:ok, %{pages: [79]}} = DcHttpSource.touched_since(nil, [])
+    end
+
+    test "refuses a container it cannot attribute" do
+      stub(fn conn ->
+        Req.Test.json(conn, %{
+          "results" => [
+            %{"type" => "attachment", "id" => "5005", "container" => %{"type" => "whiteboard"}}
+          ]
+        })
+      end)
+
+      assert {:error, {:unexpected_container, "whiteboard"}} =
+               DcHttpSource.touched_since(nil, [])
+    end
+  end
+
+  defp read_by(subject) do
+    %{"operation" => %{"operationKey" => "read", "targetType" => "space"}, "subject" => subject}
+  end
+
+  defp header(conn, name) do
+    conn.req_headers |> List.keyfind(name, 0) |> then(&(&1 && elem(&1, 1)))
+  end
+end
