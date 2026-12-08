@@ -130,6 +130,21 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     assert length(String.split(html, ~s(action="/__tool/stop"))) == 2
   end
 
+  test "every settled run state leads to the sync log, not to a dead end" do
+    for status <- [
+          %{state: :done, label: "ENG", done: 5, queued: 0, calls: 0},
+          %{state: :cancelled, label: "ENG", done: 5, queued: 0, calls: 0},
+          %{state: :error, label: "ENG", done: 0, queued: 0, calls: 0, error: :timeout},
+          %{state: :idle, label: nil, done: 0, queued: 0, calls: 0}
+        ] do
+      html = Page.mirror(status)
+
+      assert html =~ ~s(href="/admin/jobs"), "no sync log for #{inspect(status.state)}"
+      assert html =~ "sync log"
+      assert html =~ ~s(href="/admin")
+    end
+  end
+
   test "a run in flight leads to the mirror, and says how to add more" do
     run = %{state: :running, label: "ENG", done: 12, queued: 0, calls: 40}
     html = Page.spaces(spaces(), %{}, %{matching: 2, run: run})

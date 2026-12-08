@@ -107,6 +107,32 @@ defmodule ConfluencePhxMirror.Desktop.WorkspacesTest do
     assert second.root == Path.join(home, "intranet-2")
   end
 
+  describe "a name cannot leave the library" do
+    # Every one of these is a name a form can carry. None may become a path
+    # outside the library, and none may reach the library's own record.
+    for name <- ["..", "../escape", "a/b", "/etc/passwd", ".hidden", "con", "workspaces.json"] do
+      test "#{inspect(name)} becomes a folder inside the library", %{home: home} do
+        {:ok, workspace} = Workspaces.place(@one, %{"workspace" => unquote(name)})
+
+        assert Path.dirname(workspace.root) == home,
+               "#{inspect(unquote(name))} put the workspace at #{workspace.root}"
+
+        assert File.dir?(workspace.root)
+        refute File.exists?(Path.join(home, "../escape"))
+        assert File.exists?(Workspaces.record_file())
+        assert Workspaces.record_file() |> File.read!() |> JSON.decode!() |> Map.has_key?("workspaces")
+      end
+    end
+
+    test "a path in the form is not a folder", %{home: home} do
+      # The form has no path field; one posted by hand must not choose one.
+      {:ok, workspace} = Workspaces.place(@one, %{"root" => "/tmp/cm-elsewhere"})
+
+      assert Path.dirname(workspace.root) == home
+      refute File.exists?("/tmp/cm-elsewhere")
+    end
+  end
+
   test "opening a workspace nobody recorded is refused rather than invented" do
     record(@one)
 
