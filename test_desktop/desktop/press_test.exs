@@ -13,7 +13,7 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
-  import Plug.Conn, only: [put_req_header: 3]
+  import Plug.Conn, only: [get_resp_header: 2, put_req_header: 3]
   import Plug.Test
 
   alias ConfluencePhxMirror.Desktop
@@ -155,8 +155,10 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
 
     conn = post("/__tool/mirror", [{"space", first.key}])
 
-    assert conn.status == 409
-    assert conn.resp_body =~ "already in the queue"
+    # Answered on the screen the press came from, as a line under the button —
+    # not a page of its own, which reads as a different screen and an alarm.
+    assert conn.status == 303
+    assert get_resp_header(conn, "location") == ["/__tool/spaces?notice=already_queued"]
     assert queued() |> Enum.map(& &1["space_key"]) == [first.key]
   end
 

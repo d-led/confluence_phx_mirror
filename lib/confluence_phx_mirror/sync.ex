@@ -432,7 +432,8 @@ defmodule ConfluencePhxMirror.Sync do
   # One run at a time, and stopping one
   # ---------------------------------------------------------------------------
 
-  @abandoned "the process running this sync stopped before it finished"
+  @abandoned "this run stopped before it finished: the programme running it went away, " <>
+               "which is what closing the app does"
 
   # The modes that read the whole site, as opposed to one space or one page.
   @whole_site_modes ~w(snapshot incremental)
@@ -559,21 +560,21 @@ defmodule ConfluencePhxMirror.Sync do
 
   Returns how many runs it closed.
   """
-  @spec abandon_abandoned_runs() :: non_neg_integer()
-  def abandon_abandoned_runs do
+  # A job that has only just started has not taken the lock yet, so give it a
+  # moment before reading silence as death.
+  @gate_grace_seconds 60
+
+  @spec abandon_abandoned_runs(non_neg_integer()) :: non_neg_integer()
+  def abandon_abandoned_runs(grace_seconds \\ @gate_grace_seconds) do
     if Gate.held?() do
       0
     else
       runs = from(r in SyncRun, where: r.status == "running") |> Repo.all()
       Enum.each(runs, &abandon_run/1)
-      release_orphaned_jobs()
+      release_orphaned_jobs(grace_seconds)
       length(runs)
     end
   end
-
-  # A job that has only just started has not taken the lock yet, so give it a
-  # moment before reading silence as death.
-  @gate_grace_seconds 60
 
   # The workers that take the lock themselves, and therefore the only jobs the
   # sweep may judge. Adding a worker to this list says "a free lock means my
@@ -586,8 +587,12 @@ defmodule ConfluencePhxMirror.Sync do
     ConfluencePhxMirror.Sync.SpaceWorker
   ]
 
-  defp release_orphaned_jobs do
-    cutoff = DateTime.add(DateTime.utc_now(), -@gate_grace_seconds, :second)
+  # The grace is for a sweep that runs *while* a job may be starting up. A
+  # process that has just begun, having dropped the lease of the one before it,
+  # knows nothing of its own is executing: there it is zero, and the interrupted
+  # job is settled now rather than a minute later.
+  defp release_orphaned_jobs(grace_seconds) do
+    cutoff = DateTime.add(DateTime.utc_now(), -grace_seconds, :second)
     # Oban records a worker as its module name without the `Elixir.` prefix.
     workers = Enum.map(@synchronised_workers, &inspect/1)
 

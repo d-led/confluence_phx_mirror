@@ -216,6 +216,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
           200,
           Page.spaces(matching, Catalogue.page_counts(), %{
             query: query,
+            notice: notice(conn.params["notice"]),
             known: length(spaces),
             matching: length(matching),
             # What this catalogue holds, which is not the same question as what
@@ -259,6 +260,13 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
         send_resp(conn, 502, Page.problem(reason))
     end
   end
+
+  # The words a screen answers a press with, named by the press that produced
+  # them: a query parameter carries the sentence, so no state has to be kept.
+  defp notice("already_queued"),
+    do: "Those spaces are already in the queue — nothing was added."
+
+  defp notice(_none), do: nil
 
   # What stops this tool from working, in the words a person needs.
   defp blocked do
@@ -440,6 +448,13 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   # Refused: the run screen, which says which run is going or what stopped it —
   # a redirect that hides the answer is how a button appears to do nothing.
   defp started(conn, {:ok, :started}), do: redirect_to(conn, "/__tool/spaces")
+
+  # Answered where the press was: the picker's own line says nothing was added,
+  # rather than a page titled "Not started" that a person has to read to learn
+  # their press landed on a queue already holding those spaces.
+  defp started(conn, {:error, :already_queued}),
+    do: redirect_to(conn, "/__tool/spaces?notice=already_queued")
+
   defp started(conn, {:error, :nothing_to_do}), do: redirect_to(conn, "/__tool/spaces")
 
   # Anything else is the tool declining, and a refusal has to be readable where

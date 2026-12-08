@@ -489,10 +489,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   def spaces(spaces, counts, meta \\ %{}) do
     matching = Map.get(meta, :matching, length(spaces))
     known = Map.get(meta, :known, matching)
-    running? = going?(Map.get(meta, :run))
     blocked = if Map.get(meta, :loading, false), do: " disabled", else: ""
 
-    rows = Enum.map_join(spaces, "", &space_row(&1, counts, meta, running?, blocked))
+    rows = Enum.map_join(spaces, "", &space_row(&1, counts, meta, blocked))
 
     # The screen has one shape, whether or not a run is going: the line about the
     # run, the two ways to follow it, the one press, the filter, the list. Every
@@ -505,8 +504,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
       <h1>Spaces</h1>
       <p class="lede">#{spaces_lede(known, meta)}</p>
       #{status_banner(Map.get(meta, :run))}
+      #{notice(Map.get(meta, :notice))}
       #{lead_actions()}
-      #{bulk(matching, running?, blocked, Map.get(meta, :query, ""))}
+      #{bulk(matching, blocked, Map.get(meta, :query, ""))}
       <form method="get" action="/__tool/spaces" class="filter" role="search">
         <input name="q" type="search" value="#{escape(Map.get(meta, :query, ""))}"
                placeholder="Filter by name or key" autofocus>
@@ -524,10 +524,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # so they cannot disagree about which space it is: a checkbox that reached one
   # form by attribute, counted by a script, and submitted to another was three
   # places for one decision.
-  defp space_row(space, counts, meta, running?, blocked) do
+  defp space_row(space, counts, meta, blocked) do
     key = Space.normalise_key(space.key)
     mirrored = Map.get(counts, key, 0)
-    verb = if running?, do: "Queue", else: "Mirror"
 
     """
     <li data-search="#{escape(String.downcase(space.name))} #{escape(String.downcase(space.key))}">
@@ -537,7 +536,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
       </span>
       <form method="post" action="/__tool/mirror" class="inline">
         <input type="hidden" name="space" value="#{escape(space.key)}">
-        <button type="submit"#{blocked}>#{verb}</button>
+        <button type="submit"#{blocked}>Mirror</button>
       </form>
       #{read_link(key, mirrored)}
       #{stop_form(key, space, meta, blocked)}
@@ -557,14 +556,18 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
 
   # What this space is doing, in the row's own words — the banner says "mirroring
   # space ds" while the row said "not mirrored yet", which is two answers to one
-  # question.
+  # question. Queued is a state of its own: a button that has to be pressed twice
+  # because nothing said the first press landed is a button people press twice.
   defp state_words(space, mirrored, run) do
     cond do
       mirroring?(space, run) -> "mirroring now"
+      queued?(space, run) -> "in the queue"
       mirrored > 0 -> "#{mirrored} pages mirrored"
       true -> "not mirrored yet"
     end
   end
+
+  defp queued?(space, run), do: mirroring?(space, run) and run.state == :queued
 
   defp mirroring?(space, %{state: state, label: label}) when state in [:running, :queued] do
     is_binary(label) and String.downcase(label) == String.downcase(space.key)
@@ -617,16 +620,20 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # same list. The same control whether or not a run is going: behind a run it
   # queues, which is what the queue is for — the banner says what is running and
   # how many are waiting, so the button does not have to.
-  defp bulk(matching, running?, blocked, query) do
-    verb = if running?, do: "Queue", else: "Mirror"
-
+  defp bulk(matching, blocked, query) do
     """
     <form method="post" action="/__tool/mirror" id="all" class="everything">
       <input type="hidden" name="q" value="#{escape(query)}">
-      <button type="submit"#{blocked}>#{verb} all #{matching} #{noun(matching)}</button>
+      <button type="submit"#{blocked}>Mirror all #{matching} #{noun(matching)}</button>
     </form>
     """
   end
+
+  # What a press answered, on the line where the press is — never a page of its
+  # own. "Already in the queue" is not an error to be handed to somebody in a new
+  # dialog; it is a fact about the button they just pressed.
+  defp notice(nil), do: ""
+  defp notice(sentence), do: ~s(<p class="notice" role="status">#{escape(sentence)}</p>)
 
   defp noun(1), do: "space"
   defp noun(_count), do: "spaces"
@@ -699,6 +706,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
       <h1>Done</h1>
       <p class="lede">#{escape(status.label)} is in the catalogue — #{status.done} pages read.</p>
       #{continue_actions("The pages are read in the mirror itself.")}
+      #{sync_log_link()}
       """,
       current: "/__tool/mirror"
     )
@@ -711,6 +719,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
       <h1>Stopped</h1>
       <p class="lede">#{escape(status.label || "The run")} was cancelled after #{status.done} pages.</p>
       #{continue_actions("What was read before the stop is in the catalogue and stays there.")}
+      #{sync_log_link()}
       """,
       current: "/__tool/mirror"
     )
@@ -727,17 +736,23 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         <a class="button primary" href="/__tool/spaces">Choose spaces to try again</a>
         <a class="button secondary" href="/">Continue to the mirror</a>
       </p>
+      #{sync_log_link()}
       """,
       current: "/__tool/mirror"
     )
   end
 
+  # The one line above is the summary; the run's own log is where the detail is —
+  # which pages, which calls, what failed. A person who opens "Follow the run" is
+  # asking for that, so every settled state offers it rather than dead-ending in
+  # a sentence.
   def mirror(_status) do
     document(
       "Nothing running",
       """
       <h1>Nothing is running</h1>
       <p class="actions"><a class="button primary" href="/__tool/spaces">Choose a space</a></p>
+      #{sync_log_link()}
       """,
       current: "/__tool/mirror"
     )
@@ -747,6 +762,18 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # and quieter, the way back to choosing more — a person who has mirrored
   # something usually wants to look at it, and a person who wants more should not
   # have to find it in a sidebar.
+  # The one line above a settled run is the summary; the run's own log is where
+  # the detail is — which pages, which calls, what failed. A person who opens
+  # "Follow the run" is asking for that, so every settled state offers it rather
+  # than dead-ending in a sentence.
+  defp sync_log_link do
+    """
+    <p class="note">Every page, call and failure of this and earlier runs is in
+    the <a href="/admin/jobs">sync log</a>; the mirror's own
+    <a href="/admin">overview</a> says how fresh it is.</p>
+    """
+  end
+
   defp continue_actions(note) do
     """
     <p class="actions">
@@ -773,9 +800,6 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # A run in flight owns the screen's action: pressing again would only queue
   # behind it, and a button that appears to work while nothing moves is worse
   # than a sentence saying where the run is.
-  defp going?(%{state: state}) when state in [:running, :queued], do: true
-  defp going?(_run), do: false
-
   @doc """
   An error term as the sentence the runtime already had.
 

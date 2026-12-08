@@ -143,8 +143,10 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     # the picker was drawn only when the tool was idle, so the button was simply
     # gone and nothing said why. It is here, in the same place as always — the
     # screen keeps one shape, so a press never moves what is under the hand.
+    # One word on that button in both states: a button whose label changes
+    # between "Mirror" and "Queue" is a button a person has to re-read.
     assert html =~ ~s(action="/__tool/mirror" id="all")
-    assert html =~ "Queue all 2 spaces"
+    assert html =~ "Mirror all 2 spaces"
   end
 
   test "the way to choose more spaces is never withheld" do

@@ -116,6 +116,29 @@ defmodule ConfluencePhxMirror.Sync.Gate do
   end
 
   @doc """
+  Drops the lease, whoever holds it, without asking whether it looks alive.
+
+  A lease outlives the process that took it: quitting the app mid-job leaves a
+  row that reads "held" until `expires_at` passes, and a tool that is starting up
+  has no predecessor alive to own it. The restart should not spend a minute
+  pretending a run is going, so it calls this — and only a process that knows it
+  is the only one may: on a deployment, where two nodes share a catalogue, a
+  lease is the thing keeping them apart, and taking it away is how two syncs
+  become one catalogue with two writers.
+
+  The tool is one process on one port over one catalogue, which is what makes it
+  safe there.
+  """
+  @spec release_abandoned() :: non_neg_integer()
+  def release_abandoned do
+    {rows, _no_returning} =
+      from(g in "sync_gate", where: not is_nil(g.owner))
+      |> Repo.update_all(set: [owner: nil, expires_at: nil])
+
+    rows
+  end
+
+  @doc """
   Pushes the lease forward for the run that owns the gate.
 
   Called by the heartbeat `exclusive/1` starts, on every progress flush would
