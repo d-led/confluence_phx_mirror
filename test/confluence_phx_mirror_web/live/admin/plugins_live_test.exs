@@ -40,14 +40,28 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     {:ok, view, html} = live(conn, ~p"/admin/plugins")
 
     assert html =~ "Plugins"
-    assert has_element?(view, "#find-page")
+    assert has_element?(view, "#page-picker-form")
     assert has_element?(view, "#evaluate-form")
   end
 
-  test "a page id in the search box selects the page", %{conn: conn} do
+  test "typing narrows the list and confirming takes the page", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
-    view |> form("#find-page", q: "131089") |> render_change()
+    # Typing alone changes nothing: the playground is still pointed at no page.
+    view |> form("#page-picker-form", q: "131089") |> render_change()
+    refute render(view) =~ "id 131089"
+
+    # Confirming — Enter in the find box — takes the only match.
+    view |> form("#page-picker-form", q: "131089") |> render_submit()
+
+    assert render(view) =~ "id 131089"
+  end
+
+  test "a listed page is taken by clicking it", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    view |> form("#page-picker-form", q: "Lay out") |> render_change()
+    view |> element("#page-picker-option-0") |> render_click()
 
     assert render(view) =~ "Lay out your page"
   end
@@ -55,7 +69,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   test "evaluating a draft shows the input it was given and what it answered", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
-    view |> form("#find-page", q: "131089") |> render_change()
+    view |> form("#page-picker-form", q: "131089") |> render_submit()
     view |> form("#evaluate-form", hook: "html", source: "String.upcase(html)") |> render_submit()
 
     assert box(view, "#playground-input") =~ "<h2>Layout</h2>"
@@ -65,7 +79,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   test "a script that fails says why, which a run would not", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
-    view |> form("#find-page", q: "131089") |> render_change()
+    view |> form("#page-picker-form", q: "131089") |> render_submit()
     view |> form("#evaluate-form", hook: "html", source: "File.cwd!()") |> render_submit()
 
     assert box(view, "#playground-output") =~ "restricted"
@@ -74,7 +88,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   test "a draft with nothing in it says so instead of running", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
-    view |> form("#find-page", q: "131089") |> render_change()
+    view |> form("#page-picker-form", q: "131089") |> render_submit()
     view |> form("#evaluate-form", hook: "html", source: "   ") |> render_submit()
 
     assert render(view) =~ "no script to run yet"
@@ -83,7 +97,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   test "a page id nobody holds says so", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
-    view |> form("#find-page", q: "999999") |> render_change()
+    view |> form("#page-picker-form", q: "999999") |> render_submit()
 
     assert render(view) =~ "No page in the mirror answers that"
   end
@@ -195,7 +209,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   test "an answer is shown as text, whatever markup it contains", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
-    view |> form("#find-page", q: "131089") |> render_change()
+    view |> form("#page-picker-form", q: "131089") |> render_submit()
 
     view
     |> form("#evaluate-form", hook: "html", source: ~S|"<script>alert(1)</script>"|)

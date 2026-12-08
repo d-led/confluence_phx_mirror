@@ -16,6 +16,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
 
   import ConfluencePhxMirrorWeb.AdminComponents
   import ConfluencePhxMirrorWeb.Code, only: [code_block: 1]
+  import ConfluencePhxMirrorWeb.UIComponents, only: [searchable_select: 1]
 
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Plugins
@@ -42,19 +43,25 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
      )}
   end
 
+  # Typing narrows the list; it does not change what the playground is pointed
+  # at. Confirming does — the rule every assisted selector on the site follows.
   @impl true
   def handle_event("find", %{"q" => q}, socket) do
-    matches = search(q)
+    {:noreply, assign(socket, q: q, matches: search(q))}
+  end
 
-    # One answer is the page: an operator who typed an id should not then have to
-    # click the only thing that matched it.
-    {:noreply,
-     assign(socket,
-       q: q,
-       matches: matches,
-       page: only(matches) || socket.assigns.page,
-       outcome: nil
-     )}
+  def handle_event("confirm-page", %{"q" => q}, socket) do
+    case search(q) do
+      [page] ->
+        {:noreply, assign(socket, q: q, matches: [], page: page, outcome: nil)}
+
+      [] ->
+        {:noreply,
+         put_flash(socket, :error, "No page in the mirror answers that — try its Confluence id.")}
+
+      several ->
+        {:noreply, assign(socket, q: q, matches: several)}
+    end
   end
 
   def handle_event("pick", %{"id" => id}, socket) do
@@ -148,9 +155,6 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
     end
   end
 
-  defp only([page]), do: page
-  defp only(_none_or_several), do: nil
-
   defp existing(id) do
     case Mirror.find_page(id) do
       {:ok, page} -> [page]
@@ -231,7 +235,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
         </section>
 
         <section class="space-y-4">
-          <.page_picker page={@page} matches={@matches} />
+          <.page_picker page={@page} matches={@matches} q={@q} />
 
           <form
             phx-submit="evaluate"
@@ -448,46 +452,48 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
 
   attr :page, :any, default: nil
   attr :matches, :any, default: nil
+  attr :q, :string, default: ""
 
+  # The site's own find box (`searchable_select`): typing narrows the list,
+  # arrow keys walk it, Enter takes the highlighted page — and Enter with a
+  # single match takes it. Typing alone never changes what the playground is
+  # pointed at, which is the rule every assisted selector here follows.
   defp page_picker(assigns) do
+    assigns =
+      assign(assigns,
+        options: Enum.map(assigns.matches || [], &page_option/1),
+        selected: assigns.page && to_string(assigns.page.confluence_id)
+      )
+
     ~H"""
-    <form
-      phx-change="find"
-      phx-submit="find"
-      id="find-page"
-      class="rounded-xl border border-base-300/70 bg-base-100 p-4"
-    >
-      <label class="block text-xs font-medium">
-        Try it on a page — an id, or words from its title
-        <input
-          type="text"
-          name="q"
-          id="page-query"
-          value=""
-          class="mt-1 block w-full rounded-lg border border-base-300/70 bg-base-100 px-2 py-1.5 text-sm"
-        />
-      </label>
-      <p :if={@page} class="mt-2 text-xs">
+    <div class="rounded-xl border border-base-300/70 bg-base-100 p-4">
+      <p :if={@page} class="mb-2 text-xs">
         <span class="font-medium">{@page.title}</span>
         <span class="text-base-content/60">· id {@page.confluence_id} · {space_key(@page)}</span>
       </p>
-      <ul :if={@matches && @matches != [] && @page == nil} class="mt-2 space-y-1">
-        <li :for={match <- @matches} class="text-xs">
-          <button
-            type="button"
-            phx-click="pick"
-            phx-value-id={match.confluence_id}
-            class="rounded px-1.5 py-0.5 text-left text-primary hover:underline"
-          >
-            {match.title} <span class="text-base-content/60">· id {match.confluence_id}</span>
-          </button>
-        </li>
-      </ul>
-      <p :if={@matches == []} class="mt-2 text-xs text-base-content/70">
-        No page in the mirror answers that — try its Confluence id.
-      </p>
-    </form>
+      <.searchable_select
+        id="page-picker"
+        name="q"
+        query={@q}
+        options={@options}
+        selected={@selected}
+        placeholder="Try it on a page — an id, or words from its title"
+        empty="No page in the mirror answers that — try its Confluence id"
+        change_event="find"
+        submit_event="confirm-page"
+        select_event="pick"
+        value_param="id"
+      />
+    </div>
     """
+  end
+
+  defp page_option(page) do
+    %{
+      value: to_string(page.confluence_id),
+      label: page.title,
+      badge: space_key(page)
+    }
   end
 
   attr :outcome, :map, required: true

@@ -34,6 +34,108 @@ defmodule ConfluencePhxMirrorWeb.Code do
   def highlight(text, _plain) when is_binary(text), do: plain(text)
 
   @doc """
+  A function's documentation, written in Markdown by the library's author.
+
+  Rendered here rather than shown raw, because raw text is what a reader sees
+  when nobody rendered it: `## Examples`, three backticks and a fence language
+  are markup for something else to act on. The subset is the subset
+  documentation uses — headings, fenced code, inline code, paragraphs — and every
+  piece is escaped by this module, so a doc that talks about `<script>` shows
+  `<script>`.
+
+  A fence that names Elixir is highlighted as Elixir; anything else (Erlang, a
+  console session, an unknown language) is shown as code without colour, because
+  a lexer this build does not carry is not a reason to guess.
+  """
+  # The answer is `escape/1`'s output and `highlight/2`'s markup, nothing else.
+  # sobelow_skip ["XSS.Raw"]
+  @spec documentation(String.t()) :: Phoenix.HTML.safe()
+  def documentation(text) when is_binary(text) do
+    text
+    |> parts()
+    |> Enum.map_join(&note/1)
+    |> raw()
+  end
+
+  # Text, then a fence, then text again: a small state machine over lines, which
+  # is what Markdown is. Consecutive lines are one paragraph — documentation is
+  # written wrapped at eighty columns, and a paragraph is not one sentence per
+  # line.
+  @nothing %{blocks: [], mode: :text, buffer: [], lang: ""}
+
+  defp parts(text) do
+    text
+    |> String.split("\n")
+    |> Enum.reduce(@nothing, &line/2)
+    |> flush()
+    |> Map.fetch!(:blocks)
+    |> Enum.reverse()
+  end
+
+  defp line(line, %{mode: :code} = state) do
+    if fence?(line) do
+      %{state | mode: :text, lang: "", buffer: []} |> close_code(state)
+    else
+      %{state | buffer: [line | state.buffer]}
+    end
+  end
+
+  defp line(line, %{mode: :text} = state) do
+    case Regex.run(~r/^```(\w*)\s*$/, line) do
+      [_, lang] ->
+        %{flush(state) | mode: :code, lang: lang}
+
+      nil ->
+        text_line(line, state)
+    end
+  end
+
+  defp text_line(line, state) do
+    case Regex.run(~r/^#+\s+(.*)$/, line) do
+      [_, heading] ->
+        %{flush(state) | blocks: [{:heading, String.trim(heading)} | state.blocks]}
+
+      nil ->
+        if String.trim(line) == "",
+          do: flush(state),
+          else: %{state | buffer: [line | state.buffer]}
+    end
+  end
+
+  defp close_code(state, %{mode: :code, lang: lang, buffer: code}) do
+    block = {:code, lang, code |> Enum.reverse() |> Enum.join("\n") |> String.trim("\n")}
+    %{state | blocks: [block | state.blocks]}
+  end
+
+  defp flush(%{buffer: []} = state), do: state
+
+  defp flush(%{mode: :code} = state), do: state
+
+  defp flush(state) do
+    paragraph = state.buffer |> Enum.reverse() |> Enum.join(" ")
+    %{state | buffer: [], blocks: [{:text, paragraph} | state.blocks]}
+  end
+
+  defp fence?(line), do: Regex.match?(~r/^```\w*\s*$/, line)
+
+  defp note({:code, lang, code}), do: code_note(lang, code)
+  defp note({:heading, text}), do: ~s(<p class="mt-3 font-semibold">#{inline(text)}</p>)
+  defp note({:text, text}), do: ~s(<p class="mb-2">#{inline(text)}</p>)
+
+  defp code_note(lang, code) do
+    kind = if lang in ["elixir", "ex", "iex"], do: :elixir, else: :text
+    code |> highlight(kind) |> safe_to_string()
+  end
+
+  # `text` between backticks names something a reader is meant to recognise. The
+  # text is escaped first, so what lands between the tags is already inert.
+  defp inline(text) do
+    Regex.replace(~r/`([^`]+)`/, escape(text), fn _, name ->
+      ~s(<code class="rounded bg-base-200/60 px-1 font-mono">#{name}</code>)
+    end)
+  end
+
+  @doc """
   A scrollable box of coloured text.
 
   The wrapper carries the caller's classes so a box can be told apart — the
@@ -74,7 +176,8 @@ defmodule ConfluencePhxMirrorWeb.Code do
   end
 
   # `escape/1` is `Phoenix.HTML.html_escape/1`, so every character of the text is
-  # escaped before it reaches the tuple.
+  # escaped before it reaches the tuple. `documentation/1` builds its answer from
+  # those escapes and from `highlight/2`, which is Makeup's own markup.
   # sobelow_skip ["XSS.Raw"]
   defp plain(text) do
     ~s(<pre class="highlight"><code>#{escape(text)}</code></pre>) |> raw()
