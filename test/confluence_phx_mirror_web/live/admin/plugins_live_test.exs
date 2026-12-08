@@ -111,6 +111,26 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     assert has_element?(view, "#macro-attrs")
   end
 
+  test "the draft box starts with an example, and switching hook swaps it until it is edited", %{
+    conn: conn
+  } do
+    {:ok, view, html} = live(conn, ~p"/admin/plugins")
+
+    # Something to run, not an empty box.
+    assert html =~ "String.replace(html"
+    assert html =~ "examples/plugins"
+
+    view |> element("#hook") |> render_change(%{"hook" => "markdown"})
+    assert render(view) =~ "String.replace(markdown"
+
+    # Once somebody types, the text is theirs and a hook change leaves it alone.
+    view |> element("#source") |> render_change(%{"source" => "markdown"})
+    view |> element("#hook") |> render_change(%{"hook" => "html"})
+
+    assert view |> element("#source") |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() ==
+             "markdown"
+  end
+
   test "the script box remembers what was typed", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
@@ -186,6 +206,9 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
 
     assert modal =~ "attr(html_elem_tuple, selector, attribute_name, mutation)"
     assert modal =~ "Changes the attribute values of the elements"
+    # The Markdown is rendered, not printed: no heading hashes, no fences.
+    refute modal =~ "## "
+    refute modal =~ "```"
 
     view |> element("#close-function-doc") |> render_click()
 

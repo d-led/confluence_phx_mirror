@@ -15,7 +15,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   use ConfluencePhxMirrorWeb, :live_view
 
   import ConfluencePhxMirrorWeb.AdminComponents
-  import ConfluencePhxMirrorWeb.Code, only: [code_block: 1]
+  import ConfluencePhxMirrorWeb.Code, only: [code_block: 1, documentation: 1]
   import ConfluencePhxMirrorWeb.UIComponents, only: [searchable_select: 1]
 
   alias ConfluencePhxMirror.Mirror
@@ -38,7 +38,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
        hook: "html",
        macro_name: "",
        macro_attrs: "{}",
-       source: "",
+       source: Playground.starter("html").source,
+       starter: Playground.starter("html").path,
        outcome: nil
      )}
   end
@@ -89,8 +90,20 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   def handle_event("close-document", _params, socket),
     do: {:noreply, assign(socket, function_doc: nil)}
 
-  def handle_event("hook", %{"hook" => hook}, socket) when hook in ["html", "markdown", "macro"],
-    do: {:noreply, assign(socket, hook: hook, outcome: nil)}
+  # Switching hook swaps the draft for that hook's starter, but only while the
+  # box still holds one: text somebody typed is theirs.
+  def handle_event("hook", %{"hook" => hook}, socket)
+      when hook in ["html", "markdown", "macro"] do
+    starter = Playground.starter(hook)
+
+    socket =
+      if socket.assigns.starter == :edited,
+        do: assign(socket, hook: hook, outcome: nil),
+        else:
+          assign(socket, hook: hook, source: starter.source, starter: starter.path, outcome: nil)
+
+    {:noreply, socket}
+  end
 
   def handle_event("macro", params, socket) do
     {:noreply,
@@ -106,12 +119,21 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   # Editing the draft drops the answer below it: a box that keeps showing the
   # previous script's output beside a changed script is a box that lies.
   def handle_event("source", %{"source" => source}, socket),
-    do: {:noreply, assign(socket, source: source, outcome: nil)}
+    do: {:noreply, assign(socket, source: source, starter: :edited, outcome: nil)}
 
   def handle_event("load_script", %{"path" => path}, socket) do
     case Enum.find(socket.assigns.scripts, &(&1.path == path)) do
-      nil -> {:noreply, put_flash(socket, :error, "That script is no longer in the folder.")}
-      script -> {:noreply, assign(socket, source: script.source, hook: script.hook, outcome: nil)}
+      nil ->
+        {:noreply, put_flash(socket, :error, "That script is no longer in the folder.")}
+
+      script ->
+        {:noreply,
+         assign(socket,
+           source: script.source,
+           starter: script.path,
+           hook: script.hook,
+           outcome: nil
+         )}
     end
   end
 
@@ -282,6 +304,17 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
               </label>
             </div>
 
+            <p class="text-xs text-base-content/70">
+              The script's <strong>last expression</strong>
+              is its answer: a string is the
+              text that goes on. Anything else is no opinion — the input passes through
+              unchanged. A script that fails is skipped the same way, and a <code>macro</code>
+              script that fails declines.
+              <span :if={is_binary(@starter)} class="block text-base-content/60">
+                Starting from <code>{@starter}</code>.
+              </span>
+            </p>
+
             <label class="block text-xs font-medium">
               Draft script <textarea
                 name="source"
@@ -348,11 +381,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
         >{@doc[:signature]}{if @doc[:spec], do: "
     " <> @doc[:spec], else: ""}</pre>
 
-        <div
-          :if={@doc[:doc]}
-          class="mt-3 whitespace-pre-wrap text-xs text-base-content/80"
-        >
-          {@doc[:doc]}
+        <div :if={@doc[:doc]} class="mt-3 space-y-1 text-xs text-base-content/80">
+          {documentation(@doc[:doc])}
         </div>
       </div>
     </div>

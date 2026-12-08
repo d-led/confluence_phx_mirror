@@ -27,6 +27,48 @@ defmodule ConfluencePhxMirror.Plugins.Playground do
   # Enough to see the shape of a module's API without a wall of text.
   @function_limit 200
 
+  @builtin %{
+    "html" =>
+      "# The page's HTML, before it becomes Markdown.\nString.replace(html, \"—\", \"--\")\n",
+    "markdown" => "# The converted Markdown.\nString.replace(markdown, \"—\", \"--\")\n",
+    "macro" =>
+      "# Draw one macro; nil declines and the mirror keeps its own drawing.\nif macro[\"name\"] == \"drawio\", do: \"<p>a diagram</p>\"\n"
+  }
+
+  @doc """
+  A script to start from — the draft box is never empty.
+
+  The first example in `examples/plugins` for the hook, when the checkout has the
+  folder, so the starting point is code the suite runs; otherwise a small script
+  that does something visible and harmless. Either way the screen names where it
+  came from, and typing replaces it.
+  """
+  @spec starter(String.t()) :: %{source: String.t(), path: String.t() | nil}
+  def starter(hook) do
+    example(hook) || %{source: Map.fetch!(@builtin, hook), path: nil}
+  end
+
+  # Examples are part of the repository, not of a release, so a deployment
+  # without them falls back rather than showing an empty box. The paths come from
+  # `Path.wildcard/1` under a folder this module builds, never from a caller.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp example(hook) do
+    folder = Path.join([File.cwd!(), "examples", "plugins"])
+
+    folder
+    |> Path.join(["*", hook, "*.exs"])
+    |> Path.wildcard()
+    |> Enum.sort()
+    |> List.first()
+    |> case do
+      nil -> nil
+      path -> %{source: File.read!(path), path: Path.relative_to(path, File.cwd!())}
+    end
+  end
+
+  # A deployment without the examples folder still gets a draft box with
+  # something in it: each of these runs and does something visible.
+
   @typedoc "A draft's outcome, with the input it was given."
   @type outcome :: %{
           hook: String.t(),
