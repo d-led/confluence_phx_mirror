@@ -303,10 +303,34 @@ defmodule ConfluencePhxMirror.Export.Markdown do
   # so the export gives it back; with no site named in the context, the words stay
   # and the link goes, which is what the HTML export does with a target it cannot
   # serve.
-  defp site_address("/people/" <> rest, ctx), do: site_piece("/wiki/people/" <> rest, ctx)
-  defp site_address("/labels/" <> rest, ctx), do: site_piece("/wiki/label/" <> rest, ctx)
-  defp site_address("/spaces/" <> rest, ctx), do: site_piece("/wiki/spaces/" <> rest, ctx)
+  defp site_address("/people/" <> rest, ctx),
+    do: site_piece(site_prefix(ctx) <> "/people/" <> rest, ctx)
+
+  defp site_address("/labels/" <> rest, ctx),
+    do: site_piece(site_prefix(ctx) <> "/label/" <> rest, ctx)
+
+  defp site_address("/spaces/" <> rest, ctx),
+    do: site_piece(site_prefix(ctx) <> "/spaces/" <> rest, ctx)
+
   defp site_address(_href, _ctx), do: nil
+
+  # Where the site keeps its wiki: `/wiki` on Cloud, and nothing at all on a Data
+  # Center install, which serves `/spaces/…` and `/download/attachments/…` from its
+  # root (or from whatever context path it was deployed at). The address the sync
+  # recorded for this page says which — writing `/wiki` into every export sent a
+  # DC reader to a path the install does not answer.
+  defp site_prefix(ctx) do
+    case Map.get(ctx, :source_url) do
+      url when is_binary(url) ->
+        case URI.parse(url).path do
+          "/wiki" <> _rest -> "/wiki"
+          _no_prefix -> ""
+        end
+
+      _no_site ->
+        ""
+    end
+  end
 
   defp site_piece(path, ctx) do
     case Map.get(ctx, :source_url) do
@@ -334,7 +358,11 @@ defmodule ConfluencePhxMirror.Export.Markdown do
   defp foreign_attachment("/attachments/" <> _rest = href, ctx) do
     with [_, owner, name] <- Regex.run(~r{^/attachments/[^/]+/(\d+)/[^/]+/(.+)$}, href),
          origin when is_binary(origin) and origin != "" <- Map.get(ctx, :source_url) do
-      origin |> site_origin() |> Kernel.<>("/wiki/download/attachments/#{owner}/#{name}")
+      prefix = site_prefix(ctx)
+
+      origin
+      |> site_origin()
+      |> Kernel.<>("#{prefix}/download/attachments/#{owner}/#{name}")
     else
       _ -> Path.basename(href)
     end

@@ -79,6 +79,30 @@ defmodule ConfluencePhxMirror.Export.MarkdownTest do
       assert md =~ "Dana"
       refute md =~ "]("
     end
+
+    # A Data Center install serves `/spaces/…` and `/download/attachments/…` from
+    # its own root; the `/wiki` segment belongs to Cloud alone. Written blindly,
+    # every link in a DC export pointed at a path the install does not answer.
+    test "on a Data Center site there is no /wiki in the address" do
+      ctx =
+        Map.put(@ctx, :source_url, "http://localhost:8090/spaces/ds/pages/131089/Lay+out")
+
+      page = Markdown.from_html(~s(<p><a href="/people/557058%3Aabc">Dana</a></p>), ctx)
+      assert page =~ "[Dana](http://localhost:8090/people/557058%3Aabc)"
+
+      hidden =
+        Markdown.from_html(~s(<p><a href="/spaces/DS/pages/999/Hidden">Hidden</a></p>), ctx)
+
+      assert hidden =~ "[Hidden](http://localhost:8090/spaces/DS/pages/999/Hidden)"
+
+      foreign =
+        Markdown.from_html(
+          ~s(<p><a href="/attachments/DS/131100/131115/prev.jpg">prev</a></p>),
+          ctx
+        )
+
+      assert foreign =~ "[prev](http://localhost:8090/download/attachments/131100/prev.jpg)"
+    end
   end
 
   test "rewrites attachment links and images to the page folder" do
