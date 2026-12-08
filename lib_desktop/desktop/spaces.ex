@@ -67,7 +67,7 @@ defmodule ConfluencePhxMirror.Desktop.Spaces do
     # fetched now would be the sample's spaces, drawn beside the real site and
     # offered for mirroring. `Desktop.Application.after_start/0` asks once the
     # workspace knows its site.
-    {:ok, %{spaces: nil, source: nil, error: nil, refreshing?: false, task: nil}}
+    {:ok, %{spaces: nil, source: nil, error: nil, refreshing?: false, task: nil, asked: nil}}
   end
 
   @impl true
@@ -103,7 +103,13 @@ defmodule ConfluencePhxMirror.Desktop.Spaces do
     # The site answered, so whatever it refused before has been repaired — or
     # never happened. The home screen reads this.
     ConfluencePhxMirror.Desktop.Health.clear()
-    {:noreply, %{state | spaces: spaces, source: source, error: nil, refreshing?: false}}
+
+    # The answer is the end of the task as far as this module is concerned: a
+    # task that has spoken cannot turn its own exit into the failure the screens
+    # report. That is how `(noproc)` reached a window — the answer arrived, then
+    # the exit did, and the exit won.
+    {:noreply,
+     %{state | spaces: spaces, source: source, error: nil, refreshing?: false, task: nil}}
   end
 
   def handle_info({:loaded, source, {:error, reason}}, state) do
@@ -120,15 +126,21 @@ defmodule ConfluencePhxMirror.Desktop.Spaces do
     if ConfluencePhxMirror.Desktop.Health.refusal?(reason),
       do: ConfluencePhxMirror.Desktop.Health.auth_refused(reason)
 
-    {:noreply, %{state | spaces: spaces, source: source, error: reason, refreshing?: false}}
+    {:noreply,
+     %{state | spaces: spaces, source: source, error: reason, refreshing?: false, task: nil}}
   end
 
-  # The task says `:loaded` before it exits, so this is normally only the exit.
+  # The task says `:loaded` before it exits, so this is normally only the exit —
+  # and an answer clears `task`, which is what keeps an exit from replacing it.
+  #
+  # A fetch that dies having said nothing is reported against the question it was
+  # asked: `asked` is the source it went to, because a list "still loading" for
+  # ever is the failure that looks like patience.
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{task: ref} = state) do
     if reason == :normal do
       {:noreply, %{state | task: nil}}
     else
-      {:noreply, %{state | task: nil, refreshing?: false, error: reason}}
+      {:noreply, %{state | task: nil, refreshing?: false, error: reason, source: state.asked}}
     end
   end
 
@@ -168,6 +180,7 @@ defmodule ConfluencePhxMirror.Desktop.Spaces do
 
   defp start_refresh(state) do
     parent = self()
+    asked = Source.source()
 
     # The source is read inside the task and comes back with the answer, so what
     # is stored is *which* source produced this list — see `current?/1`.
@@ -176,12 +189,12 @@ defmodule ConfluencePhxMirror.Desktop.Spaces do
            send(parent, {:loaded, source, source.spaces([])})
          end) do
       {:ok, pid} ->
-        %{state | refreshing?: true, task: Process.monitor(pid)}
+        %{state | refreshing?: true, task: Process.monitor(pid), asked: asked}
 
       # Nothing was started, so nothing will answer. Saying "still fetching"
       # forever is the failure that looks like patience.
       {:error, reason} ->
-        %{state | error: reason, refreshing?: false}
+        %{state | error: reason, refreshing?: false, source: asked}
     end
   end
 end

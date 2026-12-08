@@ -364,6 +364,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       end)
 
       apply_runtime_config()
+      apply_credentials()
 
       if root() != before, do: reopen()
 
@@ -643,7 +644,6 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     # the folder the home screen names is the folder a person looks in.
     Application.put_env(@app, :export_tmp_dir, root())
     put_repo_config()
-    put_http_source(base_url: site(), email: email())
     put_source_config()
     put_workspace_info()
     forget_env_tokens()
@@ -733,19 +733,33 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       "client_credentials" ->
         # No stored token to hand over: the token is fetched, and the keeper
         # replaces it before it expires.
+        put_connection([])
         rotate_token()
         :ok
 
       "cookie" ->
         # A session cookie is sent as it was pasted, and expires when the site's
         # session does — which is the connection form's business, not this one's.
-        put_http_source(cookie: token())
+        put_connection(cookie: token())
         :ok
 
       _token ->
-        put_http_source(api_token: token())
+        put_connection(api_token: token())
         :ok
     end
+  end
+
+  # Where the client is told about this workspace, all at once.
+  #
+  # A connection is an address, an account and a secret, and a call that wrote
+  # one of them *while dropping the others* is how a Data Center workspace came
+  # to hold a token and no address: the address arrived with the settings, the
+  # token a moment later, and the second write took the first one away. What the
+  # site then answered was `:host_not_allowed` — a site that could not be
+  # reached whatever the token was, reported to the person as a token they had
+  # not saved.
+  defp put_connection(material) do
+    put_http_source([base_url: site(), email: email()] ++ material)
   end
 
   # ---------------------------------------------------------------------------
@@ -800,7 +814,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
          {:ok, secret} <- oauth_secret(),
          {:ok, %{token: token, expires_in: seconds}} <-
            ConfluencePhxMirror.Auth.ClientCredentials.fetch(client_settings(), secret) do
-      put_http_source(api_token: token)
+      put_connection(api_token: token)
       {:ok, seconds}
     else
       false -> {:error, :not_configured}

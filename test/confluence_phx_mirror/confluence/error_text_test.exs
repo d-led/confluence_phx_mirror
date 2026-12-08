@@ -59,6 +59,16 @@ defmodule ConfluencePhxMirror.Confluence.ErrorTextTest do
     assert sentence =~ "something_new"
   end
 
+  # A client holding a token and no address answers this, and it is the reason a
+  # window once blamed the token for a site it had never been given the address
+  # of.
+  test "a client with no address says the address is the problem, not the token" do
+    sentence = ErrorText.describe(:host_not_allowed)
+
+    assert sentence =~ "address is missing"
+    assert sentence =~ "check the site's URL"
+  end
+
   test "a sentence that is already words is left alone" do
     assert ErrorText.describe("the site said no") == "the site said no"
   end

@@ -52,6 +52,14 @@ defmodule ConfluencePhxMirror.Confluence.ErrorText do
       "a Cloud site is read under /wiki, a Data Center install on its own address."
   end
 
+  # Whether a workspace holds an address at all is this guard's other answer: a
+  # client with a token and no site is a site that cannot be reached whatever the
+  # token is, which reads to a person as a token that was not saved.
+  def describe(:host_not_allowed) do
+    "the site's address is missing, or its answer pointed at another address that " <>
+      "this tool will not follow. Open the connection and check the site's URL."
+  end
+
   def describe({:http, status, _detail}) when is_integer(status) do
     "the site answered HTTP #{status} (#{reason_phrase(status)}). " <> advice(status)
   end

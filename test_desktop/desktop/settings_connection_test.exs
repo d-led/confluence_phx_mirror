@@ -1,0 +1,105 @@
+defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
+  @moduledoc """
+  What the client is told about the workspace it reads through.
+
+  A connection is three things — an address, an account and a secret — and the
+  client is only usable with all of them. This was broken in the order a person
+  does it: the address arrives when the settings are applied, the token a moment
+  later when the credential store answers, and that second write took the
+  address away. A Data Center workspace then held a token and no address, so the
+  site answered `:host_not_allowed` however good the token was — and the window
+  reported it as a token that had not been saved.
+  """
+
+  use ExUnit.Case, async: false
+
+  alias ConfluencePhxMirror.Confluence.{DcHttpSource, HttpSource}
+  alias ConfluencePhxMirror.Desktop.{Credentials, Settings}
+  alias ConfluencePhxMirror.Desktop.Credentials.Memory
+
+  @dc "http://localhost:8090"
+  @cloud "https://acme.atlassian.net"
+  @token "NzA0NTk2NDc0Njk1OnBhdA=="
+
+  setup do
+    home = Path.join(System.tmp_dir!(), "cm-connection-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(home)
+
+    previous_home = Application.get_env(:confluence_phx_mirror, :workspace_home)
+    previous_store = Application.get_env(:confluence_phx_mirror, :desktop_credentials)
+    Application.put_env(:confluence_phx_mirror, :workspace_home, home)
+    Application.put_env(:confluence_phx_mirror, :desktop_credentials, Memory)
+
+    on_exit(fn ->
+      for module <- [HttpSource, DcHttpSource],
+          do: Application.put_env(:confluence_phx_mirror, module, [])
+
+      Credentials.delete(Settings.account(@dc))
+      Credentials.delete(Settings.account(@cloud))
+      restore(:workspace_home, previous_home)
+      restore(:desktop_credentials, previous_store)
+      File.rm_rf!(home)
+    end)
+
+    :ok
+  end
+
+  defp restore(key, nil), do: Application.delete_env(:confluence_phx_mirror, key)
+  defp restore(key, value), do: Application.put_env(:confluence_phx_mirror, key, value)
+
+  # The workspace's own record, which is what the client's configuration is
+  # derived from. Written directly: this is about applying it, not about the
+  # screen that saves it.
+  defp record(site, edition, extra \\ %{}) do
+    settings =
+      Map.merge(%{"site" => site, "edition" => edition, "auth" => %{"mode" => "token"}}, extra)
+
+    File.mkdir_p!(Settings.root())
+    File.write!(Settings.file(), JSON.encode_to_iodata!(settings))
+  end
+
+  defp config(module), do: Application.get_env(:confluence_phx_mirror, module, [])
+
+  test "a Data Center workspace keeps its address when the token is applied" do
+    record(@dc, "data_center")
+    :ok = Credentials.put(Settings.account(@dc), @token)
+
+    Settings.apply_credentials()
+
+    assert config(DcHttpSource)[:base_url] == @dc
+    assert config(DcHttpSource)[:api_token] == @token
+  end
+
+  test "a Data Center workspace is told no account, because its token has none" do
+    record(@dc, "data_center", %{"email" => "someone@example.com"})
+    :ok = Credentials.put(Settings.account(@dc), @token)
+
+    Settings.apply_credentials()
+
+    refute Keyword.has_key?(config(DcHttpSource), :email)
+  end
+
+  test "a Cloud workspace keeps its address and its account beside the token" do
+    record(@cloud, "cloud", %{"email" => "someone@example.com"})
+    :ok = Credentials.put(Settings.account(@cloud), @token)
+
+    Settings.apply_credentials()
+
+    assert config(HttpSource)[:base_url] == @cloud
+    assert config(HttpSource)[:email] == "someone@example.com"
+    assert config(HttpSource)[:api_token] == @token
+  end
+
+  test "a workspace whose secret is gone is left without a token, not with an old one" do
+    record(@dc, "data_center")
+
+    Application.put_env(:confluence_phx_mirror, DcHttpSource,
+      api_token: "a-token-from-another-workspace"
+    )
+
+    Settings.apply_credentials()
+
+    assert config(DcHttpSource)[:base_url] == @dc
+    refute Keyword.has_key?(config(DcHttpSource), :api_token)
+  end
+end
