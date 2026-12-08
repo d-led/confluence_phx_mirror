@@ -143,6 +143,7 @@ defmodule ConfluencePhxMirrorWeb.Layouts do
               <path d="m16 15-3-3 3-3" />
             </svg>
           </button>
+          <.history_arrows :if={tool?()} />
           <.link
             navigate={~p"/"}
             class="group flex items-center gap-2.5 rounded-lg px-1 py-1 transition hover:bg-base-200/70"
@@ -556,6 +557,46 @@ defmodule ConfluencePhxMirrorWeb.Layouts do
   # beside this one. A deployment never sets the key, so nothing in the menu
   # below moves for it.
   defp tool?, do: Application.get_env(:confluence_phx_mirror, :desktop_tool, false)
+
+  @doc """
+  Back and forward, drawn where a browser would draw them.
+
+  The desktop window is a webview with no browser chrome — its screens are
+  ordinary page loads, so the history is there and nothing shows it. A deployment
+  gets nothing: the browser around those pages already has the same two buttons,
+  and drawing a second pair would be two controls for one thing. `history_nav.js`
+  owns the behaviour, delegated so a re-rendered header needs no rebinding.
+  """
+  attr :class, :string, default: nil
+
+  def history_arrows(assigns) do
+    ~H"""
+    <div
+      id="desktop-nav"
+      class={["hidden items-center gap-0.5 sm:flex", @class]}
+      aria-label="History"
+    >
+      <button
+        type="button"
+        data-nav="back"
+        aria-label="Back"
+        title="Back"
+        class="grid size-8 place-items-center rounded-lg text-base-content/70 transition hover:bg-base-200 hover:text-base-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:opacity-40 disabled:hover:bg-transparent"
+      >
+        <.icon name="hero-chevron-left" class="size-4" />
+      </button>
+      <button
+        type="button"
+        data-nav="forward"
+        aria-label="Forward"
+        title="Forward"
+        class="grid size-8 place-items-center rounded-lg text-base-content/70 transition hover:bg-base-200 hover:text-base-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+      >
+        <.icon name="hero-chevron-right" class="size-4" />
+      </button>
+    </div>
+    """
+  end
 
   defp brand_initial(name) do
     name

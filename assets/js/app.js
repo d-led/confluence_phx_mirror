@@ -33,6 +33,7 @@ import "./page_tree";
 import "./socket_status";
 import "./topbar_menus";
 import "./whiteboard";
+import "./history_nav";
 
 const csrfToken = document
   .querySelector("meta[name='csrf-token']")
