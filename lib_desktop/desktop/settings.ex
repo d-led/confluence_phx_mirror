@@ -504,7 +504,6 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     case Supervisor.terminate_child(supervisor(), id) do
       :ok -> :ok
       {:error, :not_found} -> :ok
-      other -> other
     end
   end
 
