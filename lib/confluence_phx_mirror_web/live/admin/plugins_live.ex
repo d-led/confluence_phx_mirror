@@ -48,75 +48,34 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   # Typing narrows the list; it does not change what the playground is pointed
   # at. Confirming does — the rule every assisted selector on the site follows.
   @impl true
-  def handle_event("find", %{"q" => q}, socket) do
-    {:noreply, assign(socket, q: q, matches: search(q))}
-  end
+  def handle_event("find", %{"q" => q}, socket),
+    do: {:noreply, assign(socket, q: q, matches: search(q))}
 
-  def handle_event("confirm-page", %{"q" => q}, socket) do
-    case search(q) do
-      [page] ->
-        {:noreply, assign(socket, q: q, matches: [], page: page, outcome: nil)}
+  def handle_event("confirm-page", %{"q" => q}, socket),
+    do: {:noreply, confirm_page(socket, q)}
 
-      [] ->
-        {:noreply,
-         put_flash(socket, :error, "No page in the mirror answers that — try its Confluence id.")}
-
-      several ->
-        {:noreply, assign(socket, q: q, matches: several)}
-    end
-  end
-
-  def handle_event("pick", %{"id" => id}, socket) do
-    case Mirror.find_page(String.to_integer(id)) do
-      {:ok, page} ->
-        {:noreply, assign(socket, page: page, matches: nil, outcome: nil)}
-
-      {:error, :not_found} ->
-        {:noreply, put_flash(socket, :error, "That page is not in the mirror.")}
-    end
-  end
+  def handle_event("pick", %{"id" => id}, socket),
+    do: {:noreply, pick_page(socket, id)}
 
   # The help panel's search: type `find` and see that `Floki.find/2` exists,
   # because a module list alone does not tell anybody what to write next.
-  def handle_event("functions", %{"query" => query}, socket) do
-    {:noreply, assign(socket, function_query: query, functions: Playground.functions(query))}
-  end
+  def handle_event("functions", %{"query" => query}, socket),
+    do: {:noreply, assign(socket, function_query: query, functions: Playground.functions(query))}
 
   # A signature is not an explanation. The modal shows the function's own
   # documentation and types, read from the module the sandbox is running.
-  def handle_event("document", %{"subject" => subject}, socket) do
-    {:noreply, assign(socket, function_doc: document(subject))}
-  end
+  def handle_event("document", %{"subject" => subject}, socket),
+    do: {:noreply, assign(socket, function_doc: document(subject))}
 
   def handle_event("close-document", _params, socket),
     do: {:noreply, assign(socket, function_doc: nil)}
 
-  # Switching hook swaps the draft for that hook's starter, but only while the
-  # box still holds one: text somebody typed is theirs.
   def handle_event("hook", %{"hook" => hook}, socket)
-      when hook in ["html", "markdown", "macro"] do
-    socket =
-      if socket.assigns.starter == :edited,
-        do: assign(socket, hook: hook, outcome: nil),
-        else:
-          assign(socket,
-            hook: hook,
-            source: Playground.starter(hook),
-            starter: :log_and_pass,
-            outcome: nil
-          )
+      when hook in ["html", "markdown", "macro"],
+      do: {:noreply, swap_draft(socket, hook)}
 
-    {:noreply, socket}
-  end
-
-  def handle_event("macro", params, socket) do
-    {:noreply,
-     assign(socket,
-       macro_name: params["macro_name"] || socket.assigns.macro_name,
-       macro_attrs: params["macro_attrs"] || socket.assigns.macro_attrs,
-       outcome: nil
-     )}
-  end
+  def handle_event("macro", params, socket),
+    do: {:noreply, remember_macro(socket, params)}
 
   # The draft is the textarea; a file from the folder is only ever *read* into it,
   # so trying a configured script never edits the deployment's folder from here.
@@ -125,57 +84,108 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   def handle_event("source", %{"source" => source}, socket),
     do: {:noreply, assign(socket, source: source, starter: :edited, outcome: nil)}
 
-  def handle_event("load_script", %{"path" => path}, socket) do
-    case Enum.find(socket.assigns.scripts, &(&1.path == path)) do
-      nil ->
-        {:noreply, put_flash(socket, :error, "That script is no longer in the folder.")}
-
-      script ->
-        {:noreply,
-         assign(socket,
-           source: script.source,
-           starter: script.path,
-           hook: script.hook,
-           outcome: nil
-         )}
-    end
-  end
+  def handle_event("load_script", %{"path" => path}, socket),
+    do: {:noreply, load_script(socket, path)}
 
   # Only where the folder is the operator's own: a hosted mirror does not write
   # into its own disk, and a button that did would be one nobody could see the
   # result of.
-  def handle_event("stubs", _params, %{assigns: %{local_files?: false}} = socket) do
-    {:noreply, put_flash(socket, :error, "This instance does not write into its folder.")}
+  def handle_event("stubs", _params, %{assigns: %{local_files?: false}} = socket),
+    do: {:noreply, put_flash(socket, :error, "This instance does not write into its folder.")}
+
+  def handle_event("stubs", _params, socket), do: {:noreply, generate_stubs(socket)}
+
+  def handle_event("reload", _params, socket), do: {:noreply, read_again(socket)}
+
+  def handle_event("evaluate", %{"source" => source}, socket),
+    do: {:noreply, evaluate(socket, source)}
+
+  defp confirm_page(socket, q) do
+    case search(q) do
+      [page] ->
+        assign(socket, q: q, matches: [], page: page, outcome: nil)
+
+      [] ->
+        put_flash(socket, :error, "No page in the mirror answers that — try its Confluence id.")
+
+      several ->
+        assign(socket, q: q, matches: several)
+    end
   end
 
-  def handle_event("stubs", _params, socket) do
+  defp pick_page(socket, id) do
+    case Mirror.find_page(String.to_integer(id)) do
+      {:ok, page} ->
+        assign(socket, page: page, matches: nil, outcome: nil)
+
+      {:error, :not_found} ->
+        put_flash(socket, :error, "That page is not in the mirror.")
+    end
+  end
+
+  # Text somebody typed is theirs: a hook change leaves it alone. A box still
+  # holding the starter gets that hook's own.
+  defp swap_draft(%{assigns: %{starter: :edited}} = socket, hook),
+    do: assign(socket, hook: hook, outcome: nil)
+
+  defp swap_draft(socket, hook) do
+    assign(socket,
+      hook: hook,
+      source: Playground.starter(hook),
+      starter: :log_and_pass,
+      outcome: nil
+    )
+  end
+
+  defp remember_macro(socket, params) do
+    assign(socket,
+      macro_name: params["macro_name"] || socket.assigns.macro_name,
+      macro_attrs: params["macro_attrs"] || socket.assigns.macro_attrs,
+      outcome: nil
+    )
+  end
+
+  defp load_script(socket, path) do
+    case Enum.find(socket.assigns.scripts, &(&1.path == path)) do
+      nil ->
+        put_flash(socket, :error, "That script is no longer in the folder.")
+
+      script ->
+        assign(socket,
+          source: script.source,
+          starter: script.path,
+          hook: script.hook,
+          outcome: nil
+        )
+    end
+  end
+
+  defp generate_stubs(socket) do
     case Playground.stubs() do
       {:ok, %{written: written, kept: kept}} ->
         Plugins.load()
 
-        {:noreply,
-         socket
-         |> assign(scripts: Plugins.scripts())
-         |> put_flash(:info, stub_note(socket.assigns.folder, written, kept))}
+        socket
+        |> assign(scripts: Plugins.scripts())
+        |> put_flash(:info, stub_note(socket.assigns.folder, written, kept))
 
       {:error, {path, reason}} ->
-        {:noreply, put_flash(socket, :error, "Could not write #{path} (#{reason}).")}
+        put_flash(socket, :error, "Could not write #{path} (#{reason}).")
     end
   end
 
-  def handle_event("reload", _params, socket) do
+  defp read_again(socket) do
     Plugins.load()
 
-    {:noreply,
-     socket
-     |> assign(scripts: Plugins.scripts())
-     |> put_flash(:info, "The folder was read again.")}
+    socket
+    |> assign(scripts: Plugins.scripts())
+    |> put_flash(:info, "The folder was read again.")
   end
 
-  def handle_event("evaluate", %{"source" => source}, socket) do
+  defp evaluate(socket, source) do
     case draft(socket.assigns, source) do
-      {:ok, outcome} -> {:noreply, assign(socket, outcome: outcome, source: source)}
-      {:error, message} -> {:noreply, put_flash(socket, :error, message)}
+      {:ok, outcome} -> assign(socket, outcome: outcome, source: source)
+      {:error, message} -> put_flash(socket, :error, message)
     end
   end
 
