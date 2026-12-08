@@ -24,7 +24,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   require Logger
 
   alias ConfluencePhxMirror.Blobs.LocalStore
-  alias ConfluencePhxMirror.Confluence.HttpSource
+  alias ConfluencePhxMirror.Confluence.{DcHttpSource, HttpSource}
   alias ConfluencePhxMirror.Desktop.Credentials
   alias ConfluencePhxMirror.Sites
 
@@ -114,7 +114,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   at it.
   """
   @spec file() :: Path.t()
-  def file, do: Path.join(default_root(), @settings)
+  def file, do: Application.get_env(@app, :settings_file) || Path.join(default_root(), @settings)
 
   @doc "The catalogue."
   @spec database() :: Path.t()
@@ -192,6 +192,46 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   @doc "The account it signs in as, or `nil` for a bearer token."
   @spec email() :: String.t() | nil
   def email, do: read()["email"]
+
+  @doc """
+  Which edition of Confluence this workspace mirrors: `"cloud"` or
+  `"data_center"`.
+
+  The two are read by two clients, and the difference is not a detail a client
+  can discover for itself — a Data Center install serves its REST root from its
+  own address rather than under `/wiki`, and signs in with a personal access
+  token instead of an Atlassian account. So the person who typed the address
+  says which it is, once, and the tool keeps it beside the address.
+
+  A workspace recorded before the choice existed has no field, and is Cloud: that
+  is what the tool was. So is anything else: there are two editions, and a value
+  naming neither cannot mean a third.
+  """
+  @spec edition() :: String.t()
+  def edition, do: edition(read()["edition"])
+
+  @doc "The edition a recorded value names; anything but Data Center is Cloud."
+  @spec edition(term()) :: String.t()
+  def edition("data_center"), do: "data_center"
+  def edition(_cloud), do: "cloud"
+
+  @doc "The client module this workspace reads through, chosen by its edition."
+  @spec source_module() :: module()
+  def source_module, do: source_module(edition())
+
+  @doc "The client module an edition reads through."
+  @spec source_module(String.t()) :: module()
+  def source_module("data_center"), do: DcHttpSource
+  def source_module(_cloud), do: HttpSource
+
+  @doc "The edition a first-run form offers, from `CM_CONFLUENCE_EDITION`."
+  @spec suggested_edition() :: String.t() | nil
+  def suggested_edition do
+    case from_env("CM_CONFLUENCE_EDITION") do
+      nil -> nil
+      value -> edition(String.downcase(value))
+    end
+  end
 
   @doc """
   The site a first-run form offers, from `CM_CONFLUENCE_SITE`. `nil` when the
@@ -317,6 +357,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       update(fn settings ->
         settings
         |> Map.put("site", site)
+        |> Map.put("edition", edition(attrs[:edition] || attrs["edition"]))
         |> Map.put("email", blank(attrs[:email] || attrs["email"]))
         |> put_folder(folder)
       end)
@@ -467,6 +508,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     put_http_source(base_url: site(), email: email())
     put_source_config()
     put_workspace_info()
+    forget_env_tokens()
     :ok
   end
 
@@ -626,21 +668,48 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     cond do
       not present?(site()) -> :ok
       present?(System.get_env("CM_SOURCE")) -> :ok
-      true -> Application.put_env(@app, :source, HttpSource)
+      true -> Application.put_env(@app, :source, source_module())
     end
   end
 
-  # Only keys with a value: `HttpSource` reads what is there and falls back to
-  # its own defaults, and a nil in this list would be a value.
-  defp put_http_source(pairs) do
-    config =
-      pairs
-      |> Enum.reject(fn {_key, value} -> blank(value) == nil end)
-      |> Enum.reduce(Application.get_env(@app, HttpSource, []), fn {key, value}, acc ->
-        Keyword.put(acc, key, value)
-      end)
+  # Only keys with a value: the client reads what is there and falls back to its
+  # own defaults, and a nil in this list would be a value. They are written to the
+  # client this workspace reads through, so a Data Center workspace's address lands
+  # where its client looks for it — and never with an `:email`, which no Data Center
+  # personal access token has.
+  #
+  # The three connection keys are *replaced*, not merged. Merging kept the previous
+  # site's account when the field was cleared, and the client's other settings
+  # (`page_size`, `retries`, `spaces`) are not this function's to touch.
+  @connection_keys [:base_url, :email, :api_token]
 
-    Application.put_env(@app, HttpSource, config)
+  defp put_http_source(pairs) do
+    module = source_module()
+    pairs = if module == DcHttpSource, do: Keyword.drop(pairs, [:email]), else: pairs
+
+    kept = Keyword.drop(Application.get_env(@app, module, []), @connection_keys)
+    written = Enum.reject(pairs, fn {_key, value} -> blank(value) == nil end)
+
+    Application.put_env(@app, module, Keyword.merge(kept, written))
+  end
+
+  @doc """
+  Forgets any token `config/runtime.exs` seeded from the environment.
+
+  A server reads its token from `CM_DC_TOKEN` or `CM_ATL_TOKEN` at boot. The tool
+  keeps one token per site in the machine's credential store and writes it with
+  `apply_credentials/0` once the window is up — so what the environment left
+  behind must not stand in for a token this workspace does not have. Least of all
+  a Cloud token, seeded into *both* clients, arriving at a Data Center address.
+  """
+  @spec forget_env_tokens() :: :ok
+  def forget_env_tokens do
+    for module <- [HttpSource, DcHttpSource] do
+      config = Application.get_env(@app, module, [])
+      Application.put_env(@app, module, Keyword.delete(config, :api_token))
+    end
+
+    :ok
   end
 
   # A secret is required, not defaulted: an empty one would be stored and then

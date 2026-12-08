@@ -17,6 +17,17 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     [%{key: "ENG", name: "Engineering"}, %{key: "PROD", name: "Product"}]
   end
 
+  test "the connection form asks which edition, and keeps the answer it was given" do
+    html = Page.setup(%{edition: "data_center"})
+
+    assert html =~ ~s(<select name="edition")
+    assert html =~ ~s(<option value="data_center" selected)
+    refute html =~ ~s(<option value="cloud" selected)
+
+    # A refused submission comes back with what was chosen, like the other fields.
+    assert Page.setup(%{edition: "cloud"}) =~ ~s(<option value="cloud" selected)
+  end
+
   test "every row is a checkbox that feeds the one button" do
     html = Page.spaces(spaces(), %{}, %{matching: 2})
 

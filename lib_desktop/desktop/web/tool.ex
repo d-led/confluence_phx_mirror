@@ -52,6 +52,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   post "/__tool/setup" do
     attrs = %{
       site: conn.params["site"],
+      edition: conn.params["edition"],
       email: conn.params["email"],
       secret: conn.params["secret"],
       root: conn.params["root"]
@@ -76,6 +77,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
           422,
           Page.setup(%{
             site: attrs.site,
+            edition: attrs.edition,
             email: attrs.email,
             root: attrs.root,
             error: explain(reason)

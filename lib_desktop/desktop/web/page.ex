@@ -16,9 +16,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   @doc """
   The configuration form.
 
-  `assigns` may carry `:site` and `:email` to keep what was typed, and `:error`
-  to say why the last submission was not accepted — a form that clears itself
-  and says nothing is the one thing a first run must not do.
+  `assigns` may carry `:site`, `:edition` and `:email` to keep what was typed,
+  and `:error` to say why the last submission was not accepted — a form that
+  clears itself and says nothing is the one thing a first run must not do.
   """
   @spec setup(map()) :: String.t()
   def setup(assigns \\ %{}) do
@@ -29,6 +29,8 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     site = escape(assigns[:site] || Settings.site() || Settings.suggested_site() || "")
     email = escape(assigns[:email] || Settings.email() || Settings.suggested_email() || "")
     folder = escape(assigns[:root] || Settings.root() || "")
+    edition =
+      Settings.edition(assigns[:edition] || Settings.suggested_edition() || Settings.edition())
 
     # Whether a token is already stored for *this* site decides whether the field
     # is required, and nothing else. The stored value is never rendered: a secret
@@ -70,9 +72,21 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           <small>Leave the <code>https://</code> off if you like — it is assumed.</small>
         </label>
         <label>
+          <span>Confluence edition</span>
+          <select name="edition">
+            <option value="cloud"#{if edition == "cloud", do: " selected"}>Cloud</option>
+            <option value="data_center"#{if edition == "data_center", do: " selected"}>Data Center / Server</option>
+          </select>
+          <small>
+            A Cloud site is read at <code>/wiki/rest/api</code> and signs in with an
+            Atlassian API token. A Data Center install is read at <code>/rest/api</code>
+            on its own address and signs in with a personal access token.
+          </small>
+        </label>
+        <label>
           <span>Account e-mail</span>
           <input name="email" type="email" placeholder="you@acme.com" value="#{email}">
-          <small>Leave blank for a Server/Data Center personal access token.</small>
+          <small>Cloud only. Leave blank for a Data Center personal access token.</small>
         </label>
         <label>
           <span>API token</span>
