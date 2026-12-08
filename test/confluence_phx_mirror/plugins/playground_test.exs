@@ -81,6 +81,39 @@ defmodule ConfluencePhxMirror.Plugins.PlaygroundTest do
     end
   end
 
+  describe "example stubs" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "cm-stubs-#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(dir) end)
+      %{dir: dir}
+    end
+
+    test "one log-and-pass script per hook, and each of them runs", %{dir: dir} do
+      assert {:ok, %{written: written, kept: []}} = Playground.stubs(dir)
+      assert length(written) == 3
+
+      for hook <- Playground.hooks() do
+        source = File.read!(Path.join([dir, "example", hook, "01-log-and-pass.exs"]))
+        assert {:ok, %{stdio: stdio}} = Plugins.preview(hook, input(hook), %{}, source)
+        assert stdio != ""
+      end
+    end
+
+    test "a second press keeps what is there instead of overwriting it", %{dir: dir} do
+      {:ok, _} = Playground.stubs(dir)
+      path = Path.join([dir, "example", "html", "01-log-and-pass.exs"])
+      File.write!(path, "# edited by hand\nhtml\n")
+
+      assert {:ok, %{written: [], kept: kept}} = Playground.stubs(dir)
+      assert length(kept) == 3
+      assert File.read!(path) == "# edited by hand\nhtml\n"
+    end
+
+    defp input("html"), do: "<p>x</p>"
+    defp input("markdown"), do: "x\n"
+    defp input("macro"), do: %{"name" => "drawio", "attrs" => %{}}
+  end
+
   describe "the help the screen shows" do
     test "names the hooks, what they are given and what they must answer" do
       help = Playground.help()

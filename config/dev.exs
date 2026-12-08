@@ -132,3 +132,8 @@ config :confluence_phx_mirror, catalogue_metrics: true
 
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
+
+# A checkout writes into its own plugins folder: the playground can generate
+# stubs there and the operator sees them in an editor. A release cannot — see
+# `ConfluencePhxMirror.Plugins.local_files?/0`.
+config :confluence_phx_mirror, local_files: true

@@ -97,3 +97,6 @@ config :logger, level: :info
 # "background disconnects". The window has one client on loopback, so a socket
 # that outlives a nap costs a process and nothing else.
 config :confluence_phx_mirror, :live_socket_timeout, 600_000
+
+# The desktop app owns its folder: the playground generates stubs into it.
+config :confluence_phx_mirror, local_files: true

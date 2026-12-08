@@ -54,3 +54,9 @@ end)
   {ConfluencePhxMirror.Fixtures, :base_blobs},
   ConfluencePhxMirror.Fixtures.blob_files()
 )
+
+# The suite runs as an empty plugins folder. The default is the operator's own
+# data directory, which on a developer's machine has scripts in it — a suite that
+# read them would be a suite about somebody's checkout, and every export in it
+# would be rewritten by somebody's rule.
+ConfluencePhxMirror.Plugins.load("/nonexistent/cm-plugins")

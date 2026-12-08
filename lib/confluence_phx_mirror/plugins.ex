@@ -102,17 +102,34 @@ defmodule ConfluencePhxMirror.Plugins do
   @doc """
   The folder scripts are read from.
 
-  `CM_PLUGINS_DIR` says otherwise; without it the folder sits beside the
-  application, which is where an operator working in a checkout would put it and
-  where a release unpacks.
+  `CM_PLUGINS_DIR` says otherwise; without it the folder is
+  `<user data>/confluence_phx_mirror/plugins` — the operator's own data
+  directory, which is where the desktop app keeps the folder it generates stubs
+  into. It is deliberately *not* a folder in the checkout or in `/tmp`: a
+  deployment sets the variable, and a developer's scripts should not be one
+  `git status` away from being committed.
   """
   @spec dir() :: Path.t()
   def dir do
     case Application.get_env(:confluence_phx_mirror, :plugins_dir) do
       dir when is_binary(dir) and dir != "" -> dir
-      _unset -> Path.join(File.cwd!(), "plugins")
+      _unset -> Path.join(data_home(), "plugins")
     end
   end
+
+  defp data_home, do: :filename.basedir(:user_data, "confluence_phx_mirror") |> to_string()
+
+  @doc """
+  Whether this copy of the application may write into the plugins folder.
+
+  True where the folder is the operator's own — the desktop app and a checkout in
+  development — and false everywhere else. A hosted mirror reads the folder its
+  deployment shipped and nothing else: a button that generates files into a
+  server's disk is a button nobody can see the result of, on a machine nobody is
+  sitting at.
+  """
+  @spec local_files?() :: boolean()
+  def local_files?, do: Application.get_env(:confluence_phx_mirror, :local_files, false)
 
   @doc """
   What a script is told about the page it is rewriting.

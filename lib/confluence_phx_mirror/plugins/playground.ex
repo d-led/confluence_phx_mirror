@@ -144,6 +144,68 @@ defmodule ConfluencePhxMirror.Plugins.Playground do
     |> Enum.reject(&(&1 == Kernel.SpecialForms))
   end
 
+  # Three scripts that log what they are handed and answer it unchanged: a
+  # starting point an operator can watch work before writing a rule that changes
+  # anything.
+  @stubs %{
+    "html" => """
+    # Logs what the html hook receives and passes it on unchanged.
+    IO.puts("html for " <> (page["title"] || "a page") <> ", " <> Integer.to_string(String.length(html)) <> " characters")
+    html
+    """,
+    "markdown" => """
+    # Logs the converted Markdown and passes it on unchanged.
+    IO.puts("markdown for " <> (page["title"] || "a page") <> ", " <> Integer.to_string(String.length(markdown)) <> " characters")
+    markdown
+    """,
+    "macro" => """
+    # Logs every macro it is asked about and declines, so the mirror draws it.
+    IO.puts("macro: " <> macro["name"])
+    nil
+    """
+  }
+
+  @doc """
+  Writes a log-and-pass-through script for each hook into `folder`.
+
+  `folder` is a plugin directory (`ConfluencePhxMirror.Plugins.dir/0` by
+  default); the scripts land in `example/<hook>/01-log-and-pass.exs`. A file that
+  is already there is **not** overwritten — an operator's edit is theirs, and a
+  button called "generate" is not a button called "reset" — so the answer says
+  what was written and what was left alone.
+  """
+  @spec stubs(Path.t() | nil) ::
+          {:ok, %{written: [String.t()], kept: [String.t()]}} | {:error, term()}
+  def stubs(folder \\ nil) do
+    folder = folder || Plugins.dir()
+
+    Enum.reduce_while(@stubs, {:ok, %{written: [], kept: []}}, fn {hook, source}, {:ok, acc} ->
+      path = Path.join([folder, "example", hook, "01-log-and-pass.exs"])
+
+      with :ok <- File.mkdir_p(Path.dirname(path)),
+           {:ok, result} <- write_once(path, source) do
+        {:cont, {:ok, Map.update!(acc, result, &[Path.relative_to(path, folder) | &1])}}
+      else
+        {:error, reason} -> {:halt, {:error, {path, reason}}}
+      end
+    end)
+    |> then(fn
+      {:ok, acc} -> {:ok, %{written: Enum.reverse(acc.written), kept: Enum.reverse(acc.kept)}}
+      error -> error
+    end)
+  end
+
+  defp write_once(path, source) do
+    if File.exists?(path) do
+      {:ok, :kept}
+    else
+      case File.write(path, source) do
+        :ok -> {:ok, :written}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
   @doc """
   The functions a script may call whose name contains `query` — the help panel's
   live search.

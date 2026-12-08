@@ -186,6 +186,24 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     assert help =~ "goes on unchanged"
   end
 
+  test "the stub button belongs to a copy that owns its folder", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    # The suite runs as a hosted copy would: it reads the folder, never writes it.
+    refute has_element?(view, "#generate-stubs")
+    assert render(view) =~ "This instance does not write into that folder"
+
+    TestConfig.put(:local_files, true)
+    TestConfig.put(:plugins_dir, Path.join(System.tmp_dir!(), "cm-stub-live-#{System.unique_integer([:positive])}"))
+
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    assert has_element?(view, "#generate-stubs")
+    view |> element("#generate-stubs") |> render_click()
+
+    assert render(view) =~ "example script(s) under"
+  end
+
   test "the help panel finds a function by name", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 

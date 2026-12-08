@@ -29,6 +29,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
        folder: Plugins.dir(),
        scripts: Plugins.scripts(),
        help: Playground.help(),
+       local_files?: Plugins.local_files?(),
        functions: [],
        function_query: "",
        function_doc: nil,
@@ -137,6 +138,28 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
     end
   end
 
+  # Only where the folder is the operator's own: a hosted mirror does not write
+  # into its own disk, and a button that did would be one nobody could see the
+  # result of.
+  def handle_event("stubs", _params, %{assigns: %{local_files?: false}} = socket) do
+    {:noreply, put_flash(socket, :error, "This instance does not write into its folder.")}
+  end
+
+  def handle_event("stubs", _params, socket) do
+    case Playground.stubs() do
+      {:ok, %{written: written, kept: kept}} ->
+        Plugins.load()
+
+        {:noreply,
+         socket
+         |> assign(scripts: Plugins.scripts())
+         |> put_flash(:info, stub_note(socket.assigns.folder, written, kept))}
+
+      {:error, {path, reason}} ->
+        {:noreply, put_flash(socket, :error, "Could not write #{path} (#{reason}).")}
+    end
+  end
+
   def handle_event("reload", _params, socket) do
     Plugins.load()
 
@@ -165,6 +188,17 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
       {:ok, Playground.run(hook, page, macro(assigns), text)}
     end
   end
+
+  defp stub_note(folder, [], kept),
+    do: "Nothing to write: #{length(kept)} example script(s) already in #{folder}."
+
+  defp stub_note(folder, written, []),
+    do: "Wrote #{length(written)} example script(s) under #{folder}/example."
+
+  defp stub_note(folder, written, kept),
+    do:
+      "Wrote #{length(written)} example script(s) under #{folder}/example, kept " <>
+        "#{length(kept)} that were already there."
 
   defp search(""), do: []
 
@@ -228,13 +262,29 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
           <button type="button" phx-click="reload" id="reload-plugins" class="btn btn-outline btn-sm">
             Read the folder again
           </button>
+          <button
+            :if={@local_files?}
+            type="button"
+            phx-click="stubs"
+            id="generate-stubs"
+            class="btn btn-outline btn-sm"
+            title={"Writes example/html, example/markdown and example/macro into #{@folder}"}
+          >
+            Generate example stubs
+          </button>
         </:actions>
       </.admin_header>
 
       <div class="mt-4 grid gap-4 lg:grid-cols-[20rem_1fr]">
         <section class="rounded-xl border border-base-300/70 bg-base-100 p-4">
           <h2 class="text-sm font-semibold">In the folder</h2>
-          <p class="mt-1 break-all text-xs text-base-content/70">{@folder}</p>
+          <p class="mt-1 break-all text-xs text-base-content/70">
+            Scripts are read from <code>{@folder}</code>.
+          </p>
+          <p :if={!@local_files?} class="mt-1 text-xs text-base-content/60">
+            This instance does not write into that folder; put scripts there through
+            the deployment, or start from <code>examples/plugins</code> in the source.
+          </p>
           <p :if={@scripts == []} class="mt-3 text-xs text-base-content/70">
             No scripts yet. A plugin is a folder with an <code>html</code>, <code>markdown</code>
             or <code>macro</code>

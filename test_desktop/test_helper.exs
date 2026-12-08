@@ -10,3 +10,7 @@ ExUnit.start()
 # the harness rather than the code.
 {:ok, _started} = Application.ensure_all_started(:bandit)
 {:ok, _started} = Application.ensure_all_started(:req)
+
+# The tool's suite runs with no plugin scripts, whatever is in the operator's own
+# folder on this machine.
+ConfluencePhxMirror.Plugins.load("/nonexistent/cm-plugins")
