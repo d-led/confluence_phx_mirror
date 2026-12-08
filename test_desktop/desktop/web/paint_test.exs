@@ -23,7 +23,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.PaintTest do
     "path" => "/",
     "title" => "Set up the mirror",
     "heading" => "Connect to Confluence",
-    "fields" => "site,edition,email,secret,root",
+    "fields" => "site,edition,auth_mode,token_url,client_id,scope,email,secret,root",
     "button" => "Save and continue"
   }
 
@@ -48,7 +48,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.PaintTest do
     assert report.resp_body =~ "painted / at"
     assert report.resp_body =~ "title: Set up the mirror"
     assert report.resp_body =~ "heading: Connect to Confluence"
-    assert report.resp_body =~ "fields: site,edition,email,secret,root"
+    assert report.resp_body =~ "fields: site,edition,auth_mode,token_url,client_id,scope,email,secret,root"
     assert report.resp_body =~ "button: Save and continue"
   end
 

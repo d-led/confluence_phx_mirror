@@ -33,6 +33,13 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     edition =
       Settings.edition(assigns[:edition] || Settings.suggested_edition() || Settings.edition())
 
+    auth = Settings.client_settings()
+    auth_mode = assigns[:auth_mode] || Settings.auth_mode()
+
+    token_url = escape(assigns[:token_url] || auth.token_url || "")
+    client_id = escape(assigns[:client_id] || auth.client_id || "")
+    scope = escape(assigns[:scope] || auth.scope || "")
+
     # Whether a token is already stored for *this* site decides whether the field
     # is required, and nothing else. The stored value is never rendered: a secret
     # in a page's HTML is a secret in a screenshot, a cache and every extension
@@ -83,6 +90,36 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
             Atlassian API token. A Data Center install is read at <code>/rest/api</code>
             on its own address and signs in with a personal access token.
           </small>
+        </label>
+        <label>
+          <span>How it signs in</span>
+          <select name="auth_mode">
+            <option value="token"#{if auth_mode != "client_credentials", do: " selected"}>A personal or API token</option>
+            <option value="client_credentials"#{if auth_mode == "client_credentials", do: " selected"}>An application (client credentials)</option>
+          </select>
+          <small>
+            An application signs in as itself: the token below is its client secret,\s
+            and the token is fetched from the provider and renewed before it expires.\s
+            Leave the URL, id and scope blank for a personal or API token.
+          </small>
+        </label>
+        <label>
+          <span>Token URL</span>
+          <input name="token_url" type="text" value="#{token_url}" spellcheck="false"
+                 placeholder="https://login.microsoftonline.com/&lt;tenant&gt;/oauth2/v2.0/token">
+          <small>
+            Entra ID, Okta, Keycloak and Auth0 all take the same form-encoded request; what differs is the address.
+          </small>
+        </label>
+        <label>
+          <span>Client ID</span>
+          <input name="client_id" type="text" value="#{client_id}" spellcheck="false">
+        </label>
+        <label>
+          <span>Scope</span>
+          <input name="scope" type="text" value="#{scope}" spellcheck="false"
+                 placeholder="&lt;client id&gt;/.default">
+          <small>Entra ID wants the client's own id and <code>/.default</code>. Leave blank when the provider wants none.</small>
         </label>
         <label>
           <span>Account e-mail</span>

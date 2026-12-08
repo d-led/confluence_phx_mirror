@@ -359,6 +359,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
         |> Map.put("site", site)
         |> Map.put("edition", edition(attrs[:edition] || attrs["edition"]))
         |> Map.put("email", blank(attrs[:email] || attrs["email"]))
+        |> put_auth(attrs)
         |> put_folder(folder)
       end)
 
@@ -433,16 +434,20 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     # The site first: a token is stored for a site, so the site being saved is
     # the one whose token this is — not the one that was configured before it.
     with {:ok, site} <- validate_site(attrs),
-         {:ok, secret} <- secret(attrs, site),
+         {:ok, secret} <- secret(attrs, secret_account(attrs, site)),
          :ok <- store(attrs),
          :ok <- ensure_root(),
-         :ok <- store_secret(site, secret) do
+         :ok <- store_secret(secret_account(attrs, site), secret) do
       # The token reaches the credential store only here, so the client has to be
       # told again: `store/1` applied the configuration while the previous secret
       # was still the only one available, and a connection holding last week's
       # token fails exactly like one holding none.
       apply_runtime_config()
       apply_credentials()
+
+      # An application's token has an hour to live, so the keeper is told to look
+      # again — this is the moment the credentials it needs were just stored.
+      ConfluencePhxMirror.Desktop.TokenKeeper.refresh()
 
       # And the space list is asked again. It is fetched at boot and kept, so on a
       # fresh machine it holds the failure of asking without a token — or, worse,
@@ -458,8 +463,34 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # write is not a reason to take the window down with a `MatchError`. The site
   # and folder are already saved by now, so the answer says what did land and
   # what did not.
-  defp store_secret(site, secret) do
-    case Credentials.put(account(site), secret) do
+  # The application's own description, and never its secret: the secret goes to
+  # the credential store, filed under the site *and* the way it is used.
+  defp put_auth(settings, attrs) do
+    case blank(attrs[:auth_mode] || attrs["auth_mode"]) do
+      nil ->
+        settings
+
+      mode ->
+        Map.put(settings, "auth", %{
+          "mode" => if(mode == "client_credentials", do: mode, else: "token"),
+          "token_url" => blank(attrs[:token_url] || attrs["token_url"]),
+          "client_id" => blank(attrs[:client_id] || attrs["client_id"]),
+          "scope" => blank(attrs[:scope] || attrs["scope"])
+        })
+    end
+  end
+
+  defp client_mode?(attrs),
+    do: blank(attrs[:auth_mode] || attrs["auth_mode"]) == "client_credentials"
+
+  # Where this connection's secret is filed: an application's secret and a
+  # personal token for one site are two different secrets and never each other.
+  defp secret_account(attrs, site) do
+    if client_mode?(attrs), do: oauth_account(site), else: account(site)
+  end
+
+  defp store_secret(account, secret) do
+    case Credentials.put(account, secret) do
       :ok -> :ok
       {:error, reason} -> {:error, {:secret_not_stored, reason}}
     end
@@ -591,8 +622,97 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   """
   @spec apply_credentials() :: :ok
   def apply_credentials do
-    put_http_source(api_token: token())
-    :ok
+    case auth_mode() do
+      "client_credentials" ->
+        # No stored token to hand over: the token is fetched, and the keeper
+        # replaces it before it expires.
+        rotate_token()
+        :ok
+
+      _token ->
+        put_http_source(api_token: token())
+        :ok
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Application credentials
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  How this workspace signs in: `"token"` (a personal or API token, the tool's
+  own reader) or `"client_credentials"` (an application in the provider's
+  directory, exchanging its id and secret for a token).
+
+  A recorded settings file from before this existed has no `auth` and is a
+  token: that is what the tool was.
+  """
+  @spec auth_mode() :: String.t()
+  def auth_mode do
+    case read()["auth"] do
+      %{"mode" => "client_credentials"} -> "client_credentials"
+      _token -> "token"
+    end
+  end
+
+  @doc "Whether this workspace signs in as an application."
+  @spec client_credentials?() :: boolean()
+  def client_credentials?, do: auth_mode() == "client_credentials"
+
+  @doc "What the token endpoint is told, as `Auth.ClientCredentials` wants it."
+  @spec client_settings() :: map()
+  def client_settings do
+    auth = read()["auth"] || %{}
+
+    %{
+      token_url: blank(auth["token_url"]),
+      client_id: blank(auth["client_id"]),
+      scope: blank(auth["scope"]),
+      req_options: []
+    }
+  end
+
+  @doc """
+  Fetches a token with the application's credentials and hands it to the client
+  this workspace reads through.
+
+  Answers the lifetime the provider gave, in seconds, so the caller knows when to
+  ask again. A failure leaves the previous token in place: a provider that is
+  briefly unreachable must not stop a mirror whose token is still good.
+  """
+  @spec rotate_token() :: {:ok, pos_integer()} | {:error, term()}
+  def rotate_token do
+    with true <- client_credentials?(),
+         {:ok, secret} <- oauth_secret(),
+         {:ok, %{token: token, expires_in: seconds}} <-
+           ConfluencePhxMirror.Auth.ClientCredentials.fetch(client_settings(), secret) do
+      put_http_source(api_token: token)
+      {:ok, seconds}
+    else
+      false -> {:error, :not_configured}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # The application's secret is filed apart from a personal token for the same
+  # site: one site may be reached both ways, and one must never be read as the
+  # other.
+  @doc "The client secret, from the credential store."
+  @spec oauth_secret() :: {:ok, String.t()} | {:error, :not_found}
+  def oauth_secret do
+    case oauth_account(site()) do
+      nil -> {:error, :not_found}
+      id -> Credentials.fetch(id)
+    end
+  end
+
+  @doc "The credential-store account a client secret for `site` belongs to."
+  @spec oauth_account(String.t() | nil) :: String.t() | nil
+  def oauth_account(site) do
+    case account(site) do
+      nil -> nil
+      id -> id <> ":oauth"
+    end
   end
 
   # The repo reads `:database` when it starts, so the path is written here first.
@@ -718,12 +838,15 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # The submitted token, or the one this site already has. A blank field is
   # "keep what is stored *for this address*": changing the site therefore needs
   # a token of its own, instead of silently carrying the previous site's over.
-  defp secret(attrs, site) do
+  defp secret(attrs, account) do
     case blank(attrs[:secret] || attrs["secret"]) do
       nil ->
-        case secret_for(site) do
+        # A blank field is "keep what is stored for this site and this way of
+        # signing in". An application's secret is never the personal token beside
+        # it, which is why the account is asked for rather than a token.
+        case account && Credentials.fetch(account) do
           {:ok, secret} -> {:ok, secret}
-          {:error, _none} -> {:error, :secret_required}
+          _none -> {:error, :secret_required}
         end
 
       secret ->

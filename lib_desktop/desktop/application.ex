@@ -93,6 +93,10 @@ defmodule ConfluencePhxMirror.Desktop.Application do
       # starts its children in order, and this one does its work in `start_link`.
       # A fresh install has no tables until it has run.
       ConfluencePhxMirror.Desktop.Setup,
+      # An application's token lasts an hour; this is what replaces it before it
+      # stops working, and it does nothing for a workspace signed in with a
+      # personal token.
+      ConfluencePhxMirror.Desktop.TokenKeeper,
       # LiveView's transport and the mirror's own broadcasts. Without it every
       # `mount` that subscribes fails.
       {Phoenix.PubSub, name: ConfluencePhxMirror.PubSub},

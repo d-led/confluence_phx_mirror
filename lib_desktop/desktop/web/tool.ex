@@ -53,6 +53,10 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
     attrs = %{
       site: conn.params["site"],
       edition: conn.params["edition"],
+      auth_mode: conn.params["auth_mode"],
+      token_url: conn.params["token_url"],
+      client_id: conn.params["client_id"],
+      scope: conn.params["scope"],
       email: conn.params["email"],
       secret: conn.params["secret"],
       root: conn.params["root"]
@@ -78,6 +82,10 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
           Page.setup(%{
             site: attrs.site,
             edition: attrs.edition,
+            auth_mode: attrs.auth_mode,
+            token_url: attrs.token_url,
+            client_id: attrs.client_id,
+            scope: attrs.scope,
             email: attrs.email,
             root: attrs.root,
             error: explain(reason)

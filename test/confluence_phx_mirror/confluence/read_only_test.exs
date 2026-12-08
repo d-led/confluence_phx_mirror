@@ -20,6 +20,16 @@ defmodule ConfluencePhxMirror.Confluence.ReadOnlyTest do
   # application, never to the site it mirrors.
   @allowed %{"lib/mix/tasks/confluence.webhook.ex" => "posts to our own webhook intake"}
 
+  # Files allowed to POST to an *identity provider*, and why. A client-credentials
+  # grant is a form-encoded POST to the provider's token endpoint — neither
+  # Confluence nor this mirror — and it is the one non-GET this application can
+  # make outside itself. The grant is checked below, so the exception cannot
+  # quietly become a way to write to the site.
+  @provider %{
+    "lib/confluence_phx_mirror/auth/client_credentials.ex" =>
+      "fetches an application token from the provider's token endpoint"
+  }
+
   @write_call ~r/\bReq\.(post|put|patch|delete)!?\(/
   @write_method ~r/method:\s*:(post|put|patch|delete)\b/
 
@@ -39,6 +49,7 @@ defmodule ConfluencePhxMirror.Confluence.ReadOnlyTest do
     offenders =
       for path <- sources(),
           path not in Map.keys(@allowed),
+          path not in Map.keys(@provider),
           {text, line} <- lines(path),
           Regex.match?(@write_call, text) or Regex.match?(@write_method, text),
           do: "#{path}:#{line}: #{String.trim(text)}"
@@ -50,6 +61,17 @@ defmodule ConfluencePhxMirror.Confluence.ReadOnlyTest do
            The mirror must not write to Confluence. If this is a call to our own
            screens, add the file to @allowed with the reason.
            """
+  end
+
+  test "the provider exception is a token exchange and nothing more" do
+    for {path, reason} <- @provider do
+      assert File.exists?(path), "#{path} is excused (#{reason}) but does not exist"
+
+      source = File.read!(path)
+      assert source =~ "client_credentials", "#{path} is excused but does not ask for a grant"
+      assert source =~ "grant_type", "#{path} is excused but sends no grant type"
+      refute source =~ "Confluence.Source", "#{path} is excused for the provider, not the site"
+    end
   end
 
   test "the exception is still a file that exists, and still only for our own intake" do
