@@ -14,18 +14,26 @@ defmodule ConfluencePhxMirrorWeb.CodeTest do
 
   defp rendered(text), do: text |> Code.documentation() |> Phoenix.HTML.safe_to_string()
 
+  # The code is a tree of coloured spans, so "what it says" is its text.
+  defp shown(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text()
+
   test "prose wrapped over several lines is one paragraph" do
     doc = """
     The first array determines the default value of the result
     and whether or not the array is fixed size.
     """
 
-    assert rendered(doc) ==
-             ~s(<p class="mb-2">The first array determines the default value of the result and whether or not the array is fixed size.</p>)
+    html = rendered(doc)
+
+    assert html =~ "<p"
+    assert html =~ "The first array determines the default value of the result"
+    assert html =~ "and whether or not the array is fixed size."
+    assert length(String.split(html, "<p")) == 2
   end
 
   test "a heading is a heading, not three hashes" do
-    assert rendered("## Examples") =~ ~s(<p class="mt-3 font-semibold">Examples</p>)
+    assert rendered("## Examples") =~ ~s(<p class="mt-3 mb-1 font-semibold">Examples</p>)
+    refute rendered("## Examples") =~ "## "
   end
 
   test "a fenced session is code, with its lines kept" do
@@ -40,7 +48,10 @@ defmodule ConfluencePhxMirrorWeb.CodeTest do
     html = rendered(doc)
 
     assert html =~ "<pre"
-    assert html =~ "1&gt; A = array:new()."
+    assert shown(html) =~ "1> A = array:new()."
+    # A code block is monospace and set apart, not a paragraph that happens to be
+    # indented.
+    assert html =~ "font-mono"
     refute html =~ "```"
   end
 
@@ -49,6 +60,7 @@ defmodule ConfluencePhxMirrorWeb.CodeTest do
     erlang = rendered("```erlang\n1> ok.\n```")
 
     assert elixir =~ ~s(code-elixir)
+    assert erlang =~ ~s(code-erlang)
     refute erlang =~ ~s(code-elixir)
   end
 

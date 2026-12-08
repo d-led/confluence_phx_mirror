@@ -200,6 +200,12 @@ defmodule ConfluencePhxMirror.MixProject do
       {:makeup, "~> 1.2"},
       {:makeup_elixir, "~> 1.0"},
       {:makeup_html, "~> 0.1"},
+      # Erlang docs are what most of a Data Center dependency's manual is written
+      # in; without this lexer they are shown as uncoloured code.
+      {:makeup_erlang, "~> 1.1"},
+      # The documentation shown in the playground is Markdown written by the
+      # library's author; this parses it into the AST the page renders.
+      {:earmark_parser, "~> 1.4"},
       # Converted page bodies, for the MCP server and its repeated reads of one
       # page. Entries are keyed by content, so a sync that changes a body
       # simply misses rather than needs invalidating.

@@ -18,7 +18,7 @@ defmodule ConfluencePhxMirrorWeb.Code do
   import Phoenix.HTML, only: [raw: 1, safe_to_string: 1]
 
   @typedoc "Which colouring the text wants."
-  @type kind :: :html | :elixir | :text
+  @type kind :: :html | :elixir | :erlang | :text
 
   @doc """
   The text as spans: HTML by its tags and attribute values, Elixir by its terms,
@@ -31,109 +31,99 @@ defmodule ConfluencePhxMirrorWeb.Code do
   def highlight(text, :elixir) when is_binary(text),
     do: lex(text, Makeup.Lexers.ElixirLexer, "elixir")
 
+  def highlight(text, :erlang) when is_binary(text),
+    do: lex(text, Makeup.Lexers.ErlangLexer, "erlang")
+
   def highlight(text, _plain) when is_binary(text), do: plain(text)
 
   @doc """
-  A function's documentation, written in Markdown by the library's author.
+  A function's documentation, which its author wrote in Markdown.
 
-  Rendered here rather than shown raw, because raw text is what a reader sees
-  when nobody rendered it: `## Examples`, three backticks and a fence language
-  are markup for something else to act on. The subset is the subset
-  documentation uses — headings, fenced code, inline code, paragraphs — and every
-  piece is escaped by this module, so a doc that talks about `<script>` shows
-  `<script>`.
+  Rendered as Markdown rather than shown as text: `## Examples`, a fence and a
+  backtick are instructions to something that renders, and a reader looking at
+  the instructions is looking at the wrong thing.
 
-  A fence that names Elixir is highlighted as Elixir; anything else (Erlang, a
-  console session, an unknown language) is shown as code without colour, because
-  a lexer this build does not carry is not a reason to guess.
+  `EarmarkParser` turns the text into an AST and this module prints a whitelist of
+  it — headings, paragraphs, lists, quotes, code — so the shape is Markdown's and
+  what reaches the page is ours: every attribute is dropped, every string is
+  escaped, and a fence is handed to the lexer for its language (Elixir, Erlang, or
+  uncoloured code for anything this build has no lexer for).
   """
-  # The answer is `escape/1`'s output and `highlight/2`'s markup, nothing else.
-  # sobelow_skip ["XSS.Raw"]
   @spec documentation(String.t()) :: Phoenix.HTML.safe()
   def documentation(text) when is_binary(text) do
+    # The answer is built by `node/1` from `escape/1` and `highlight/2` only.
+    # sobelow_skip ["XSS.Raw"]
     text
-    |> parts()
-    |> Enum.map_join(&note/1)
+    |> EarmarkParser.as_ast()
+    |> ast()
+    |> Enum.map_join(&emit/1)
     |> raw()
   end
 
-  # Text, then a fence, then text again: a small state machine over lines, which
-  # is what Markdown is. Consecutive lines are one paragraph — documentation is
-  # written wrapped at eighty columns, and a paragraph is not one sentence per
-  # line.
-  @nothing %{blocks: [], mode: :text, buffer: [], lang: ""}
+  defp ast({_status, nodes, _messages}), do: nodes
 
-  defp parts(text) do
-    text
-    |> String.split("\n")
-    |> Enum.reduce(@nothing, &line/2)
-    |> flush()
-    |> Map.fetch!(:blocks)
-    |> Enum.reverse()
+  defp emit({"h" <> level, _attrs, children, _meta}) when level in ~w(1 2 3 4 5 6),
+    do: ~s(<p class="mt-3 mb-1 font-semibold">#{children(children)}</p>)
+
+  defp emit({"p", _attrs, children, _meta}), do: ~s(<p class="mb-2">#{children(children)}</p>)
+
+  defp emit({"pre", _attrs, children, _meta}) do
+    ~s(<div class="my-2 overflow-auto rounded-lg bg-base-200/60 p-3 font-mono text-[11px]">#{children(children)}</div>)
   end
 
-  defp line(line, %{mode: :code} = state) do
-    if fence?(line) do
-      %{state | mode: :text, lang: "", buffer: []} |> close_code(state)
+  defp emit({"code", attrs, children, _meta}) do
+    text = children |> Enum.map_join("", &text/1)
+
+    if language(attrs) == "inline" do
+      ~s(<code class="rounded bg-base-200/60 px-1 font-mono">#{escape(text)}</code>)
     else
-      %{state | buffer: [line | state.buffer]}
+      kind = kind(language(attrs))
+      text |> highlight(kind) |> safe_to_string()
     end
   end
 
-  defp line(line, %{mode: :text} = state) do
-    case Regex.run(~r/^```(\w*)\s*$/, line) do
-      [_, lang] ->
-        %{flush(state) | mode: :code, lang: lang}
+  defp emit({"ul", _attrs, children, _meta}),
+    do: ~s(<ul class="my-2 list-disc pl-5">#{children(children)}</ul>)
 
-      nil ->
-        text_line(line, state)
+  defp emit({"ol", _attrs, children, _meta}),
+    do: ~s(<ol class="my-2 list-decimal pl-5">#{children(children)}</ol>)
+
+  defp emit({"li", _attrs, children, _meta}), do: ~s(<li>#{children(children)}</li>)
+
+  defp emit({"blockquote", _attrs, children, _meta}),
+    do:
+      ~s(<blockquote class="my-2 border-l-2 border-base-300 pl-3 text-base-content/70">#{children(children)}</blockquote>)
+
+  defp emit({"hr", _attrs, _children, _meta}), do: ~s(<hr class="my-3 border-base-300"/>)
+  defp emit({"br", _attrs, _children, _meta}), do: "<br/>"
+  defp emit({"strong", _attrs, children, _meta}), do: ~s(<strong>#{children(children)}</strong>)
+  defp emit({"em", _attrs, children, _meta}), do: ~s(<em>#{children(children)}</em>)
+  # A link's target is an address in somebody else's manual; the words are what a
+  # reader needs here, and a mirror that follows it must decide that separately.
+  defp emit({"a", _attrs, children, _meta}), do: children(children)
+  defp emit(text) when is_binary(text), do: escape(text)
+
+  # Anything else (a table, an image, raw HTML a doc string carried) is printed as
+  # its words rather than dropped: a reader loses the layout, not the sentence.
+  defp emit({_tag, _attrs, children, _meta}), do: children(children)
+
+  defp children(children), do: Enum.map_join(children, "", &emit/1)
+
+  defp text(value) when is_binary(value), do: value
+  defp text(other), do: other |> emit() |> safe_to_string() |> escape()
+
+  defp language(attrs) do
+    attrs
+    |> List.keyfind("class", 0)
+    |> case do
+      {_key, class} -> class
+      nil -> ""
     end
   end
 
-  defp text_line(line, state) do
-    case Regex.run(~r/^#+\s+(.*)$/, line) do
-      [_, heading] ->
-        %{flush(state) | blocks: [{:heading, String.trim(heading)} | state.blocks]}
-
-      nil ->
-        if String.trim(line) == "",
-          do: flush(state),
-          else: %{state | buffer: [line | state.buffer]}
-    end
-  end
-
-  defp close_code(state, %{mode: :code, lang: lang, buffer: code}) do
-    block = {:code, lang, code |> Enum.reverse() |> Enum.join("\n") |> String.trim("\n")}
-    %{state | blocks: [block | state.blocks]}
-  end
-
-  defp flush(%{buffer: []} = state), do: state
-
-  defp flush(%{mode: :code} = state), do: state
-
-  defp flush(state) do
-    paragraph = state.buffer |> Enum.reverse() |> Enum.join(" ")
-    %{state | buffer: [], blocks: [{:text, paragraph} | state.blocks]}
-  end
-
-  defp fence?(line), do: Regex.match?(~r/^```\w*\s*$/, line)
-
-  defp note({:code, lang, code}), do: code_note(lang, code)
-  defp note({:heading, text}), do: ~s(<p class="mt-3 font-semibold">#{inline(text)}</p>)
-  defp note({:text, text}), do: ~s(<p class="mb-2">#{inline(text)}</p>)
-
-  defp code_note(lang, code) do
-    kind = if lang in ["elixir", "ex", "iex"], do: :elixir, else: :text
-    code |> highlight(kind) |> safe_to_string()
-  end
-
-  # `text` between backticks names something a reader is meant to recognise. The
-  # text is escaped first, so what lands between the tags is already inert.
-  defp inline(text) do
-    Regex.replace(~r/`([^`]+)`/, escape(text), fn _, name ->
-      ~s(<code class="rounded bg-base-200/60 px-1 font-mono">#{name}</code>)
-    end)
-  end
+  defp kind(language) when language in ["elixir", "ex", "iex"], do: :elixir
+  defp kind(language) when language in ["erlang", "erl"], do: :erlang
+  defp kind(_other), do: :text
 
   @doc """
   A scrollable box of coloured text.

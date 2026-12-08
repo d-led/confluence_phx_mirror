@@ -352,10 +352,18 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
       role="dialog"
       aria-modal="true"
       aria-label={@doc.subject}
+      phx-window-keydown="close-document"
+      phx-key="Escape"
       class="fixed inset-0 z-50 flex items-center justify-center bg-base-content/40 p-4"
     >
-      <div class="max-h-[80vh] w-full max-w-2xl overflow-auto rounded-xl border border-base-300 bg-base-100 p-5 shadow-xl">
-        <div class="flex items-start justify-between gap-4">
+      <div
+        phx-click-away="close-document"
+        class="max-h-[80vh] w-full max-w-2xl overflow-auto rounded-xl border border-base-300 bg-base-100 p-5 shadow-xl"
+      >
+        <!-- Sticky: the subject and the way out stay put while a long manual
+             scrolls under them. Esc closes from anywhere; a click outside the
+             card closes too, which is what a box over the page invites. -->
+        <div class="sticky top-0 z-10 flex items-start justify-between gap-4 bg-base-100 pb-2">
           <h2 class="font-mono text-sm font-semibold">{@doc.subject}</h2>
           <button
             type="button"
