@@ -206,6 +206,12 @@ would receive, built by the same code the sync uses:
 | `markdown` | the Markdown the conversion produced, after the folder's `markdown` scripts |
 | `macro` | the macro's own `name` and `attrs`, which you type |
 
+The box starts from a log-and-pass-through script: it prints what it was handed
+and answers it unchanged, so the first run shows the input and the log with
+nothing on the page changing. It is the same script **Generate example stubs**
+writes into `<folder>/example/<hook>/01-log-and-pass.exs`, so a draft that turns
+out to be worth keeping is a file you have already seen.
+
 A draft therefore runs **last in its hook's chain**: it sees what a script
 appended to the folder would see. The box above the answer shows the exact input
 it used, the page's facts are beside it, and — unlike a sync, which logs a broken

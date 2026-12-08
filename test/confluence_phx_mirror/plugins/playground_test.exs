@@ -99,6 +99,16 @@ defmodule ConfluencePhxMirror.Plugins.PlaygroundTest do
       end
     end
 
+    test "the draft box starts with exactly the script the button writes", %{dir: dir} do
+      {:ok, %{kept: []}} = Playground.stubs(dir)
+
+      for hook <- Playground.hooks() do
+        written_source = File.read!(Path.join([dir, "example", hook, "01-log-and-pass.exs"]))
+
+        assert Playground.starter(hook) == written_source
+      end
+    end
+
     test "a second press keeps what is there instead of overwriting it", %{dir: dir} do
       {:ok, _} = Playground.stubs(dir)
       path = Path.join([dir, "example", "html", "01-log-and-pass.exs"])

@@ -14,6 +14,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   import Phoenix.LiveViewTest
 
   alias ConfluencePhxMirror.{Plugins, TestConfig}
+  alias ConfluencePhxMirror.Plugins.Playground
 
   setup %{conn: conn} do
     admin = user_fixture(%{role: "admin"})
@@ -24,6 +25,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
       title: "Lay out your page",
       body_export: "<h2>Layout</h2><p>one</p>"
     })
+
+    # The loaded set is the node's, and the folder it is read from is the
+    # operator's own — case here that wants scripts loads the folder it wrote.
+    Plugins.load("/nonexistent/cm-plugins")
 
     {:ok, conn: Plug.Test.init_test_session(conn, %{"user_id" => admin.id})}
   end
@@ -111,24 +116,25 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     assert has_element?(view, "#macro-attrs")
   end
 
-  test "the draft box starts with an example, and switching hook swaps it until it is edited", %{
-    conn: conn
-  } do
+  test "the draft box starts with a log-and-pass script, and switching hook swaps it until it is edited",
+       %{
+         conn: conn
+       } do
     {:ok, view, html} = live(conn, ~p"/admin/plugins")
 
-    # Something to run, not an empty box.
-    assert html =~ "String.replace(html"
-    assert html =~ "examples/plugins"
+    # Something to run, not an empty box — and one that only logs, so the first
+    # run shows the input and changes nothing on the page.
+    assert box(view, "#source") == Playground.starter("html")
+    assert html =~ "Starting from the log-and-pass-through script"
 
     view |> element("#hook") |> render_change(%{"hook" => "markdown"})
-    assert render(view) =~ "String.replace(markdown"
+    assert box(view, "#source") == Playground.starter("markdown")
 
     # Once somebody types, the text is theirs and a hook change leaves it alone.
     view |> element("#source") |> render_change(%{"source" => "markdown"})
     view |> element("#hook") |> render_change(%{"hook" => "html"})
 
-    assert view |> element("#source") |> render() |> LazyHTML.from_fragment() |> LazyHTML.text() ==
-             "markdown"
+    assert box(view, "#source") == "markdown"
   end
 
   test "the script box remembers what was typed", %{conn: conn} do
@@ -166,11 +172,21 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   end
 
   test "the folder is read again on request", %{conn: conn} do
+    # Its own folder: the click re-reads the deployment's, and a case here that
+    # read the operator's own would pass on one machine and fail on the next.
+    folder = Path.join(System.tmp_dir!(), "cm-reload-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join([folder, "acme", "html"]))
+    File.write!(Path.join([folder, "acme", "html", "mark.exs"]), ~S|String.upcase(html)|)
+    on_exit(fn -> File.rm_rf!(folder) end)
+
+    TestConfig.put(:plugins_dir, folder)
+
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
     view |> element("#reload-plugins") |> render_click()
 
     assert render(view) =~ "read again"
+    assert has_element?(view, "#plugin-scripts")
   end
 
   test "the page says what a script may do, from what the sandbox enforces", %{conn: conn} do
@@ -194,7 +210,11 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     assert render(view) =~ "This instance does not write into that folder"
 
     TestConfig.put(:local_files, true)
-    TestConfig.put(:plugins_dir, Path.join(System.tmp_dir!(), "cm-stub-live-#{System.unique_integer([:positive])}"))
+
+    TestConfig.put(
+      :plugins_dir,
+      Path.join(System.tmp_dir!(), "cm-stub-live-#{System.unique_integer([:positive])}")
+    )
 
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 

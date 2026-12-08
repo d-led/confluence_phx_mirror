@@ -39,8 +39,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
        hook: "html",
        macro_name: "",
        macro_attrs: "{}",
-       source: Playground.starter("html").source,
-       starter: Playground.starter("html").path,
+       source: Playground.starter("html"),
+       starter: :log_and_pass,
        outcome: nil
      )}
   end
@@ -95,13 +95,16 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   # box still holds one: text somebody typed is theirs.
   def handle_event("hook", %{"hook" => hook}, socket)
       when hook in ["html", "markdown", "macro"] do
-    starter = Playground.starter(hook)
-
     socket =
       if socket.assigns.starter == :edited,
         do: assign(socket, hook: hook, outcome: nil),
         else:
-          assign(socket, hook: hook, source: starter.source, starter: starter.path, outcome: nil)
+          assign(socket,
+            hook: hook,
+            source: Playground.starter(hook),
+            starter: :log_and_pass,
+            outcome: nil
+          )
 
     {:noreply, socket}
   end
@@ -360,6 +363,11 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
               text that goes on. Anything else is no opinion — the input passes through
               unchanged. A script that fails is skipped the same way, and a <code>macro</code>
               script that fails declines.
+              <span :if={@starter == :log_and_pass} class="block text-base-content/60">
+                Starting from the log-and-pass-through script that
+                <strong>Generate example stubs</strong>
+                writes.
+              </span>
               <span :if={is_binary(@starter)} class="block text-base-content/60">
                 Starting from <code>{@starter}</code>.
               </span>

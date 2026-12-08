@@ -27,47 +27,40 @@ defmodule ConfluencePhxMirror.Plugins.Playground do
   # Enough to see the shape of a module's API without a wall of text.
   @function_limit 200
 
-  @builtin %{
-    "html" =>
-      "# The page's HTML, before it becomes Markdown.\nString.replace(html, \"—\", \"--\")\n",
-    "markdown" => "# The converted Markdown.\nString.replace(markdown, \"—\", \"--\")\n",
-    "macro" =>
-      "# Draw one macro; nil declines and the mirror keeps its own drawing.\nif macro[\"name\"] == \"drawio\", do: \"<p>a diagram</p>\"\n"
+  # Three scripts that log what they are handed and answer it unchanged: a
+  # starting point an operator can watch work before writing a rule that changes
+  # anything. They are both what the draft box starts with (`starter/1`) and
+  # what "Generate example stubs" writes into the folder (`stubs/1`), because two
+  # answers to "what does a first plugin look like" would drift apart.
+  @log_and_pass %{
+    "html" => """
+    # Logs what the html hook receives and passes it on unchanged.
+    IO.puts("html for " <> (page["title"] || "a page") <> ", " <> Integer.to_string(String.length(html)) <> " characters")
+    html
+    """,
+    "markdown" => """
+    # Logs the converted Markdown and passes it on unchanged.
+    IO.puts("markdown for " <> (page["title"] || "a page") <> ", " <> Integer.to_string(String.length(markdown)) <> " characters")
+    markdown
+    """,
+    "macro" => """
+    # Logs every macro it is asked about and declines, so the mirror draws it.
+    IO.puts("macro: " <> macro["name"])
+    nil
+    """
   }
 
   @doc """
-  A script to start from — the draft box is never empty.
+  The script the draft box starts with — the box is never empty.
 
-  The first example in `examples/plugins` for the hook, when the checkout has the
-  folder, so the starting point is code the suite runs; otherwise a small script
-  that does something visible and harmless. Either way the screen names where it
-  came from, and typing replaces it.
+  It logs what it is handed and answers it unchanged, which is the calmest thing
+  a first script can do: the run shows the log and the input, and nothing on the
+  page has to change for the person to see the pipeline work. It is the same text
+  "Generate example stubs" writes into the folder (`stubs/1`), so a draft that is
+  worth keeping can be saved as it stands. Typing replaces it.
   """
-  @spec starter(String.t()) :: %{source: String.t(), path: String.t() | nil}
-  def starter(hook) do
-    example(hook) || %{source: Map.fetch!(@builtin, hook), path: nil}
-  end
-
-  # Examples are part of the repository, not of a release, so a deployment
-  # without them falls back rather than showing an empty box. The paths come from
-  # `Path.wildcard/1` under a folder this module builds, never from a caller.
-  # sobelow_skip ["Traversal.FileModule"]
-  defp example(hook) do
-    folder = Path.join([File.cwd!(), "examples", "plugins"])
-
-    folder
-    |> Path.join(["*", hook, "*.exs"])
-    |> Path.wildcard()
-    |> Enum.sort()
-    |> List.first()
-    |> case do
-      nil -> nil
-      path -> %{source: File.read!(path), path: Path.relative_to(path, File.cwd!())}
-    end
-  end
-
-  # A deployment without the examples folder still gets a draft box with
-  # something in it: each of these runs and does something visible.
+  @spec starter(String.t()) :: String.t()
+  def starter(hook), do: Map.fetch!(@log_and_pass, hook)
 
   @typedoc "A draft's outcome, with the input it was given."
   @type outcome :: %{
@@ -144,42 +137,26 @@ defmodule ConfluencePhxMirror.Plugins.Playground do
     |> Enum.reject(&(&1 == Kernel.SpecialForms))
   end
 
-  # Three scripts that log what they are handed and answer it unchanged: a
-  # starting point an operator can watch work before writing a rule that changes
-  # anything.
-  @stubs %{
-    "html" => """
-    # Logs what the html hook receives and passes it on unchanged.
-    IO.puts("html for " <> (page["title"] || "a page") <> ", " <> Integer.to_string(String.length(html)) <> " characters")
-    html
-    """,
-    "markdown" => """
-    # Logs the converted Markdown and passes it on unchanged.
-    IO.puts("markdown for " <> (page["title"] || "a page") <> ", " <> Integer.to_string(String.length(markdown)) <> " characters")
-    markdown
-    """,
-    "macro" => """
-    # Logs every macro it is asked about and declines, so the mirror draws it.
-    IO.puts("macro: " <> macro["name"])
-    nil
-    """
-  }
-
   @doc """
   Writes a log-and-pass-through script for each hook into `folder`.
 
   `folder` is a plugin directory (`ConfluencePhxMirror.Plugins.dir/0` by
-  default); the scripts land in `example/<hook>/01-log-and-pass.exs`. A file that
+  default); the scripts land in `example/<hook>/01-log-and-pass.exs`, and are
+  byte for byte the script the draft box starts with (`starter/1`). A file that
   is already there is **not** overwritten — an operator's edit is theirs, and a
   button called "generate" is not a button called "reset" — so the answer says
   what was written and what was left alone.
   """
   @spec stubs(Path.t() | nil) ::
           {:ok, %{written: [String.t()], kept: [String.t()]}} | {:error, term()}
+  # Writing into the folder is what this function is for, and the folder is the
+  # caller's — `Plugins.dir/0` for the button, a test's own for a test.
+  # sobelow_skip ["Traversal.FileModule"]
   def stubs(folder \\ nil) do
     folder = folder || Plugins.dir()
 
-    Enum.reduce_while(@stubs, {:ok, %{written: [], kept: []}}, fn {hook, source}, {:ok, acc} ->
+    Enum.reduce_while(@log_and_pass, {:ok, %{written: [], kept: []}}, fn {hook, source},
+                                                                         {:ok, acc} ->
       path = Path.join([folder, "example", hook, "01-log-and-pass.exs"])
 
       with :ok <- File.mkdir_p(Path.dirname(path)),
@@ -195,6 +172,9 @@ defmodule ConfluencePhxMirror.Plugins.Playground do
     end)
   end
 
+  # The path is a folder this module was given, plus a hook name and a file name
+  # from `@log_and_pass` — nothing here comes from a request.
+  # sobelow_skip ["Traversal.FileModule"]
   defp write_once(path, source) do
     if File.exists?(path) do
       {:ok, :kept}
