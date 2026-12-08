@@ -28,6 +28,23 @@ defmodule ConfluencePhxMirror.Sync.SpaceScopeTest do
     assert SpaceScope.import?("ANY-OTHER")
   end
 
+  test "a mirror that names nothing may still run" do
+    assert SpaceScope.refusal() == :ok
+  end
+
+  test "a tool that names nothing refuses: it would read the whole site" do
+    TestConfig.put(:desktop_tool, true)
+
+    assert SpaceScope.refusal() == {:error, :no_spaces_chosen}
+  end
+
+  test "a tool with a space chosen runs" do
+    TestConfig.put(:desktop_tool, true)
+    assert {:ok, _applied} = Settings.update(%{"sync.spaces" => "DOCS"}, @actor)
+
+    assert SpaceScope.refusal() == :ok
+  end
+
   test "the deployment's own keys are the floor" do
     configured_spaces(["ENG", "OPS"])
 

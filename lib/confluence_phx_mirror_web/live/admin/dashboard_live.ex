@@ -26,6 +26,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.{ReconcileRun, SnapshotWorker, SpaceWorker, SweepWorker}
+  alias ConfluencePhxMirror.Sync.SpaceScope
   alias ConfluencePhxMirror.Sync.SyncRun
   alias ConfluencePhxMirrorWeb.Plugs
   alias ConfluencePhxMirrorWeb.Time
@@ -169,13 +170,27 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   end
 
   defp snapshot(_params, socket) do
-    queued =
-      Sync.enqueue(SnapshotWorker, %{
-        "trigger" => requested_by(socket),
-        "scope" => "the whole site, what changed"
-      })
+    case SpaceScope.refusal() do
+      :ok ->
+        queued =
+          Sync.enqueue(SnapshotWorker, %{
+            "trigger" => requested_by(socket),
+            "scope" => "the whole site, what changed"
+          })
 
-    {:noreply, notice(socket, queued, "A sync of what changed")}
+        {:noreply, notice(socket, queued, "A sync of what changed")}
+
+      # Queueing it would only cancel it a second later, and a `cancelled` row
+      # in the job list does not tell the person what to press next.
+      {:error, :no_spaces_chosen} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "This tool has no spaces chosen yet, so a sync would read the whole " <>
+             "site. Choose the spaces to mirror on the Desktop screen first."
+         )}
+    end
   end
 
   # Pause and resume are the same switch read both ways: what it stops is the
@@ -558,6 +573,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
         <:actions>
           <button
             type="button"
+            id="sync-now"
             phx-click="snapshot"
             phx-disable-with="Queueing…"
             class="btn btn-primary btn-sm gap-1.5"

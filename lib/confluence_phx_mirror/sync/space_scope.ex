@@ -37,6 +37,20 @@ defmodule ConfluencePhxMirror.Sync.SpaceScope do
     end
   end
 
+  @doc """
+  Whether a run may start at all.
+
+  A mirror open to everything is a normal deployment. A *tool* open to
+  everything is not: the desktop app has no business reading a whole site the
+  person never chose, at their rate limit. So the tool refuses until a space is
+  named, and both the queue and the screens ask here rather than each deciding
+  for itself.
+  """
+  @spec refusal() :: :ok | {:error, :no_spaces_chosen}
+  def refusal do
+    if tool?() and wanted() == :all, do: {:error, :no_spaces_chosen}, else: :ok
+  end
+
   @doc "Whether space `key` may be imported, given a scope already read by `wanted/0`."
   @spec import?(:all | [String.t()], String.t()) :: boolean()
   def import?(:all, _key), do: true
@@ -45,6 +59,8 @@ defmodule ConfluencePhxMirror.Sync.SpaceScope do
   @doc "Whether space `key` may be imported."
   @spec import?(String.t()) :: boolean()
   def import?(key), do: import?(wanted(), key)
+
+  defp tool?, do: Application.get_env(:confluence_phx_mirror, :desktop_tool, false)
 
   @doc "The keys the deployment fixes at boot, normalised."
   @spec fixed() :: [String.t()]

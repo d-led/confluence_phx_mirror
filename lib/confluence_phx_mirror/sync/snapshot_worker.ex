@@ -31,13 +31,14 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
   require Logger
 
   alias ConfluencePhxMirror.Sync
+  alias ConfluencePhxMirror.Sync.SpaceScope
 
   @default_trigger "the sync schedule"
   @actor {:system, "snapshot-worker"}
 
   @impl true
   def perform(%Oban.Job{id: job_id, args: args}) do
-    with :ok <- scoped?() do
+    with :ok <- accept() do
       case Sync.run(mode(args), job_id: job_id, actor: @actor, trigger: trigger(args)) do
         {:ok, _run} ->
           :ok
@@ -63,17 +64,18 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
   # Refusing is the only safe answer here: the other way of meaning "nothing" is an
   # empty list, and the sync reads an empty whitelist as "everything outside it",
   # which trashes it.
-  defp scoped? do
-    if Application.get_env(:confluence_phx_mirror, :desktop_tool, false) and
-         ConfluencePhxMirror.Sync.SpaceScope.wanted() == :all do
-      Logger.warning(
-        "sync cancelled: this tool has no spaces chosen, and a tool never mirrors " <>
-          "the whole site by itself. Choose one on the Desktop screen."
-      )
+  defp accept do
+    case SpaceScope.refusal() do
+      :ok ->
+        :ok
 
-      {:cancel, "no spaces chosen"}
-    else
-      :ok
+      {:error, :no_spaces_chosen} ->
+        Logger.warning(
+          "sync cancelled: this tool has no spaces chosen, and a tool never mirrors " <>
+            "the whole site by itself. Choose one on the Desktop screen."
+        )
+
+        {:cancel, "no spaces chosen"}
     end
   end
 
