@@ -83,6 +83,81 @@ defmodule ConfluencePhxMirror.AuthorizationTest do
     assert Authorization.can_read_page?(reader(outsider), page)
   end
 
+  describe "a reader whose access comes from a Confluence group" do
+    # The ordinary case on a real site: nobody handed this reader a group in
+    # the admin screen, the sync read the membership. Every way of asking —
+    # one row in hand, the catalogue, a list already loaded — has to answer the
+    # same, or a page opens by link while the directory denies it exists.
+    setup do
+      space = space_fixture(%{key: "TEAM", name: "Team"})
+
+      {:ok, _} =
+        Mirror.replace_space_permissions(space, [
+          %{operation: "read", subject_type: "group", subject_key: "mirror-restricted"}
+        ])
+
+      {:ok, _} =
+        Mirror.replace_group_members("mirror-restricted", [
+          %{email: "team@example.com", display_name: "Team Reader"}
+        ])
+
+      page = page_fixture(space, %{confluence_id: 92_001, title: "Team runbook"})
+
+      %{
+        space: space,
+        page: page,
+        insider: reader("team@example.com"),
+        outsider: reader("outsider@example.com")
+      }
+    end
+
+    test "is offered the space and its page", %{space: space, page: page, insider: insider} do
+      assert Authorization.can_read_space?(insider, space)
+      assert space in Authorization.readable_spaces(insider)
+
+      assert Authorization.can_read_page?(insider, page)
+      assert Authorization.readable_pages(insider, [page]) == [page]
+    end
+
+    test "is offered the page by the catalogue query too", %{page: page, insider: insider} do
+      ids =
+        from(p in Page,
+          as: :page,
+          where: p.confluence_id == ^page.confluence_id,
+          select: p.confluence_id
+        )
+
+      assert Repo.all(Authorization.restrict_pages(ids, insider)) == [page.confluence_id]
+    end
+
+    test "while a reader outside the group is offered neither", %{
+      space: space,
+      page: page,
+      outsider: outsider
+    } do
+      refute Authorization.can_read_space?(outsider, space)
+      refute space in Authorization.readable_spaces(outsider)
+      assert Authorization.readable_pages(outsider, [page]) == []
+    end
+
+    test "and a group name is matched without case, as Confluence does", %{space: space} do
+      # The site spells the group its own way; an administrator types the name
+      # in the admin screen the way they remember it. Neither spelling is the
+      # other's, and both name the same group.
+      {:ok, _} =
+        Mirror.replace_space_permissions(space, [
+          %{operation: "read", subject_type: "group", subject_key: "Mirror-Restricted"}
+        ])
+
+      granted_by_hand = reader("by-hand@example.com", ["MIRROR-RESTRICTED"])
+      in_the_group_on_the_site = reader("team@example.com")
+
+      assert Authorization.can_read_space?(granted_by_hand, space)
+      assert space in Authorization.readable_spaces(granted_by_hand)
+      assert space in Authorization.readable_spaces(in_the_group_on_the_site)
+    end
+  end
+
   describe "a public site" do
     # A mirror put on the internet cannot read silence in its own permission
     # tables as "everyone": a read that failed, or a space the sync never
