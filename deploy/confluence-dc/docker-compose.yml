@@ -1,0 +1,80 @@
+# A local Confluence Data Center to probe the Server/DC REST surface against.
+#
+# This is the *source*, not the mirror. The mirror's own stacks stay where they
+# are (`docker-compose.yml`, `docker-compose.demo.yml`, `docker-compose.site.yml`).
+#
+# Two services only: Confluence 10.2.22 and the Postgres it needs. No reverse
+# proxy, no plugin manager, no analytics or translation side cars, no debug
+# agents — a read-only source needs none of them.
+#
+#   docker compose -f deploy/confluence-dc/docker-compose.yml up -d
+#   open http://localhost:8090        # first boot takes 3-6 minutes
+#
+# The setup wizard needs a licence key (a free Data Center *trial* key works);
+# see README.md for the exact hand-off to the mirror.
+#
+# ⚠ Do NOT restart or re-`up` this container while a setup step is running.
+# Confluence takes minutes per step, SIGKILL mid-schema leaves a stale Lucene
+# lock in the home directory, and every later attempt then dies with
+# "Cannot forcefully unlock a NativeFSLock which is held by another indexer".
+# `stop_grace_period` below gives the JVM time to shut down cleanly; recovery
+# from a wedged home is `./reset.sh`.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: confluence
+      POSTGRES_USER: confluence
+      POSTGRES_PASSWORD: confluence
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U confluence -d confluence"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    restart: unless-stopped
+
+  confluence:
+    image: atlassian/confluence:10.2.22
+    depends_on:
+      db:
+        condition: service_healthy
+    # Confluence needs minutes to shut down; Docker's 10 s default kills it
+    # mid-migration, which is the failure mode this file is written around.
+    stop_grace_period: 2m
+    ports:
+      # The image's HTTP connector. Synchrony (collaborative editing) stays
+      # inside the container: a mirrored site is read, never edited.
+      - "8090:8090"
+    environment:
+      # The entrypoint renders these into confluence.cfg.xml, which pre-fills
+      # the wizard's database step (it does not skip it).
+      ATL_JDBC_URL: jdbc:postgresql://db:5432/confluence
+      ATL_JDBC_USER: confluence
+      ATL_JDBC_PASSWORD: confluence
+      ATL_DB_TYPE: postgresql
+      ATL_CLUSTER: "false"
+      # A DC install served under a context path (many real ones are) is the
+      # case the client's URL building gets wrong; uncomment both lines to
+      # reproduce it, then point the mirror at http://localhost:8090/confluence
+      # ATL_TOMCAT_CONTEXTPATH: /confluence
+      JVM_MINIMUM_MEMORY: 2g
+      JVM_MAXIMUM_MEMORY: 4g
+    volumes:
+      - confluence-home:/var/atlassian/application-data/confluence
+    # "starting" until Tomcat answers; a setup step is not visible here, so
+    # wait on the browser or on `confversion` rather than on this probe.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8090/status || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 8m
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  confluence-home:
