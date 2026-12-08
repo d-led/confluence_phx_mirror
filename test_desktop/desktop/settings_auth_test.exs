@@ -57,6 +57,13 @@ defmodule ConfluencePhxMirror.Desktop.SettingsAuthTest do
            } = Settings.client_settings()
   end
 
+  test "a workspace that signs in through a browser session says so", %{settings: file} do
+    record(file, %{"site" => "http://localhost:8090", "auth" => %{"mode" => "cookie"}})
+
+    assert Settings.auth_mode() == "cookie"
+    refute Settings.client_credentials?()
+  end
+
   # A personal token and an application's secret for one site are two secrets.
   # Reading one as the other is how a token reaches a provider that never issued
   # it, so the accounts differ by more than the site.

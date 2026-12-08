@@ -449,6 +449,10 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       # again — this is the moment the credentials it needs were just stored.
       ConfluencePhxMirror.Desktop.TokenKeeper.refresh()
 
+      # Whatever the site said before, it was said to the credentials that are
+      # now replaced.
+      ConfluencePhxMirror.Desktop.Health.clear()
+
       # And the space list is asked again. It is fetched at boot and kept, so on a
       # fresh machine it holds the failure of asking without a token — or, worse,
       # the two spaces of the bundled demo the tool started on. Either one is a
@@ -472,7 +476,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
 
       mode ->
         Map.put(settings, "auth", %{
-          "mode" => if(mode == "client_credentials", do: mode, else: "token"),
+          "mode" => if(mode in ["client_credentials", "cookie"], do: mode, else: "token"),
           "token_url" => blank(attrs[:token_url] || attrs["token_url"]),
           "client_id" => blank(attrs[:client_id] || attrs["client_id"]),
           "scope" => blank(attrs[:scope] || attrs["scope"])
@@ -629,6 +633,12 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
         rotate_token()
         :ok
 
+      "cookie" ->
+        # A session cookie is sent as it was pasted, and expires when the site's
+        # session does — which is the connection form's business, not this one's.
+        put_http_source(cookie: token())
+        :ok
+
       _token ->
         put_http_source(api_token: token())
         :ok
@@ -651,6 +661,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   def auth_mode do
     case read()["auth"] do
       %{"mode" => "client_credentials"} -> "client_credentials"
+      %{"mode" => "cookie"} -> "cookie"
       _token -> "token"
     end
   end
@@ -801,7 +812,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # The three connection keys are *replaced*, not merged. Merging kept the previous
   # site's account when the field was cleared, and the client's other settings
   # (`page_size`, `retries`, `spaces`) are not this function's to touch.
-  @connection_keys [:base_url, :email, :api_token]
+  @connection_keys [:base_url, :email, :api_token, :cookie, :username, :password]
 
   defp put_http_source(pairs) do
     module = source_module()

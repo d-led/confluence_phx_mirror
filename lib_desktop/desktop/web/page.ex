@@ -96,11 +96,13 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           <select name="auth_mode">
             <option value="token"#{if auth_mode != "client_credentials", do: " selected"}>A personal or API token</option>
             <option value="client_credentials"#{if auth_mode == "client_credentials", do: " selected"}>An application (client credentials)</option>
+            <option value="cookie"#{if auth_mode == "cookie", do: " selected"}>A browser session (JSESSIONID)</option>
           </select>
           <small>
-            An application signs in as itself: the token below is its client secret,\s
+            An application signs in as itself: the value below is its client secret,\s
             and the token is fetched from the provider and renewed before it expires.\s
-            Leave the URL, id and scope blank for a personal or API token.
+            A browser session wants the cookie itself (<code>JSESSIONID=…</code>), which\s
+            stops working when the session does — the connection can be repaired here, at any time.
           </small>
         </label>
         <label>
@@ -156,6 +158,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           "Confluence mirror export",
           """
           <h1>Ready</h1>
+          #{refusal_notice()}
           #{site_warning()}
           <p class="lede">This workspace mirrors <strong>#{escape(Settings.site() || "")}</strong>.</p>
           #{way_forward("/__tool/spaces", "Choose spaces to mirror")}
@@ -193,6 +196,33 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # manager and the next step was a sentence with a link in it.
   defp way_forward(href, label) do
     ~s(<p class="actions"><a class="button primary" href="#{href}">#{label}</a></p>)
+  end
+
+  # "Ready" over a workspace the site refuses is a lie a person cannot act on:
+  # everything the tool asked for is present, and none of it works. The refusal is
+  # the site's own words, and the fix is one press away.
+  defp refusal_notice do
+    case ConfluencePhxMirror.Desktop.Health.auth_refused_status() do
+      nil ->
+        ""
+
+      %{status: status, detail: detail} ->
+        if is_nil(detail) do
+          refusal("The site refused these credentials (HTTP #{status}).")
+        else
+          refusal("The site refused these credentials (HTTP #{status}): #{escape(detail)}")
+        end
+    end
+  end
+
+  defp refusal(sentence) do
+    """
+    <p class="error" role="alert" id="credentials-refused">
+      #{sentence}
+      <a href="/__tool/setup">Open the connection</a> and paste a working one — a
+      session cookie expires, and a token can be revoked.
+    </p>
+    """
   end
 
   # A folder that belongs to one site and an app set up for another is what a

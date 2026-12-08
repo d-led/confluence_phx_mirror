@@ -192,6 +192,19 @@ submission. The item's account is the address rather than a hash, so it can be
 found and deleted by hand in Keychain Access. A token stored by an older build
 (one entry for the whole machine) moves to its site on the next launch.
 
+**Three ways in, and each one can be repaired in the same place.** A personal
+token, an application's client credentials, and a browser session cookie
+(`JSESSIONID=…`, for a Data Center install whose API tokens are switched off) are
+chosen on the connection screen; whichever one it is, the secret goes to the OS
+store under an account of its own (`workspace:…` for a token or a cookie,
+`workspace:…:oauth` for an application's secret), so switching modes never sends
+one mode's secret as another's. Only the cookie is *expected* to stop working: a
+site ends the session it belongs to. When the site refuses whatever was sent —
+`401` or `403` — the home screen stops saying *Ready* and shows the site's own
+words above a link to the connection screen, and the warning is cleared the
+moment new credentials are saved. Nothing else is treated as a credential
+problem: an unreachable site is an outage and is reported as one.
+
 **When it does not start, it says so — in a sentence, not in a log.** The window
 opens on the reason instead of the app disappearing. The shell matches what the
 release said against the handful of situations a person can act on, and leads

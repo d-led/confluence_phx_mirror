@@ -100,16 +100,25 @@ defmodule ConfluencePhxMirror.Desktop.Spaces do
   def handle_info(:refresh, state), do: {:noreply, start_refresh(state)}
 
   def handle_info({:loaded, source, {:ok, spaces}}, state) do
+    # The site answered, so whatever it refused before has been repaired — or
+    # never happened. The home screen reads this.
+    ConfluencePhxMirror.Desktop.Health.clear()
     {:noreply, %{state | spaces: spaces, source: source, error: nil, refreshing?: false}}
   end
 
   def handle_info({:loaded, source, {:error, reason}}, state) do
+    # A refusal is the one failure a person can repair from this tool, so it is
+    # recorded where the screens read it. An outage is not: it is reported and
+    # asked again.
     # A failed refresh keeps the list it already had — a site that is briefly
     # unreachable should not empty the screen somebody was working from — but
     # only if that list is the one this source produced. A failure with no list
     # is remembered with its source, so the screen can say what went wrong
     # instead of waiting for ever.
     spaces = if state.source == source, do: state.spaces, else: nil
+
+    if ConfluencePhxMirror.Desktop.Health.refusal?(reason),
+      do: ConfluencePhxMirror.Desktop.Health.auth_refused(reason)
 
     {:noreply, %{state | spaces: spaces, source: source, error: reason, refreshing?: false}}
   end
