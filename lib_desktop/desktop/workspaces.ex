@@ -314,8 +314,12 @@ defmodule ConfluencePhxMirror.Desktop.Workspaces do
     end
   end
 
+  # The folders a workspace keeps beside its catalogue: the attachments, the log,
+  # and the export cache (`Export.Artifact`'s `confluence-mirror-exports`). The
+  # cache is rebuilt at boot, but a copy left behind in the library is a folder
+  # nobody will ever clear.
   defp folders(from, to) do
-    ["blobs", "logs"]
+    ["blobs", "logs", "confluence-mirror-exports"]
     |> Enum.filter(&File.dir?(Path.join(from, &1)))
     |> Enum.map(&{Path.join(from, &1), Path.join(to, &1)})
   end
