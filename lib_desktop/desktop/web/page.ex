@@ -460,109 +460,95 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   def spaces(spaces, counts, meta \\ %{}) do
     matching = Map.get(meta, :matching, length(spaces))
     known = Map.get(meta, :known, matching)
-    held = Map.get(meta, :held, MapSet.new())
-    working = Map.get(meta, :working, MapSet.new())
+    running? = going?(Map.get(meta, :run))
     blocked = if Map.get(meta, :loading, false), do: " disabled", else: ""
 
-    rows =
-      Enum.map_join(spaces, "", fn space ->
-        mirrored = Map.get(counts, space.key, 0)
+    rows = Enum.map_join(spaces, "", &space_row(&1, counts, meta, running?, blocked))
 
-        # A space that has been mirrored has pages in the catalogue, so the row
-        # is also the way into them: `/spaces/:key` is the mirror's own screen,
-        # over the rows this run wrote.
-        read =
-          if mirrored > 0 do
-            ~s( <a class="read" href="/spaces/#{escape(space.key)}">Read</a>)
-          else
-            ""
-          end
-
-        forget =
-          if MapSet.member?(held, space.key) do
-            """
-            <form method="post" action="/__tool/forget">
-              <input type="hidden" name="space" value="#{escape(space.key)}">
-              <button type="submit" class="secondary"#{blocked} title="Stops mirroring it; what is here goes to the trash">Forget</button>
-            </form>
-            """
-          else
-            ""
-          end
-
-        # Stopping is per space because a bulk run is a queue of them: the row a
-        # person is looking at is the one they want stopped, and "stop
-        # everything" throws away the three they meant to keep.
-        stop =
-          if MapSet.member?(working, space.key) do
-            """
-            <form method="post" action="/__tool/stop">
-              <input type="hidden" name="space" value="#{escape(space.key)}">
-              <button type="submit" class="secondary" title="Stops this space's run at its next page, and drops it from the queue">Stop</button>
-            </form>
-            """
-          else
-            ""
-          end
-
-        """
-        <li data-search="#{escape(String.downcase(space.name))} #{escape(String.downcase(space.key))}">
-          <label class="pick">
-            <input type="checkbox" name="space" value="#{escape(space.key)}" form="selection"#{blocked}>
-            <span>
-              <strong>#{escape(space.name)}</strong>
-              <small>#{escape(space.key)}#{if mirrored > 0, do: " · #{mirrored} pages mirrored", else: " · not mirrored yet"}</small>
-            </span>
-          </label>
-          #{stop}
-          #{read}
-          #{forget}
-        </li>
-        """
-      end)
-
-    # One button, whose meaning is the selection: tick nothing and it takes
-    # everything the filter shows; tick anything and it takes exactly that. The
-    # checkboxes carry `form="selection"` so they drive that one form from
-    # inside the list, instead of a form per row and one press per space.
-    #
-    # The picker is drawn whether or not a run is going. It used to be drawn only
-    # while the tool was idle, so a person who had just started one space's
-    # mirror saw no way to choose another and no word about why — a screen that
-    # says the choice is closed, which is the worst thing a control can say
-    # silently. While a run is going the picker is a named region under the run's
-    # own lead, and it says what pressing it does.
-    running? = going?(Map.get(meta, :run))
-    query = Map.get(meta, :query, "")
-
+    # The one press that takes the whole list says how many that is, in the
+    # server's count of the list it is about to hand to the run. It used to be a
+    # script's count of what was on screen, over a selection that decided
+    # something else — "Mirror 4 spaces" that mirrored one.
     action =
       if matching > 0 do
         lead = if running?, do: lead_actions(), else: ""
-        lead <> choose(matching, running?, blocked, query)
+        lead <> bulk(matching, running?, blocked, Map.get(meta, :query, ""))
       else
         ""
       end
 
-    # The empty note is rendered by the server too, so the answer survives with
-    # JavaScript off; the script only unhides it as you type.
     document(
       "Spaces",
       """
       <h1>Spaces</h1>
       <p class="lede">#{spaces_lede(known, meta)}</p>
       #{status_banner(Map.get(meta, :run))}
-      #{if matching > 0, do: action, else: ""}
+      #{action}
       <form method="get" action="/__tool/spaces" class="filter" role="search">
         <input name="q" type="search" value="#{escape(Map.get(meta, :query, ""))}"
-               placeholder="Filter by name or key" data-filter autofocus>
+               placeholder="Filter by name or key" autofocus>
       </form>
       <ul class="spaces">#{rows}</ul>
-      <p class="note" data-empty #{if spaces != [], do: "hidden", else: ""}>Nothing matches that.</p>
+      #{if spaces == [], do: ~s(<p class="note">Nothing matches that.</p>), else: ""}
       """,
       current: "/__tool/spaces",
       status: Map.get(meta, :status),
       script: true
     )
+  end
+
+  # One space, one press. The control and the thing it starts are the same form,
+  # so they cannot disagree about which space it is: a checkbox that reached one
+  # form by attribute, counted by a script, and submitted to another was three
+  # places for one decision.
+  defp space_row(space, counts, meta, running?, blocked) do
+    mirrored = Map.get(counts, space.key, 0)
+    verb = if running?, do: "Queue", else: "Mirror"
+
+    """
+    <li data-search="#{escape(String.downcase(space.name))} #{escape(String.downcase(space.key))}">
+      <span class="name">
+        <strong>#{escape(space.name)}</strong>
+        <small>#{escape(space.key)}#{if mirrored > 0, do: " · #{mirrored} pages mirrored", else: " · not mirrored yet"}</small>
+      </span>
+      <form method="post" action="/__tool/mirror" class="inline">
+        <input type="hidden" name="space" value="#{escape(space.key)}">
+        <button type="submit"#{blocked}>#{verb}</button>
+      </form>
+      #{if mirrored > 0, do: ~s(<a class="read" href="/spaces/#{escape(space.key)}">Read</a>), else: ""}
+      #{stop_form(space, meta, blocked)}
+      #{forget_form(space, meta, blocked)}
+    </li>
+    """
+  end
+
+  # Stopping is per space because a bulk run is a queue of them: the row a person
+  # is looking at is the one they want stopped, and "stop everything" throws away
+  # the three they meant to keep.
+  defp stop_form(space, meta, blocked) do
+    if MapSet.member?(Map.get(meta, :working, MapSet.new()), space.key) do
+      """
+      <form method="post" action="/__tool/stop" class="inline">
+        <input type="hidden" name="space" value="#{escape(space.key)}">
+        <button type="submit" class="secondary"#{blocked} title="Stops this space's run at its next page, and drops it from the queue">Stop</button>
+      </form>
+      """
+    else
+      ""
+    end
+  end
+
+  defp forget_form(space, meta, blocked) do
+    if MapSet.member?(Map.get(meta, :held, MapSet.new()), space.key) do
+      """
+      <form method="post" action="/__tool/forget" class="inline">
+        <input type="hidden" name="space" value="#{escape(space.key)}">
+        <button type="submit" class="secondary"#{blocked} title="Stops mirroring it; what is here goes to the trash">Forget</button>
+      </form>
+      """
+    else
+      ""
+    end
   end
 
   defp lead_actions do
@@ -574,14 +560,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     """
   end
 
-  # The picker, and — while a run is going — the words that make it obvious what
-  # happens next: this one goes quiet and queues, it does not replace or
-  # interrupt anything. The heading is what a person skimming for "how do I add
-  # another space" is looking for, so the region has one instead of being a bare
-  # button under a note.
-  defp choose(matching, running?, blocked, query) do
-    count = matching
-    noun = count_noun(count)
+  # The whole list, in one press, under the number the *server* counted from the
+  # same list. While a run is going it queues rather than replacing what is
+  # running, and says so: a person who has just started one space needs to know
+  # that pressing again adds to the queue rather than interrupting it.
+  defp bulk(matching, running?, blocked, query) do
     verb = if running?, do: "Queue", else: "Mirror"
     quiet = if running?, do: ~s( class="secondary"), else: ""
 
@@ -597,28 +580,18 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         ""
       end
 
-    note =
-      if running?,
-        do: "",
-        else:
-          ~s(<p class="note">Nothing ticked takes every space the filter shows, in this order; tick some and it takes exactly those.</p>)
-
     """
     #{heading}
-    <form method="post" action="/__tool/mirror" id="selection" class="everything"#{if running?, do: ~s( aria-labelledby="choose-heading"), else: ""}>
+    <form method="post" action="/__tool/mirror" id="all" class="everything"#{if running?, do: ~s( aria-labelledby="choose-heading"), else: ""}>
       <input type="hidden" name="q" value="#{escape(query)}">
-      <button type="submit"#{quiet}#{blocked} data-mirror>#{verb} <span data-count>#{count}</span> <span data-noun>#{noun}</span></button>
+      <button type="submit"#{quiet}#{blocked}>#{verb} all #{matching} #{noun(matching)}</button>
       #{if running?, do: "", else: ~s(<a href="/__tool/mirror" class="next">Follow the run</a>)}
     </form>
-    #{note}
     """
   end
 
-  # "Mirror 1 space", "Mirror 934 spaces": a count and its noun agree, which the
-  # screen did not do while the number was the server's and the noun was a
-  # constant.
-  defp count_noun(1), do: "space"
-  defp count_noun(_count), do: "spaces"
+  defp noun(1), do: "space"
+  defp noun(_count), do: "spaces"
 
   # Where the list came from is the list's own business, not the settings': a
   # screen that named the configured site while showing the bundled sample's two
@@ -953,69 +926,19 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   defp calls(_status), do: ""
 
   @doc """
-  The one script the tool serves: the live filter, and the run banner's pulse.
+  The one script the tool serves: the run banner's pulse.
 
   Served as a file rather than inlined, so there is one copy of it and the page
-  can cache it. It does nothing the server does not already do — the same AND
-  rule, the same status — it only does it without a round trip.
+  can cache it. It only reads the status the server already reports; nothing on a
+  screen is counted or decided here. A live filter used to live in this file, and
+  it made the button count one list while the press submitted another — a number
+  in the browser over a decision on the server.
   """
   @spec script() :: String.t()
   def script do
     ~S"""
     (function () {
       "use strict";
-
-      // Live filter: every typed word must appear, the same rule the server
-      // applies on submit, so typing and pressing Enter agree.
-      var input = document.querySelector("[data-filter]");
-      var items = Array.prototype.slice.call(document.querySelectorAll("ul.spaces > li"));
-      var empty = document.querySelector("[data-empty]");
-      var counts = Array.prototype.slice.call(document.querySelectorAll("[data-count]"));
-      var nouns = Array.prototype.slice.call(document.querySelectorAll("[data-noun]"));
-      var boxes = Array.prototype.slice.call(document.querySelectorAll("input[type=checkbox][form=selection]"));
-      var form = document.getElementById("selection");
-      var shown = items.length;
-
-      // The one button says what it will do: nothing ticked takes the list the
-      // filter shows, anything ticked takes exactly that.
-      function applyCount() {
-        var ticked = boxes.filter(function (box) { return box.checked; }).length;
-        var number = ticked > 0 ? ticked : shown;
-
-        counts.forEach(function (count) { count.textContent = number; });
-        nouns.forEach(function (noun) {
-          if (ticked > 0) {
-            noun.textContent = ticked === 1 ? "selected space" : "selected spaces";
-          } else {
-            noun.textContent = number === 1 ? "space" : "spaces";
-          }
-        });
-      }
-
-      function applyFilter() {
-        var words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-        shown = 0;
-
-        items.forEach(function (item) {
-          var haystack = item.getAttribute("data-search") || "";
-          var match = words.every(function (word) {
-            return haystack.indexOf(word) !== -1;
-          });
-          item.hidden = !match;
-          if (match) shown++;
-        });
-
-        if (empty) empty.hidden = shown !== 0;
-        if (form) form.hidden = shown === 0;
-        applyCount();
-      }
-
-      if (input && items.length) {
-        input.addEventListener("input", applyFilter);
-        applyFilter();
-      }
-
-      boxes.forEach(function (box) { box.addEventListener("change", applyCount); });
 
       // The run banner. Polls while it exists, then reloads once so the
       // catalogue counts shown on this page are the ones that just changed.

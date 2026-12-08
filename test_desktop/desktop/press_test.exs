@@ -1,0 +1,137 @@
+defmodule ConfluencePhxMirror.Desktop.PressTest do
+  @moduledoc """
+  What a press on the spaces screen actually queues, through the router the
+  window calls.
+
+  Twice this screen queued one space while its button counted four: once because
+  the count was a script's and the run's set was the workspace's, and once because
+  a selection had to reach one form by attribute and be counted by another. The
+  guard is an end-to-end one — post the form the screen draws and read the queue —
+  because every version of the bug was invisible to a unit test of either half.
+  """
+
+  use ExUnit.Case, async: false
+
+  import Ecto.Query
+  import Plug.Conn, only: [put_req_header: 3]
+  import Plug.Test
+
+  alias ConfluencePhxMirror.Desktop
+  alias ConfluencePhxMirror.Desktop.Web.Dispatch
+  alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Sync.SpaceScope
+  alias Oban.Job
+
+  @site "https://demo.invalid"
+
+  setup do
+    home = Path.join(System.tmp_dir!(), "cm-press-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(home)
+
+    previous =
+      for key <- [:workspace_home, :desktop_credentials, :source],
+          do: {key, Application.get_env(:confluence_phx_mirror, key)}
+
+    # A workspace that is connected — the press is refused on one that is not —
+    # and one whose spaces come from the bundled sample, so no case here reads a
+    # site.
+    File.write!(
+      Path.join(home, "settings.json"),
+      JSON.encode_to_iodata!(%{"site" => @site, "edition" => "cloud"})
+    )
+
+    ConfluencePhxMirror.Desktop.Credentials.Memory.put(
+      ConfluencePhxMirror.Desktop.Settings.account(@site),
+      "a-token"
+    )
+
+    Application.put_env(:confluence_phx_mirror, :workspace_home, home)
+    Application.put_env(:confluence_phx_mirror, :desktop_credentials, Desktop.Credentials.Memory)
+
+    # The bundled sample, said out loud: another case in this suite leaves a live
+    # source in the environment, and this one is about the press, not the site.
+    Application.put_env(:confluence_phx_mirror, :source, ConfluencePhxMirror.Confluence.DemoSource)
+
+    on_exit(fn ->
+      Application.stop(:confluence_phx_mirror)
+      for {key, value} <- previous, do: restore(key, value)
+      File.rm_rf!(home)
+    end)
+
+    {:ok, _apps} = Application.ensure_all_started(:confluence_phx_mirror)
+
+    # The sample's spaces, and the list fetched from it: the tool's own boot reads
+    # whatever source the connection named, and this case is about the press.
+    Application.put_env(:confluence_phx_mirror, :source, ConfluencePhxMirror.Confluence.DemoSource)
+    ConfluencePhxMirror.Desktop.Spaces.refresh()
+    wait_for_list()
+
+    :ok
+  end
+
+  # Boot already asked the source the connection named; this asks the sample once
+  # that fetch has settled, and waits for the answer the screens read.
+  defp wait_for_list(attempts \\ 100) do
+    spaces = ConfluencePhxMirror.Desktop.Spaces
+
+    case {spaces.state().refreshing?, spaces.list()} do
+      {false, {:ok, _spaces}} ->
+        :ok
+
+      {false, _loading_or_refused} when attempts > 0 ->
+        spaces.refresh()
+        Process.sleep(20)
+        wait_for_list(attempts - 1)
+
+      {true, _} when attempts > 0 ->
+        Process.sleep(20)
+        wait_for_list(attempts - 1)
+
+      {_refreshing, other} ->
+        raise "the sample's space list never arrived: #{inspect(other)}"
+    end
+  end
+
+  defp restore(key, nil), do: Application.delete_env(:confluence_phx_mirror, key)
+  defp restore(key, value), do: Application.put_env(:confluence_phx_mirror, key, value)
+
+  # The list the screen draws, which is what the button's number is counted from.
+  defp listed do
+    {:ok, spaces} = ConfluencePhxMirror.Desktop.Spaces.list()
+    spaces
+  end
+
+  defp post(path, params) do
+    Dispatch.call(
+      conn(:post, path, URI.encode_query(params))
+      |> put_req_header("content-type", "application/x-www-form-urlencoded"),
+      []
+    )
+  end
+
+  defp queued do
+    Repo.all(from j in Job,
+      where: j.worker == ^inspect(ConfluencePhxMirror.Sync.SpaceWorker) and j.state in ~w(available scheduled executing completed retryable),
+      select: j.args
+    )
+  end
+
+  test "the whole-list press queues every space the screen listed" do
+    spaces = listed()
+    assert length(spaces) > 1, "the sample has to have more than one space for this to mean anything"
+
+    conn = post("/__tool/mirror", [{"q", ""}])
+
+    assert conn.status in [302, 303]
+    assert Enum.map(queued(), & &1["space_key"]) |> Enum.sort() == Enum.map(spaces, & &1.key) |> Enum.sort()
+  end
+
+  test "one row's press queues that row's space, and makes it part of this workspace" do
+    key = listed() |> hd() |> Map.fetch!(:key)
+
+    post("/__tool/mirror", [{"space", key}])
+
+    assert queued() |> Enum.map(& &1["space_key"]) == [key]
+    assert key in SpaceScope.added()
+  end
+end

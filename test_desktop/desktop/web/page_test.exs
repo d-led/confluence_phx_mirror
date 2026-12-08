@@ -46,35 +46,43 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     assert html =~ "label[hidden]"
   end
 
-  test "every row is a checkbox that feeds the one button" do
+  test "every row starts its own space, with no second place to decide it" do
     html = Page.spaces(spaces(), %{}, %{matching: 2})
 
-    assert html =~ ~s(name="space" value="ENG" form="selection")
-    assert html =~ ~s(name="space" value="PROD" form="selection")
-
-    # One form, and it is the one the checkboxes point at.
-    assert html =~ ~s(id="selection")
-    assert html =~ ~s(action="/__tool/mirror")
-    refute html =~ ~s(action="/__tool/mirror_all")
+    # The control and the thing it starts are one form: what the row posts is
+    # the space the row is about. A checkbox that reached one form, was counted
+    # by a script and submitted to another was how "Mirror 4 spaces" mirrored
+    # one.
+    assert html =~ ~s(name="space" value="ENG">)
+    assert html =~ ~s(name="space" value="PROD">)
+    refute html =~ "type=\"checkbox\""
+    refute html =~ "form=\"selection\""
   end
 
-  test "the filter is a separate form, so typing does not submit the selection" do
+  test "the whole-list button counts the list the server drew" do
+    html = Page.spaces(spaces(), %{}, %{matching: 2})
+
+    assert html =~ "Mirror all 2 spaces"
+
+    one = Page.spaces([%{key: "ENG", name: "Engineering"}], %{}, %{matching: 1})
+    assert one =~ "Mirror all 1 space"
+  end
+
+  test "nothing on the screen is counted in the browser" do
+    # A number in the script over a decision on the server is the bug this
+    # screen lost twice: the count said four and the run took one.
+    script = Page.script()
+
+    refute script =~ "data-count"
+    refute script =~ "querySelectorAll(\"ul.spaces > li\")"
+    assert script =~ "data-run"
+  end
+
+  test "the filter is a plain form the server answers" do
     html = Page.spaces(spaces(), %{}, %{matching: 2})
 
     assert html =~ ~s(method="get" action="/__tool/spaces")
-    # A nested form is invalid HTML; the checkboxes reach the selection form by
-    # the `form=` attribute instead.
-    refute html =~ ~r/<form[^>]*>\s*<form/
-  end
-
-  test "the note says what pressing does, and never promises a set it will not take" do
-    html = Page.spaces(spaces(), %{}, %{matching: 2})
-
-    # "The spaces you configured ... nothing is added to that set" was true of the
-    # server and false of the button: a workspace configured for one space drew
-    # "Mirror 2 spaces" and mirrored one.
-    refute html =~ "Nothing is added to that set"
-    assert html =~ "Nothing ticked takes every space the filter shows"
+    assert html =~ ~s(name="q")
   end
 
   test "a space with something in the queue can be stopped on its own row" do
@@ -85,16 +93,6 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
 
     # Only the space that is working: a Stop beside an idle one stops nothing.
     assert length(String.split(html, ~s(action="/__tool/stop"))) == 2
-  end
-
-  test "the count says what the button will take, and agrees with its noun" do
-    html = Page.spaces(spaces(), %{}, %{matching: 2})
-
-    assert html =~ ~s(<span data-count>2</span>)
-    assert html =~ ~s(<span data-noun>spaces</span>)
-
-    one = Page.spaces([%{key: "ENG", name: "Engineering"}], %{}, %{matching: 1})
-    assert one =~ ~s(<span data-noun>space</span>)
   end
 
   test "a run in flight leads to the mirror, and says how to add more" do
@@ -112,9 +110,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     # what pressing it does.
     assert html =~ "Choose more spaces"
     assert html =~ "starts when the current run ends"
-    assert html =~ ~s(id="selection")
+    assert html =~ ~s(action="/__tool/mirror" id="all")
     assert html =~ ~s(<button type="submit" class="secondary")
-    assert html =~ ~s(data-mirror>Queue <span data-count>2</span>)
+    assert html =~ "Queue all 2 spaces"
   end
 
   test "the way to choose more spaces is never withheld" do
@@ -128,7 +126,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
           %{matching: 2, loading: true}
         ] do
       html = Page.spaces(spaces(), %{}, meta)
-      assert html =~ ~s(id="selection"), "no picker for #{inspect(meta)}"
+      assert html =~ ~s(id="all"), "no picker for #{inspect(meta)}"
     end
   end
 

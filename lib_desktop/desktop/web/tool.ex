@@ -279,7 +279,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   post "/__tool/mirror" do
     case blocked() do
       nil -> start_from_form(conn)
-      _reason -> redirect_to(conn, "/__tool/spaces")
+      reason -> send_resp(conn, 409, Page.blocked(reason))
     end
   end
 
@@ -322,7 +322,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   post "/__tool/mirror_all" do
     case blocked() do
       nil -> bulk_start(conn, String.trim(conn.params["q"] || ""))
-      _reason -> redirect_to(conn, "/__tool/spaces")
+      reason -> send_resp(conn, 409, Page.blocked(reason))
     end
   end
 
