@@ -353,6 +353,14 @@ if plugins_dir = System.get_env("CM_PLUGINS_DIR") do
   config :confluence_phx_mirror, plugins_dir: plugins_dir
 end
 
+# What a plugin script may spend. The defaults are the ones the guide quotes; a
+# deployment with heavier rules raises them here rather than in the sandbox, and
+# `/admin/plugins` shows whatever this says.
+config :confluence_phx_mirror, :plugin_limits,
+  timeout_ms: String.to_integer(System.get_env("CM_PLUGIN_TIMEOUT_MS") || "2000"),
+  max_length: String.to_integer(System.get_env("CM_PLUGIN_MAX_LENGTH") || "60000"),
+  max_reductions: String.to_integer(System.get_env("CM_PLUGIN_MAX_REDUCTIONS") || "5000000")
+
 # How long a deleted space or page waits in the trash before the nightly purge
 # removes its rows and its attachment files. `0` keeps the trash: nothing is
 # purged until somebody empties it by hand.

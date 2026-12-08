@@ -108,6 +108,13 @@ defmodule ConfluencePhxMirror.Plugins.PlaygroundTest do
       assert help.scripts == 0
     end
 
+    test "reports the budgets the deployment configured, not a copy of the defaults" do
+      TestConfig.put(:plugin_limits, timeout_ms: 5_000)
+
+      assert %{timeout_ms: 5_000, max_length: 60_000} = Playground.help().budgets
+      assert Plugins.limits().timeout_ms == 5_000
+    end
+
     test "states the budgets the run applies" do
       assert %{timeout_ms: 2_000, max_length: 60_000} = Playground.help().budgets
     end

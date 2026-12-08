@@ -117,6 +117,7 @@ together or not at all, so a save that reports an error changed nothing.
 | `CM_ATL_EMAIL` / `CM_ATL_TOKEN` | – | Cloud API credentials (Basic when both are set, bearer otherwise) |
 | `CM_DC_TOKEN` | – | Data Center personal access token, sent as `Authorization: Bearer`. Falls back to `CM_ATL_TOKEN`; naming it separately keeps a Cloud token in the environment from being sent to a DC host |
 | `CM_DC_USERNAME` / `CM_DC_PASSWORD` | – | Data Center Basic credentials, for an instance that has Basic enabled. A token wins when both are configured |
+| `CM_PLUGIN_TIMEOUT_MS` / `CM_PLUGIN_MAX_LENGTH` / `CM_PLUGIN_MAX_REDUCTIONS` | `2000` / `60000` / `5000000` | What a plugin script may spend before the sandbox stops it. `/admin/plugins` shows whatever is configured here |
 | `CM_DC_COOKIE` | – | Data Center session cookie (`JSESSIONID=…`), for an instance whose API tokens are switched off. Sent only when no token is configured, and it expires with the browser session it came from |
 | `CM_SYNTHETIC_SPACES` / `CM_SYNTHETIC_PAGES` | `10` / `100` | generated spaces, and pages per space, when `CM_SOURCE=synthetic` |
 | `CM_SYNTHETIC_BRANCHING` | `10` | children per page in the generated tree |

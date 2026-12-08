@@ -225,7 +225,14 @@ defmodule ConfluencePhxMirror.PluginsTest do
     setup do
       dir = Path.join(System.tmp_dir!(), "cm-fingerprint-#{System.unique_integer([:positive])}")
       File.mkdir_p!(Path.join([dir, "acme", "html"]))
-      on_exit(fn -> File.rm_rf!(dir) end)
+      # Empty the set on the way out: the scripts are the node's, and a case
+      # that leaves an uppercasing script loaded would rewrite another file's
+      # export.
+      on_exit(fn ->
+        Plugins.load("/nonexistent/cm-plugins")
+        File.rm_rf!(dir)
+      end)
+
       %{dir: dir}
     end
 

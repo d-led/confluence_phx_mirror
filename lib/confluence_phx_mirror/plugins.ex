@@ -248,7 +248,7 @@ defmodule ConfluencePhxMirror.Plugins do
   def preview(hook_name, input, page, source, opts \\ []) do
     script = %{plugin: "draft", hook: hook_name, path: "(draft)", source: source}
     started = System.monotonic_time(:millisecond)
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    timeout = Keyword.get(opts, :timeout, limits().timeout_ms)
 
     case bounded(
            fn -> evaluate(script, bindings(hook_name, input, page), timeout: timeout) end,
@@ -383,8 +383,11 @@ defmodule ConfluencePhxMirror.Plugins do
   @doc """
   The budgets a script runs under, in the words the help screen shows.
 
-  Read from the same attributes `dune_opts/1` applies, so a deployment reading
-  the help is reading the limits rather than a copy of them.
+  A deployment sets them under `config :confluence_phx_mirror, :plugin_limits`
+  (`CM_PLUGIN_TIMEOUT_MS`, `CM_PLUGIN_MAX_LENGTH`, `CM_PLUGIN_MAX_REDUCTIONS` in
+  the environment); the attributes here are the defaults. `dune_opts/1`
+  and `preview/5` read this function, so the numbers a person is shown are the
+  numbers a run applies.
   """
   @spec limits() :: %{
           timeout_ms: pos_integer(),
@@ -392,15 +395,23 @@ defmodule ConfluencePhxMirror.Plugins do
           max_reductions: pos_integer()
         }
   def limits do
-    %{timeout_ms: @default_timeout, max_length: @max_length, max_reductions: @max_reductions}
+    config = Application.get_env(:confluence_phx_mirror, :plugin_limits, [])
+
+    %{
+      timeout_ms: Keyword.get(config, :timeout_ms, @default_timeout),
+      max_length: Keyword.get(config, :max_length, @max_length),
+      max_reductions: Keyword.get(config, :max_reductions, @max_reductions)
+    }
   end
 
   defp dune_opts(opts) do
+    budgets = limits()
+
     [
       allowlist: ConfluencePhxMirror.Plugins.Allowlist,
-      timeout: Keyword.get(opts, :timeout, @default_timeout),
-      max_length: @max_length,
-      max_reductions: @max_reductions,
+      timeout: Keyword.get(opts, :timeout, budgets.timeout_ms),
+      max_length: budgets.max_length,
+      max_reductions: budgets.max_reductions,
       max_heap_size: 5_000_000
     ]
   end
