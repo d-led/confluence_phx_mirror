@@ -25,6 +25,7 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
   alias ConfluencePhxMirror.Confluence.Traffic
   alias ConfluencePhxMirror.Desktop.Spaces
   alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Mirror.Space
   alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.{SpaceWorker, SyncRun}
   alias Oban.Job
@@ -60,27 +61,26 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
   @doc """
   Mirrors `space_keys`, in the order given, under `label` in the window's words.
 
-  Answers `{:error, :busy}` while a run is going or jobs are waiting — a second
-  start would only queue behind the first, and a button that says "started" while
-  nothing moves is worse than one that says "not yet". `:nothing_to_do` is a
-  start with no space in it, `:list_loading` is a start while the space list is
-  still being fetched (nothing is known about any key yet, so nothing may be
-  acted on), `{:personal_space, key}` is somebody's `~account` space — the tool
-  does not mirror one unless the deployment takes personal spaces at all — and
+  A space already waiting or running is not queued again, and the press still
+  queues the others: the mirror reads one space at a time, so pressing "queue"
+  while a run is going is the ordinary way to add to the queue. `:already_queued`
+  is the answer when there was nothing left to add. `:nothing_to_do` is a start
+  with no space in it, `:list_loading` is a start while the space list is still
+  being fetched (nothing is known about any key yet, so nothing may be acted on),
+  `{:personal_space, key}` is somebody's `~account` space — the tool does not
+  mirror one unless the deployment takes personal spaces at all — and
   `{:unknown_space, key}` is a space the site does not list: recording that one
   would leave the workspace configured for a space that is not there, and running
   it would invent an empty one.
 
-  `remember: false` is a bulk run: it copies what the workspace is configured for
-  and does not decide the configuration. A single space *is* that decision, and is
-  recorded where a whole-site sync reads it (`Sync.SpaceScope`) — copying
-  everything the site lists used to add every one of those keys, which is how a
-  workspace set up for one space ended up holding a hundred others.
+  Every key given becomes part of the configuration (`remember: true`), which is
+  what a press on a screen means. A whole-site sync reads that set
+  (`Sync.SpaceScope`), so what a person pressed is what the next run holds.
   """
   @spec start_mirror([String.t() | nil], String.t(), keyword()) ::
           {:ok, :started}
           | {:error,
-             :busy
+             :already_queued
              | :nothing_to_do
              | :list_loading
              | {:personal_space, String.t()}
@@ -94,10 +94,25 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
       spaces() == :loading -> {:error, :list_loading}
       personal = Enum.find(keys, &refused_personal?/1) -> {:error, {:personal_space, personal}}
       unknown = Enum.find(keys, &(not known?(&1))) -> {:error, {:unknown_space, unknown}}
-      going?() -> {:error, :busy}
-      true -> enqueue(keys, Keyword.get(opts, :remember, true))
+      true -> enqueue_fresh(keys, Keyword.get(opts, :remember, true))
     end
   end
+
+  # A space already waiting or running is not queued a second time — a run is one
+  # job per space, and pressing twice must not mirror it twice. Everything else is
+  # queued now, *including while another space is running*: the queue is serial
+  # (`queues: [sync: 1]` in `config/desktop.exs`), so "queue" means exactly what
+  # the screen's own words say it means. The gate this replaces refused the whole
+  # press while anything was going, which made "Queue all 4 spaces" queue none of
+  # them — with no word about it.
+  defp enqueue_fresh(keys, remember?) do
+    case Enum.reject(keys, &queued?/1) do
+      [] -> {:error, :already_queued}
+      fresh -> enqueue(fresh, remember?)
+    end
+  end
+
+  defp queued?(space_key), do: waiting_jobs(space_key) != []
 
   @doc """
   What the mirror is doing, read from the record rather than remembered here.
@@ -259,17 +274,22 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
     |> Repo.all()
     |> Enum.reduce(MapSet.new(), fn args, keys ->
       case args["space_key"] do
-        key when is_binary(key) -> MapSet.put(keys, key)
+        key when is_binary(key) -> MapSet.put(keys, Space.normalise_key(key))
         _whole_site -> keys
       end
     end)
   end
 
+  # By the mirror's spelling of the key, whichever spelling the job carries: a
+  # Data Center site lists `ds` and the catalogue stores `DS`, and a Stop that
+  # could not find its own job would be a control that does nothing.
   defp waiting_jobs(space_key) do
+    wanted = Space.normalise_key(space_key)
+
     Job
     |> where([j], j.worker == ^@worker and j.state in ^@waiting)
     |> Repo.all()
-    |> Enum.filter(&(&1.args["space_key"] == space_key))
+    |> Enum.filter(&(Space.normalise_key(&1.args["space_key"]) == wanted))
   end
 
   # A run says which job it is doing, and the job says which space it is: the
@@ -286,8 +306,6 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
   # ---------------------------------------------------------------------------
   # Reading it back
   # ---------------------------------------------------------------------------
-
-  defp going?, do: running_run() != nil or queued() > 0
 
   defp running_run do
     Repo.one(

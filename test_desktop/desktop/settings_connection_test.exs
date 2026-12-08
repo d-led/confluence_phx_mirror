@@ -79,6 +79,37 @@ defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
     refute Keyword.has_key?(config(DcHttpSource), :email)
   end
 
+  test "the pace is part of the connection, and one second is what a second means" do
+    record(@dc, "data_center", %{"rate" => %{"requests" => 2, "per" => "second"}})
+
+    assert Settings.rate() == %{requests: 2, per: "second"}
+    assert Settings.pace() == {2.0, 2}
+  end
+
+  test "a pace said over a minute trickles rather than spending the minute at once" do
+    record(@dc, "data_center", %{"rate" => %{"requests" => 60, "per" => "minute"}})
+
+    # One a second, and a burst of one: a minute is not a licence to send sixty.
+    assert Settings.pace() == {1.0, 1}
+  end
+
+  test "a workspace that never said a pace reads politely" do
+    record(@dc, "data_center")
+
+    assert Settings.rate() == %{requests: 2, per: "second"}
+  end
+
+  test "a pace that is a typo is the default, not an unbounded read" do
+    for rate <- [
+          %{"requests" => 0, "per" => "second"},
+          %{"requests" => "lots", "per" => "second"},
+          %{"requests" => 2, "per" => "fortnight"}
+        ] do
+      record(@dc, "data_center", %{"rate" => rate})
+      assert Settings.rate() == %{requests: 2, per: "second"}, inspect(rate)
+    end
+  end
+
   test "a Cloud workspace keeps its address and its account beside the token" do
     record(@cloud, "cloud", %{"email" => "someone@example.com"})
     :ok = Credentials.put(Settings.account(@cloud), @token)

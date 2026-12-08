@@ -47,6 +47,23 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiter do
     end
   end
 
+  @doc """
+  Replaces the pace, keeping the process.
+
+  A pace is a property of the connection — "2 per second" belongs to a
+  workspace, not to a launch — and the connection is edited while the tool runs.
+  The bucket starts full at the new rate, which is the polite reading of a change:
+  the next calls may go at the new speed immediately, and no tokens are carried
+  over from the old one.
+  """
+  @spec configure(number(), pos_integer(), GenServer.server()) :: :ok
+  def configure(requests_per_second, burst, server \\ @name) do
+    case GenServer.whereis(server) do
+      nil -> :ok
+      pid -> GenServer.call(pid, {:configure, requests_per_second, burst})
+    end
+  end
+
   @impl true
   def init(opts) do
     rate = Keyword.get(opts, :requests_per_second, 5)
@@ -62,6 +79,10 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiter do
   end
 
   def handle_call(:state, _from, state), do: {:reply, state, state}
+
+  def handle_call({:configure, rate, burst}, _from, _state) do
+    {:reply, :ok, %{bucket: TokenBucket.new(rate, burst, now_ms())}}
+  end
 
   defp acquire_token(state, waited_ms) do
     case TokenBucket.take(state.bucket, now_ms()) do

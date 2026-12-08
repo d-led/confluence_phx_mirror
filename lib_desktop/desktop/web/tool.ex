@@ -440,7 +440,6 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   # Refused: the run screen, which says which run is going or what stopped it —
   # a redirect that hides the answer is how a button appears to do nothing.
   defp started(conn, {:ok, :started}), do: redirect_to(conn, "/__tool/spaces")
-  defp started(conn, {:error, :busy}), do: redirect_to(conn, "/__tool/mirror")
   defp started(conn, {:error, :nothing_to_do}), do: redirect_to(conn, "/__tool/spaces")
 
   # Anything else is the tool declining, and a refusal has to be readable where
@@ -502,6 +501,10 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
     do:
       "#{path} already holds a workspace. Choose another name, or open that one " <>
         "from the list instead."
+
+  defp explain(:already_queued),
+    do:
+      "Those spaces are already in the queue — nothing was added. The mirror reads one space at a time."
 
   defp explain(:already_there),
     do: "That workspace already keeps its files in a folder of its own."

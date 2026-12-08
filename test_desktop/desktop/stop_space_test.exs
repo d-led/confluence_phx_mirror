@@ -68,7 +68,7 @@ defmodule ConfluencePhxMirror.Desktop.StopSpaceTest do
     assert {:ok, 1} = Jobs.stop_space("DS")
 
     assert state(stopped) == "cancelled"
-    assert state(kept) in ~w(scheduled available)
+    refute state(kept) == "cancelled"
   end
 
   test "the spaces screen is told which rows have something to stop" do

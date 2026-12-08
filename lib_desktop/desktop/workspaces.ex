@@ -272,9 +272,9 @@ defmodule ConfluencePhxMirror.Desktop.Workspaces do
 
   defp move(slug, folder, record) do
     entry = describe(slug, folder, slug)
-    target = Path.join(home(), slug)
 
     with true <- shared?(entry) || {:error, :not_shared},
+         {:ok, target} <- folder(slug),
          :ok <- aim(target, entry),
          :ok <- relocate(entry.root, target) do
       record =
@@ -489,19 +489,26 @@ defmodule ConfluencePhxMirror.Desktop.Workspaces do
   # is decided here, once: deciding it again after the folder exists would suffix
   # the folder against itself.
   defp folder_for(site, attrs) do
-    case blank(attrs[:root] || attrs["root"]) do
-      nil ->
-        slug = unique_slug(named(attrs, site))
+    slug = unique_slug(named(attrs, site))
 
-        with {:ok, root} <- create(Path.join(home(), slug)), do: {:ok, root, slug}
-
-      path ->
-        # A folder the form named by path is registered as it is, under the name
-        # that folder already has.
-        root = Path.expand(path)
-
-        with {:ok, root} <- create(root), do: {:ok, root, unique_slug(Path.basename(root))}
+    with {:ok, root} <- folder(slug),
+         {:ok, root} <- create(root) do
+      {:ok, root, slug}
     end
+  end
+
+  # A workspace is a folder of the library and nowhere else. Every slug becomes a
+  # path here and nowhere else, and the path is *compared* with the library
+  # rather than trusted: `..`, an absolute name, a nested name and a name that
+  # only looks like one all answer the same way, because what is checked is the
+  # parent of the result. A form field naming a path is not a folder — the last
+  # version of this honoured one, and a `root` in the request wrote a catalogue
+  # wherever it said.
+  defp folder(slug) do
+    home = Path.expand(home())
+    root = Path.expand(Path.join(home, slug))
+
+    if Path.dirname(root) == home, do: {:ok, root}, else: {:error, :outside_library}
   end
 
   # The name a person typed into the form, or the site's own address, made into
@@ -548,8 +555,20 @@ defmodule ConfluencePhxMirror.Desktop.Workspaces do
     |> case do
       "" -> "workspace"
       "." -> "workspace"
-      slug -> String.trim_trailing(slug, ".")
+      slug -> slug |> String.trim_trailing(".") |> avoid_reserved()
     end
+  end
+
+  # Names the filesystem already owns: a folder called `con` cannot exist on
+  # Windows, and `workspaces.json` is the library's own record. A name that lands
+  # on one gets a suffix rather than an error — the person meant a folder, not a
+  # device file — and the record file is out of reach either way, because a
+  # folder is a directory and the record is a file.
+  @reserved ~w(con prn aux nul com1 com2 com3 com4 com5 com6 com7 com8 com9
+               lpt1 lpt2 lpt3 lpt4 lpt5 lpt6 lpt7 lpt8 lpt9 workspaces.json)
+
+  defp avoid_reserved(slug) do
+    if slug in @reserved, do: slug <> "-folder", else: slug
   end
 
   defp absolute(nil), do: nil

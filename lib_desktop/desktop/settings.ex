@@ -37,6 +37,14 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # `adopt_legacy_secret/0` reads it, once, to move the token to that site.
   @legacy_account "workspace"
 
+  # A pace is "N per unit" — the two the form draws on one line, and the seconds
+  # each unit is worth. Two numbers and a word, not a rate: "60 per minute" is
+  # what an operator says, and a bucket of requests a second is what the limiter
+  # counts in.
+  @rate_units ~w(second minute hour)
+  @rate_seconds %{"second" => 1, "minute" => 60, "hour" => 3600}
+  @rate_default %{requests: 2, per: "second"}
+
   @doc """
   The credential-store account a token for `site` belongs to.
 
@@ -361,6 +369,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
         |> Map.put("edition", edition(attrs[:edition] || attrs["edition"]))
         |> Map.put("email", blank(attrs[:email] || attrs["email"]))
         |> put_auth(attrs)
+        |> put_rate(attrs)
       end)
 
       apply_runtime_config()
@@ -586,6 +595,33 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     end
   end
 
+  # A pace the form did not send is the pace this workspace already has: the two
+  # fields are drawn for Data Center, and a Cloud workspace must not lose a
+  # number it never showed.
+  defp put_rate(settings, attrs) do
+    with requests when not is_nil(requests) <-
+           blank(attrs[:rate_requests] || attrs["rate_requests"]) do
+      per = blank(attrs[:rate_per] || attrs["rate_per"])
+
+      Map.put(settings, "rate", %{
+        "requests" => count(requests),
+        "per" => if(per in @rate_units, do: per, else: "second")
+      })
+    else
+      _not_sent -> settings
+    end
+  end
+
+  # Nine digits is what the form allows, and a count outside it is the default
+  # rather than a reason to refuse the whole connection: the site and the token
+  # are what a person came to save.
+  defp count(value) do
+    case Integer.parse(to_string(value)) do
+      {number, ""} when number in 1..999_999_999 -> number
+      _not_a_count -> @rate_default.requests
+    end
+  end
+
   defp client_mode?(attrs),
     do: blank(attrs[:auth_mode] || attrs["auth_mode"]) == "client_credentials"
 
@@ -728,8 +764,19 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   @spec apply_credentials() :: :ok
   def apply_credentials do
     put_credentials()
+    put_pace()
     refresh_conflict()
     :ok
+  end
+
+  # The limiter is a process, so it is told rather than restarted: a pace changed
+  # while a run is going takes effect on the next request, which is the moment it
+  # is about.
+  defp put_pace do
+    {requests_per_second, burst} = pace()
+
+    if Process.whereis(ConfluencePhxMirror.Confluence.RateLimiter),
+      do: ConfluencePhxMirror.Confluence.RateLimiter.configure(requests_per_second, burst)
   end
 
   defp put_credentials do
@@ -779,6 +826,45 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # ---------------------------------------------------------------------------
   # Application credentials
   # ---------------------------------------------------------------------------
+
+  @doc """
+  How fast this workspace may read its site: `requests` in every `per` unit.
+
+  A Data Center install publishes no API limit, so the pace is the operator's
+  politeness instead — and it belongs to the connection, beside the site it is
+  about. `"2 per second"` is the default: a mirror that reads faster than a
+  person can point at it is a mirror that reads a colleague's wiki faster than
+  they can answer a question about it.
+
+  The unit is one of `"second"`, `"minute"`, `"hour"`. Anything else — or a count
+  that is not a positive whole number — is the default, because a typo must not
+  become an unbounded read.
+  """
+  @spec rate() :: %{requests: pos_integer(), per: String.t()}
+  def rate do
+    case read()["rate"] do
+      %{"requests" => requests, "per" => per}
+      when is_integer(requests) and requests > 0 and per in @rate_units ->
+        %{requests: requests, per: per}
+
+      _unset_or_typo ->
+        @rate_default
+    end
+  end
+
+  @doc """
+  The pace in the units the limiter counts in: requests a second, and a burst.
+
+  The burst is one second's worth, so "2 per second" allows two at once and "60
+  per minute" allows one: a pace defined over a minute is a pace to trickle at,
+  not a licence to spend sixty in the first breath of it.
+  """
+  @spec pace() :: {float(), pos_integer()}
+  def pace do
+    %{requests: requests, per: per} = rate()
+    per_second = requests / @rate_seconds[per]
+    {per_second, max(round(per_second), 1)}
+  end
 
   @doc """
   How this workspace signs in: `"token"` (a personal or API token, the tool's

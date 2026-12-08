@@ -28,6 +28,22 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     assert Page.setup(%{edition: "cloud"}) =~ ~s(<option value="cloud" selected)
   end
 
+  test "the pace is a small number and a unit, on one line" do
+    html = Page.setup(%{})
+
+    assert html =~ ~s(<span class="pace">)
+    assert html =~ ~s(name="rate_requests" type="number" min="1" max="999999999")
+    assert html =~ ~s(name="rate_per")
+    assert html =~ ">per<"
+
+    for unit <- ~w(second minute hour) do
+      assert html =~ ~s(<option value="#{unit}")
+    end
+
+    # Asked of a Data Center connection only: a Cloud site has limits of its own.
+    assert html =~ ~s(<label data-edition="data_center">)
+  end
+
   test "the fields follow the way of signing in, and the edition" do
     html = Page.setup(%{auth_mode: "client_credentials", edition: "data_center"})
 
@@ -85,6 +101,25 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     assert html =~ ~s(name="q")
   end
 
+  test "every row has the same cells, so the press is in the same place on each" do
+    html = Page.spaces(spaces(), %{"ENG" => 3}, %{matching: 2, working: MapSet.new(["PROD"])})
+
+    # ENG has an extra control (Read, and its count) and PROD has Stop. The press
+    # is still the second cell of its row, because the cells hold their width
+    # whether or not something is in them.
+    assert html =~ "grid-template-columns: minmax(0, 1fr) 6.5rem 4.5rem 5rem 5.5rem"
+
+    rows = html |> String.split(~s(<li data-search=)) |> Enum.drop(1)
+    assert length(rows) == 2
+    assert Enum.all?(rows, &(&1 =~ ~s(action="/__tool/mirror")))
+  end
+
+  test "the screen does not redraw itself while a person is aiming at it" do
+    # A page that reloads when a run ends moves every button under the hand that
+    # was about to press one.
+    refute Page.script() =~ "location.reload"
+  end
+
   test "a space with something in the queue can be stopped on its own row" do
     html = Page.spaces(spaces(), %{}, %{matching: 2, working: MapSet.new(["ENG"])})
 
@@ -99,19 +134,16 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     run = %{state: :running, label: "ENG", done: 12, queued: 0, calls: 40}
     html = Page.spaces(spaces(), %{}, %{matching: 2, run: run})
 
-    # The one prominent thing while a run is going is the way into the mirror —
-    # not a link in the sidebar a person has to recognise.
-    assert html =~ "Continue to the mirror"
+    # The way into the mirror, and the way to the run, are on the screen in both
+    # states — a press never takes a person there by itself.
+    assert html =~ "Open the mirror"
     assert html =~ ~s(href="/__tool/mirror")
 
     # Choosing more must not vanish while a run is going, which is what it did:
     # the picker was drawn only when the tool was idle, so the button was simply
-    # gone and nothing said why. It is here, under its own heading, and it says
-    # what pressing it does.
-    assert html =~ "Choose more spaces"
-    assert html =~ "starts when the current run ends"
+    # gone and nothing said why. It is here, in the same place as always — the
+    # screen keeps one shape, so a press never moves what is under the hand.
     assert html =~ ~s(action="/__tool/mirror" id="all")
-    assert html =~ ~s(<button type="submit" class="secondary")
     assert html =~ "Queue all 2 spaces"
   end
 

@@ -109,6 +109,15 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
     )
   end
 
+  # An hour out, so the queue holds it and no run starts: what these cases are
+  # about is what a press adds to the queue, not what the mirror does with it.
+  defp scheduled_now(space_key) do
+    {:ok, _job} =
+      %{space_key: space_key, trigger: "a test"}
+      |> ConfluencePhxMirror.Sync.SpaceWorker.new()
+      |> Oban.insert()
+  end
+
   defp queued do
     Repo.all(from j in Job,
       where: j.worker == ^inspect(ConfluencePhxMirror.Sync.SpaceWorker) and j.state in ~w(available scheduled executing completed retryable),
@@ -124,6 +133,31 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
 
     assert conn.status in [302, 303]
     assert Enum.map(queued(), & &1["space_key"]) |> Enum.sort() == Enum.map(spaces, & &1.key) |> Enum.sort()
+  end
+
+  test "a press queues the spaces that are not already in the queue" do
+    [first, second | _rest] = listed()
+
+    # One of them is already waiting — a press at a queue that holds it must add
+    # the rest, not refuse the whole press: the mirror reads one space at a time,
+    # so this is the ordinary way to add to the queue.
+    scheduled_now(first.key)
+
+    post("/__tool/mirror", [{"space", first.key}, {"space", second.key}])
+
+    assert queued() |> Enum.map(& &1["space_key"]) |> Enum.sort() ==
+             Enum.sort([first.key, second.key])
+  end
+
+  test "a press whose spaces are all queued says so, and adds nothing" do
+    [first | _rest] = listed()
+    scheduled_now(first.key)
+
+    conn = post("/__tool/mirror", [{"space", first.key}])
+
+    assert conn.status == 409
+    assert conn.resp_body =~ "already in the queue"
+    assert queued() |> Enum.map(& &1["space_key"]) == [first.key]
   end
 
   test "one row's press queues that row's space, and makes it part of this workspace" do

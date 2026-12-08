@@ -11,6 +11,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   """
 
   alias ConfluencePhxMirror.Desktop.{Settings, Workspaces}
+  alias ConfluencePhxMirror.Mirror.Space
   alias ConfluencePhxMirror.Sites
 
   @doc """
@@ -37,6 +38,10 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
 
     auth = Settings.client_settings()
     auth_mode = assigns[:auth_mode] || Settings.auth_mode()
+
+    rate = Settings.rate()
+    rate_requests = escape(assigns[:rate_requests] || Integer.to_string(rate.requests))
+    rate_per = assigns[:rate_per] || rate.per
 
     token_url = escape(assigns[:token_url] || auth.token_url || "")
     client_id = escape(assigns[:client_id] || auth.client_id || "")
@@ -145,6 +150,24 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           <small data-auth="token">#{secret_hint}</small>
           <small data-auth="client_credentials">The application's own secret. Its token is fetched from the token URL and renewed before it expires.</small>
           <small data-auth="cookie">The cookie itself, as the browser holds it: <code>JSESSIONID=…</code>. It stops working when the session does.</small>
+        </label>
+        <label data-edition="data_center">
+          <span>Reading pace</span>
+          <span class="pace">
+            <input name="rate_requests" type="number" min="1" max="999999999"
+                   step="1" inputmode="numeric" value="#{rate_requests}">
+            <span class="per">per</span>
+            <select name="rate_per">
+              #{for unit <- ~w(second minute hour) do
+        ~s(<option value="#{unit}"#{if unit == rate_per, do: " selected"}>#{unit}</option>)
+      end}
+            </select>
+          </span>
+          <small>
+            How fast this tool may read the site — "2 per second", "60 per minute".
+            A Data Center install has no published limit, so this is politeness
+            rather than a ceiling; a mirror reads one space at a time either way.
+          </small>
         </label>
         <label>
           <span>Folder name</span>
@@ -471,25 +494,19 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
 
     rows = Enum.map_join(spaces, "", &space_row(&1, counts, meta, running?, blocked))
 
-    # The one press that takes the whole list says how many that is, in the
-    # server's count of the list it is about to hand to the run. It used to be a
-    # script's count of what was on screen, over a selection that decided
-    # something else — "Mirror 4 spaces" that mirrored one.
-    action =
-      if matching > 0 do
-        lead = if running?, do: lead_actions(), else: ""
-        lead <> bulk(matching, running?, blocked, Map.get(meta, :query, ""))
-      else
-        ""
-      end
-
+    # The screen has one shape, whether or not a run is going: the line about the
+    # run, the two ways to follow it, the one press, the filter, the list. Every
+    # piece is drawn in both states, so nothing moves when a run starts or ends —
+    # a press that restructures the screen under the hand that pressed it reads as
+    # a different screen, which is what "the dialog jumps" was.
     document(
       "Spaces",
       """
       <h1>Spaces</h1>
       <p class="lede">#{spaces_lede(known, meta)}</p>
       #{status_banner(Map.get(meta, :run))}
-      #{action}
+      #{lead_actions()}
+      #{bulk(matching, running?, blocked, Map.get(meta, :query, ""))}
       <form method="get" action="/__tool/spaces" class="filter" role="search">
         <input name="q" type="search" value="#{escape(Map.get(meta, :query, ""))}"
                placeholder="Filter by name or key" autofocus>
@@ -508,34 +525,61 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # form by attribute, counted by a script, and submitted to another was three
   # places for one decision.
   defp space_row(space, counts, meta, running?, blocked) do
-    mirrored = Map.get(counts, space.key, 0)
+    key = Space.normalise_key(space.key)
+    mirrored = Map.get(counts, key, 0)
     verb = if running?, do: "Queue", else: "Mirror"
 
     """
     <li data-search="#{escape(String.downcase(space.name))} #{escape(String.downcase(space.key))}">
       <span class="name">
         <strong>#{escape(space.name)}</strong>
-        <small>#{escape(space.key)}#{if mirrored > 0, do: " · #{mirrored} pages mirrored", else: " · not mirrored yet"}</small>
+        <small>#{escape(space.key)} · #{state_words(space, mirrored, Map.get(meta, :run))}</small>
       </span>
       <form method="post" action="/__tool/mirror" class="inline">
         <input type="hidden" name="space" value="#{escape(space.key)}">
         <button type="submit"#{blocked}>#{verb}</button>
       </form>
-      #{if mirrored > 0, do: ~s(<a class="read" href="/spaces/#{escape(space.key)}">Read</a>), else: ""}
-      #{stop_form(space, meta, blocked)}
-      #{forget_form(space, meta, blocked)}
+      #{read_link(key, mirrored)}
+      #{stop_form(key, space, meta, blocked)}
+      #{forget_form(key, space, meta, blocked)}
     </li>
     """
   end
 
+  # The same three cells on every row, empty or not: a row that gains a button
+  # must not push the button on the next row somewhere else. Aiming at a control
+  # that moves is how "press one, press another" turned into a chase.
+  defp read_link(key, mirrored) do
+    if mirrored > 0,
+      do: ~s(<a class="read" href="/spaces/#{escape(key)}">Read</a>),
+      else: ~s(<span class="read"></span>)
+  end
+
+  # What this space is doing, in the row's own words — the banner says "mirroring
+  # space ds" while the row said "not mirrored yet", which is two answers to one
+  # question.
+  defp state_words(space, mirrored, run) do
+    cond do
+      mirroring?(space, run) -> "mirroring now"
+      mirrored > 0 -> "#{mirrored} pages mirrored"
+      true -> "not mirrored yet"
+    end
+  end
+
+  defp mirroring?(space, %{state: state, label: label}) when state in [:running, :queued] do
+    is_binary(label) and String.downcase(label) == String.downcase(space.key)
+  end
+
+  defp mirroring?(_space, _no_run), do: false
+
   # Stopping is per space because a bulk run is a queue of them: the row a person
   # is looking at is the one they want stopped, and "stop everything" throws away
   # the three they meant to keep.
-  defp stop_form(space, meta, blocked) do
-    if MapSet.member?(Map.get(meta, :working, MapSet.new()), space.key) do
+  defp stop_form(key, _space, meta, blocked) do
+    if MapSet.member?(Map.get(meta, :working, MapSet.new()), key) do
       """
       <form method="post" action="/__tool/stop" class="inline">
-        <input type="hidden" name="space" value="#{escape(space.key)}">
+        <input type="hidden" name="space" value="#{escape(key)}">
         <button type="submit" class="secondary"#{blocked} title="Stops this space's run at its next page, and drops it from the queue">Stop</button>
       </form>
       """
@@ -544,11 +588,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     end
   end
 
-  defp forget_form(space, meta, blocked) do
-    if MapSet.member?(Map.get(meta, :held, MapSet.new()), space.key) do
+  defp forget_form(key, _space, meta, blocked) do
+    if MapSet.member?(Map.get(meta, :held, MapSet.new()), key) do
       """
       <form method="post" action="/__tool/forget" class="inline">
-        <input type="hidden" name="space" value="#{escape(space.key)}">
+        <input type="hidden" name="space" value="#{escape(key)}">
         <button type="submit" class="secondary"#{blocked} title="Stops mirroring it; what is here goes to the trash">Forget</button>
       </form>
       """
@@ -557,41 +601,29 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     end
   end
 
+  # Both are always here: the mirror is where the copy is read, and the run screen
+  # is where a run is followed. A press does not take a person there — the way
+  # there is this row of two links, which does not move.
   defp lead_actions do
     """
     <p class="actions">
-      <a class="button primary" href="/">Continue to the mirror</a>
+      <a class="button primary" href="/">Open the mirror</a>
       <a class="button secondary" href="/__tool/mirror">Follow the run</a>
     </p>
     """
   end
 
   # The whole list, in one press, under the number the *server* counted from the
-  # same list. While a run is going it queues rather than replacing what is
-  # running, and says so: a person who has just started one space needs to know
-  # that pressing again adds to the queue rather than interrupting it.
+  # same list. The same control whether or not a run is going: behind a run it
+  # queues, which is what the queue is for — the banner says what is running and
+  # how many are waiting, so the button does not have to.
   defp bulk(matching, running?, blocked, query) do
     verb = if running?, do: "Queue", else: "Mirror"
-    quiet = if running?, do: ~s( class="secondary"), else: ""
-
-    heading =
-      if running? do
-        """
-        <h2 id="choose-heading">Choose more spaces</h2>
-        <p class="note">A run is going. What you choose here is added to the queue
-        and starts when the current run ends — nothing that is running is
-        interrupted.</p>
-        """
-      else
-        ""
-      end
 
     """
-    #{heading}
-    <form method="post" action="/__tool/mirror" id="all" class="everything"#{if running?, do: ~s( aria-labelledby="choose-heading"), else: ""}>
+    <form method="post" action="/__tool/mirror" id="all" class="everything">
       <input type="hidden" name="q" value="#{escape(query)}">
-      <button type="submit"#{quiet}#{blocked}>#{verb} all #{matching} #{noun(matching)}</button>
-      #{if running?, do: "", else: ~s(<a href="/__tool/mirror" class="next">Follow the run</a>)}
+      <button type="submit"#{blocked}>#{verb} all #{matching} #{noun(matching)}</button>
     </form>
     """
   end
@@ -774,6 +806,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # A start while the space list is being fetched has no key to act on yet. The
   # buttons are drawn disabled in that window; this is the answer for a tab that
   # was rendered before the fetch began.
+  def describe_error(:already_queued),
+    do:
+      "Those spaces are already in the queue — nothing was added. " <>
+        "The mirror reads one space at a time."
+
   def describe_error(:list_loading),
     do:
       "the space list is still being fetched. Nothing was started — press again once it is here."
@@ -918,7 +955,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     """
   end
 
-  def status_banner(_status), do: ""
+  # Idle is a line too, not nothing: a line that appears when a run starts and
+  # disappears when it ends pushes everything under it up and down twice per run.
+  def status_banner(_status), do: ~s(<div class="run quiet">Nothing is running.</div>)
 
   defp run_text(%{state: :queued} = status),
     do: "Waiting to mirror #{status.label}#{waiting(status)}"
@@ -946,8 +985,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     (function () {
       "use strict";
 
-      // The run banner. Polls while it exists, then reloads once so the
-      // catalogue counts shown on this page are the ones that just changed.
+      // The run banner. Polls while it exists and stops when the run ends.
+      // It writes one line of text and touches nothing else: a screen that
+      // reloads itself is a screen whose controls move while a person aims.
       var banner = document.querySelector("[data-run]");
       if (!banner) return;
 
@@ -976,9 +1016,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
             } else if (status.state === "queued") {
               text.textContent = "Waiting to mirror " + status.label + waitingText(status);
             } else if (status.state === "done") {
+              // No reload: the counts in the rows are the server's and one press
+              // brings them back, while a page that redraws itself moves every
+              // button under a hand that is aiming at one.
               finished = true;
               text.textContent = "Finished " + status.label;
-              setTimeout(function () { window.location.reload(); }, 800);
             } else if (status.state === "error") {
               finished = true;
               text.textContent = "Stopped: " + status.label;
@@ -1186,12 +1228,25 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         form.inline { margin: 1.25rem 0 0; }
         form.inline button { min-height: 2.25rem; font-size: .9375rem; }
         a.next { font-size: .9375rem; white-space: nowrap; }
+        /* "2 per second" is one sentence, so it is one line: a small number, the
+           word between, and the unit. Two stacked fields read as two questions. */
+        .pace { display: flex; align-items: center; gap: .5rem; }
+        .pace input { width: 7rem; flex: 0 0 auto; text-align: right; }
+        .pace .per { color: var(--muted); font-size: .9375rem; }
+        .pace select { flex: 0 0 auto; width: auto; }
         form.filter { margin: 0 0 1rem; }
         form.filter input { width: 100%; }
+        /* One row, four cells in the same place on every row: name, then the
+           press, then Read, Stop, Forget — each holding its width even when it
+           is empty. A layout that spread the buttons by `space-between` put the
+           same button at a different x on every row, which is a control that
+           moves while you aim at it. */
         ul.spaces { list-style: none; margin: 0; padding: 0; }
         ul.spaces li {
-          display: flex; align-items: center; justify-content: space-between;
-          gap: 1rem; padding: .7rem .5rem;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 6.5rem 4.5rem 5rem 5.5rem;
+          align-items: center; gap: .75rem;
+          padding: .7rem .5rem;
           border-bottom: 1px solid var(--line);
           border-radius: .375rem;
           transition: background .12s ease;
@@ -1200,21 +1255,14 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         ul.spaces li:hover { background: var(--hover); }
         ul.spaces li[hidden] { display: none; }
         ul.spaces form { margin: 0; }
-        ul.spaces label.pick {
-          display: flex; align-items: flex-start; gap: .7rem;
-          margin: 0 auto 0 0; cursor: pointer;
-        }
-        ul.spaces label.pick input {
-          width: 1.125rem; height: 1.125rem; min-height: 0; margin-top: .2rem;
-          accent-color: var(--accent);
-        }
-        ul.spaces label.pick span { display: block; }
-        ul.spaces label.pick strong { font-weight: 600; }
-        ul.spaces label.pick small {
-          margin-top: .15rem; font-size: .875rem; color: var(--muted);
+        ul.spaces form button { width: 100%; min-height: 2.25rem; font-size: .9375rem; }
+        ul.spaces .name { display: block; min-width: 0; }
+        ul.spaces .name strong { font-weight: 600; }
+        ul.spaces .name small {
+          display: block; margin-top: .15rem; font-size: .875rem; color: var(--muted);
           font-variant-numeric: tabular-nums;
         }
-        a.read { font-size: .9375rem; font-weight: 600; }
+        ul.spaces .read { display: block; text-align: center; font-size: .9375rem; font-weight: 600; }
         /* The library: one row per workspace, the open one marked rather than
            listed as a button that would do nothing. */
         ul.workspaces-list { list-style: none; margin: .75rem 0 0; padding: 0; }
