@@ -155,7 +155,7 @@ defmodule ConfluencePhxMirror.Sync.Reconcile do
   # cannot count, or whose count fails, simply says so and the space is listed.
   defp count(source, space) do
     if function_exported?(source, :counts, 2) do
-      case source.counts(space.key, []) do
+      case source.counts(Space.source_key(space), []) do
         {:ok, counts} -> {:ok, counts}
         {:error, reason} -> {:error, reason}
       end
@@ -168,7 +168,7 @@ defmodule ConfluencePhxMirror.Sync.Reconcile do
   defp list(source, space, counted?) do
     asked = if counted?, do: 2, else: 1
 
-    case source.page_ids(space.key, []) do
+    case source.page_ids(Space.source_key(space), []) do
       {:ok, %{page: [], blogpost: []}} ->
         fact(space, :empty, asked: asked, counted: counted?)
 

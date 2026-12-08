@@ -26,6 +26,8 @@ defmodule ConfluencePhxMirror.Mirror.Space do
 
   schema "spaces" do
     field :key, :string
+    # The key as the upstream site spells it, when it differs from `key`.
+    field :source_key, :string
     field :name, :string
     field :type, :string, default: "global"
     field :description, :string
@@ -51,6 +53,7 @@ defmodule ConfluencePhxMirror.Mirror.Space do
   @required_fields [:key, :name]
 
   @optional_fields [
+    :source_key,
     :type,
     :description,
     :homepage_confluence_id,
@@ -66,6 +69,16 @@ defmodule ConfluencePhxMirror.Mirror.Space do
   @doc "A space key as the mirror stores it: Confluence keys are case-insensitive."
   def normalise_key(key) when is_binary(key), do: String.upcase(key)
   def normalise_key(key), do: key
+
+  @doc """
+  The key the upstream site spells this space with — the one its API takes.
+
+  The mirror's own identity is upper-cased (`normalise_key/1`), which Cloud
+  tolerates. A Data Center install keeps the case a space was created with and
+  its routes are case-sensitive, so the client must be handed the site's
+  spelling. `nil` means the two agree.
+  """
+  def source_key(%__MODULE__{source_key: key, key: mirror_key}), do: key || mirror_key
 
   def changeset(space, attrs) do
     space

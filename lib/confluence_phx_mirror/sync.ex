@@ -1455,6 +1455,9 @@ defmodule ConfluencePhxMirror.Sync do
   defp space_attrs(dto) do
     %{
       key: dto.key,
+      # What the site calls it, when that differs in case from the mirror's
+      # upper-cased identity — see `Mirror.Space.source_key/1`.
+      source_key: dto[:key],
       name: dto.name,
       type: dto[:type] || "global",
       description: dto[:description],
@@ -1530,7 +1533,12 @@ defmodule ConfluencePhxMirror.Sync do
         case Enum.find(space_dtos, &(&1.key == space_key)) do
           nil ->
             with {:ok, space} <-
-                   Mirror.upsert_space(%{key: space_key, name: space_key, type: "global"}),
+                   Mirror.upsert_space(%{
+                     key: space_key,
+                     source_key: space_key,
+                     name: space_key,
+                     type: "global"
+                   }),
                  do: {:ok, space, []}
 
           dto ->
@@ -1564,7 +1572,7 @@ defmodule ConfluencePhxMirror.Sync do
 
   defp fetch_space_permissions(source, space) do
     if function_exported?(source, :space_permissions, 2) do
-      case source.space_permissions(space.key, []) do
+      case source.space_permissions(Space.source_key(space), []) do
         {:error, :not_supported} -> :unsupported
         other -> other
       end
@@ -1805,7 +1813,7 @@ defmodule ConfluencePhxMirror.Sync do
                                                                         absent} ->
         check_cancelled!(opts)
 
-        case source.pages(space.key, anonymous_body(opts, space.key)) do
+        case source.pages(Space.source_key(space), anonymous_body(opts, space.key)) do
           {:ok, dtos} ->
             {upserted, space_counts, page_errors} = upsert_entries(dtos, [space], opts)
             {flagged, guard_errors} = reconcile_deletions(space, dtos)
@@ -1912,7 +1920,9 @@ defmodule ConfluencePhxMirror.Sync do
           record_progress(opts, counts)
         end
 
-        case Map.fetch(by_key, dto.space_key) do
+        # The DTO carries the key as the site spells it (`ds` on Data Center);
+        # the mirror's spaces are keyed by their normalised identity (`DS`).
+        case Map.fetch(by_key, Space.normalise_key(dto.space_key)) do
           {:ok, space} ->
             case upsert_page_record(space, dto, Map.get(existing, dto.id),
                    force: MapSet.member?(forced, dto.id)
