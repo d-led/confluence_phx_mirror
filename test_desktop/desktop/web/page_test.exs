@@ -67,6 +67,26 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     refute html =~ ~r/<form[^>]*>\s*<form/
   end
 
+  test "the note says what pressing does, and never promises a set it will not take" do
+    html = Page.spaces(spaces(), %{}, %{matching: 2})
+
+    # "The spaces you configured ... nothing is added to that set" was true of the
+    # server and false of the button: a workspace configured for one space drew
+    # "Mirror 2 spaces" and mirrored one.
+    refute html =~ "Nothing is added to that set"
+    assert html =~ "Nothing ticked takes every space the filter shows"
+  end
+
+  test "a space with something in the queue can be stopped on its own row" do
+    html = Page.spaces(spaces(), %{}, %{matching: 2, working: MapSet.new(["ENG"])})
+
+    assert html =~ ~s(action="/__tool/stop")
+    assert html =~ ~s(name="space" value="ENG">)
+
+    # Only the space that is working: a Stop beside an idle one stops nothing.
+    assert length(String.split(html, ~s(action="/__tool/stop"))) == 2
+  end
+
   test "the count says what the button will take, and agrees with its noun" do
     html = Page.spaces(spaces(), %{}, %{matching: 2})
 

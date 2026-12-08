@@ -222,7 +222,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
             # the site lists: a space here with no pages is still a space that
             # can be let go of.
             held: MapSet.new(ConfluencePhxMirror.Mirror.list_spaces(), & &1.key),
-            configured: length(ConfluencePhxMirror.Sync.SpaceScope.added()),
+            # The spaces with something queued or in flight, which is where a
+            # *Stop* belongs.
+            working: Jobs.working(),
             # Where this list came from, said by the list itself: a screen that
             # named the configured site while drawing the bundled sample's
             # spaces is trap 31.
@@ -282,21 +284,22 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   end
 
   # One press, and the selection decides what it means: nothing ticked is the
-  # bulk run (what the workspace is configured for, everything when nothing is),
-  # anything ticked is exactly those spaces and *is* the new configuration. A
-  # list that needed one press per space was a list nobody finished.
+  # list the filter shows, anything ticked is exactly those spaces. Either way
+  # the press *is* the decision about what this workspace mirrors — the number on
+  # the button is the set that runs, and a press that queued a different set from
+  # the one it counted is how "Mirror 4 spaces" mirrored one.
   defp start_from_form(conn) do
     case selected_spaces(conn) do
       [] ->
         bulk_start(conn, String.trim(conn.params["q"] || ""))
 
-      [key] ->
-        started(conn, Jobs.start_mirror([key], key))
-
       keys ->
-        started(conn, Jobs.start_mirror(keys, "#{length(keys)} spaces", remember: true))
+        started(conn, Jobs.start_mirror(keys, label_for(keys), remember: true))
     end
   end
+
+  defp label_for([key]), do: key
+  defp label_for(keys), do: "#{length(keys)} spaces"
 
   # `space` arrives once per ticked box: one value, a list, or absent.
   defp selected_spaces(conn) do
@@ -321,6 +324,13 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
       nil -> bulk_start(conn, String.trim(conn.params["q"] || ""))
       _reason -> redirect_to(conn, "/__tool/spaces")
     end
+  end
+
+  # One space at a time: a bulk run is a queue of them, and the row a person is
+  # looking at is the one they want stopped.
+  post "/__tool/stop" do
+    {:ok, _stopped} = Jobs.stop_space(String.trim(conn.params["space"] || ""))
+    redirect_to(conn, "/__tool/spaces")
   end
 
   # A bulk run copies what this workspace is configured for — every space the

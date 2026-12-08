@@ -461,6 +461,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     matching = Map.get(meta, :matching, length(spaces))
     known = Map.get(meta, :known, matching)
     held = Map.get(meta, :held, MapSet.new())
+    working = Map.get(meta, :working, MapSet.new())
     blocked = if Map.get(meta, :loading, false), do: " disabled", else: ""
 
     rows =
@@ -489,6 +490,21 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
             ""
           end
 
+        # Stopping is per space because a bulk run is a queue of them: the row a
+        # person is looking at is the one they want stopped, and "stop
+        # everything" throws away the three they meant to keep.
+        stop =
+          if MapSet.member?(working, space.key) do
+            """
+            <form method="post" action="/__tool/stop">
+              <input type="hidden" name="space" value="#{escape(space.key)}">
+              <button type="submit" class="secondary" title="Stops this space's run at its next page, and drops it from the queue">Stop</button>
+            </form>
+            """
+          else
+            ""
+          end
+
         """
         <li data-search="#{escape(String.downcase(space.name))} #{escape(String.downcase(space.key))}">
           <label class="pick">
@@ -498,6 +514,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
               <small>#{escape(space.key)}#{if mirrored > 0, do: " · #{mirrored} pages mirrored", else: " · not mirrored yet"}</small>
             </span>
           </label>
+          #{stop}
           #{read}
           #{forget}
         </li>
@@ -516,13 +533,12 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     # silently. While a run is going the picker is a named region under the run's
     # own lead, and it says what pressing it does.
     running? = going?(Map.get(meta, :run))
-    configured = Map.get(meta, :configured, 0)
     query = Map.get(meta, :query, "")
 
     action =
       if matching > 0 do
         lead = if running?, do: lead_actions(), else: ""
-        lead <> choose(matching, configured, running?, blocked, query)
+        lead <> choose(matching, running?, blocked, query)
       else
         ""
       end
@@ -563,9 +579,9 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # interrupt anything. The heading is what a person skimming for "how do I add
   # another space" is looking for, so the region has one instead of being a bare
   # button under a note.
-  defp choose(matching, configured, running?, blocked, query) do
-    count = if configured > 0, do: configured, else: matching
-    noun = count_noun(count, configured > 0)
+  defp choose(matching, running?, blocked, query) do
+    count = matching
+    noun = count_noun(count)
     verb = if running?, do: "Queue", else: "Mirror"
     quiet = if running?, do: ~s( class="secondary"), else: ""
 
@@ -581,7 +597,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         ""
       end
 
-    note = if running?, do: "", else: ~s(<p class="note">#{selection_note(configured)}</p>)
+    note =
+      if running?,
+        do: "",
+        else:
+          ~s(<p class="note">Nothing ticked takes every space the filter shows, in this order; tick some and it takes exactly those.</p>)
 
     """
     #{heading}
@@ -594,19 +614,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     """
   end
 
-  defp selection_note(configured) when configured > 0,
-    do: "The spaces you configured, one after another. Nothing is added to that set."
-
-  defp selection_note(_configured),
-    do: "Tick nothing to take every space the filter shows, or tick the ones you want."
-
   # "Mirror 1 space", "Mirror 934 spaces": a count and its noun agree, which the
   # screen did not do while the number was the server's and the noun was a
   # constant.
-  defp count_noun(1, false), do: "space"
-  defp count_noun(_count, false), do: "spaces"
-  defp count_noun(1, true), do: "configured space"
-  defp count_noun(_count, true), do: "configured spaces"
+  defp count_noun(1), do: "space"
+  defp count_noun(_count), do: "spaces"
 
   # Where the list came from is the list's own business, not the settings': a
   # screen that named the configured site while showing the bundled sample's two

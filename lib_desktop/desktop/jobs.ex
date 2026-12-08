@@ -216,6 +216,74 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
   end
 
   # ---------------------------------------------------------------------------
+  # One space
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Stops one space: the job waiting for it, and the run going for it.
+
+  Per space because a bulk run is a queue of them — a person who named four and
+  meant three should not have to stop all four, and the row they are looking at
+  is the one they want stopped.
+
+  The running run stops at its next page, like every other cancel (the answer is
+  "asked"; the row the run leaves says what happened), and a run that is waiting
+  never starts.
+  """
+  @spec stop_space(String.t()) :: {:ok, non_neg_integer()}
+  def stop_space(space_key) when is_binary(space_key) do
+    waiting =
+      Enum.count(waiting_jobs(space_key), &match?({:ok, _job}, Sync.cancel_queued(&1.id, @actor)))
+
+    stopped =
+      space_key
+      |> running_runs()
+      |> Enum.count(fn run ->
+        match?({:ok, _run}, Sync.cancel(run.id, @actor))
+      end)
+
+    {:ok, waiting + stopped}
+  end
+
+  @doc """
+  The spaces with something in the queue or in flight, in keys.
+
+  What the spaces screen draws a *Stop* beside: a control that stops a space
+  nothing is doing is a control that does nothing.
+  """
+  @spec working() :: MapSet.t(String.t())
+  def working do
+    Job
+    |> where([j], j.worker == ^@worker and j.state in ^@waiting)
+    |> select([j], j.args)
+    |> Repo.all()
+    |> Enum.reduce(MapSet.new(), fn args, keys ->
+      case args["space_key"] do
+        key when is_binary(key) -> MapSet.put(keys, key)
+        _whole_site -> keys
+      end
+    end)
+  end
+
+  defp waiting_jobs(space_key) do
+    Job
+    |> where([j], j.worker == ^@worker and j.state in ^@waiting)
+    |> Repo.all()
+    |> Enum.filter(&(&1.args["space_key"] == space_key))
+  end
+
+  # A run says which job it is doing, and the job says which space it is: the
+  # run's own scope is the words a person reads, not a key to match on.
+  defp running_runs(space_key) do
+    job_ids = waiting_jobs(space_key) |> Enum.map(& &1.id)
+
+    case job_ids do
+      [] -> []
+      ids -> Repo.all(from r in SyncRun, where: r.job_id in ^ids and r.status == "running")
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # Reading it back
   # ---------------------------------------------------------------------------
 
