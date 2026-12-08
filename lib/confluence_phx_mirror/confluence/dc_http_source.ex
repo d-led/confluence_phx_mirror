@@ -31,6 +31,8 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
       `https://wiki.example.com/confluence` (`CM_CONFLUENCE_SITE`)
     * `:api_token` – a personal access token, sent as `Authorization: Bearer`
       (`CM_ATL_TOKEN`)
+    * `:cookie` – a session cookie (`JSESSIONID=…`), for an install reached through
+      a browser session; it expires with that session (`CM_DC_COOKIE`)
     * `:username` + `:password` – optional Basic credentials, for an instance
       that has Basic enabled and no token (`CM_DC_USERNAME`, `CM_DC_PASSWORD`)
     * `:spaces`, `:page_size`, `:requests_per_second`, `:burst`, `:retries` as
@@ -737,6 +739,10 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   # A personal access token is the production door on DC; Basic is only used when
   # an operator configured a username and password (and the instance allows it).
+  # A session cookie is the third door — the one a browser already walked
+  # through — and it is the only credential here with a clock on it: a
+  # `JSESSIONID` stops working when the session it belongs to does, so it is
+  # sent only when nothing better was configured.
   defp credential_for(url) do
     site = config()[:base_url] |> URI.parse() |> Map.get(:host)
 
@@ -749,6 +755,9 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
     cond do
       is_binary(config[:api_token]) and config[:api_token] != "" ->
         [{"authorization", "Bearer " <> config[:api_token]}]
+
+      is_binary(config[:cookie]) and config[:cookie] != "" ->
+        [{"cookie", config[:cookie]}]
 
       is_binary(config[:username]) and is_binary(config[:password]) ->
         [

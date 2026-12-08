@@ -118,6 +118,30 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert {:ok, []} = DcHttpSource.spaces([])
     end
 
+    test "a session cookie is sent as it was recorded" do
+      put_config(api_token: nil, cookie: "JSESSIONID=abc123")
+
+      stub(fn conn ->
+        assert header(conn, "cookie") == "JSESSIONID=abc123"
+        assert header(conn, "authorization") == nil
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "a token outranks a cookie left over from a browser session" do
+      put_config(cookie: "JSESSIONID=abc123")
+
+      stub(fn conn ->
+        assert header(conn, "authorization") == "Bearer dc-pat"
+        assert header(conn, "cookie") == nil
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
     test "neither is sent when neither is configured" do
       put_config(api_token: nil)
 

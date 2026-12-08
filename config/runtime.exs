@@ -125,6 +125,10 @@ config :confluence_phx_mirror,
          api_token: System.get_env("CM_DC_TOKEN") || System.get_env("CM_ATL_TOKEN"),
          username: System.get_env("CM_DC_USERNAME"),
          password: System.get_env("CM_DC_PASSWORD"),
+         # A browser session, for an install whose API tokens are switched off.
+         # It expires with the session, so it is the one credential here that has
+         # to be replaced from time to time.
+         cookie: System.get_env("CM_DC_COOKIE"),
          page_size:
            String.to_integer(
              System.get_env("CM_HTTP_PAGE_SIZE") ||
