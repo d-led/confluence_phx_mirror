@@ -405,10 +405,28 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # A different folder is a different schema, a different site and a different set
   # of rows — so the connection, the answers held in memory, and the caches that
   # were about the old catalogue all go.
+  #
+  # The order is the whole of this function. `prepare/1` sets aside a catalogue an
+  # earlier build wrote by renaming it, which cannot happen under an open file, so
+  # it comes before the connection opens; `migrate/0` runs through the connection,
+  # so it comes after. This was once written the other way round — migrate while
+  # the repo was down — and the tool that came back had no database at all: every
+  # screen an error, Oban retrying for ever.
   defp reopen do
-    stop_repo()
-    start_repo()
-    reopen_catalogue()
+    # The order is the whole of this function. The job runner writes to the
+    # catalogue on a timer and goes first; `prepare/1` sets aside a catalogue an
+    # earlier build wrote by renaming it, which cannot happen under an open file,
+    # so the connection is closed and opened around it; and `migrate/0` runs
+    # through the connection, so it comes after the connection is back. This was
+    # once written the other way round — migrate while the repo was down — and the
+    # tool that came back had no database at all: every screen an error, Oban
+    # retrying for ever.
+    stop_catalogue()
+    ConfluencePhxMirror.Desktop.Setup.prepare(database())
+    start_child(ConfluencePhxMirror.Repo)
+    ConfluencePhxMirror.Desktop.Setup.migrate()
+    start_child(Oban)
+    forget_answers()
   end
 
   @doc """
@@ -422,13 +440,12 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   """
   @spec separate(String.t()) :: :ok | {:error, term()}
   def separate(slug) do
-    stop_repo()
+    stop_catalogue()
 
     case Workspaces.move(slug) do
       {:ok, _workspace} ->
         apply_runtime_config()
-        reopen_catalogue()
-        start_repo()
+        reopen()
         apply_credentials()
         ConfluencePhxMirror.Desktop.TokenKeeper.refresh()
         ConfluencePhxMirror.Desktop.Health.clear()
@@ -436,16 +453,22 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
         :ok
 
       {:error, reason} ->
-        start_repo()
+        # Nothing was renamed, so the catalogue is where it was: the connection
+        # goes back to it, and the screen says why the move did not happen.
+        start_child(ConfluencePhxMirror.Repo)
+        start_child(Oban)
         {:error, reason}
     end
   end
 
-  # Run before the repo is started, for a folder whose schema may not exist yet.
-  defp reopen_catalogue do
-    ConfluencePhxMirror.Desktop.Setup.prepare(database())
-    ConfluencePhxMirror.Desktop.Setup.migrate()
-    forget_answers()
+  # Everything that writes to the catalogue, out of the way for a rename: the job
+  # runner first (it writes on a timer), then the connection — which is what has
+  # the file open, and a rename under an open SQLite file leaves the tool writing
+  # to a file nobody can see. Two children and a few milliseconds; a job runner
+  # left running against a closed database spends them logging an error a second.
+  defp stop_catalogue do
+    stop_child(Oban)
+    stop_child(ConfluencePhxMirror.Repo)
   end
 
   # What was true of the previous catalogue. Counters are keyed by content
@@ -469,15 +492,36 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   """
   @spec restart_repo() :: {:ok, pid()} | {:error, term()}
   def restart_repo do
-    with :ok <- stop_repo(), do: start_repo()
+    with :ok <- stop_child(ConfluencePhxMirror.Repo),
+         do: start_child(ConfluencePhxMirror.Repo)
   end
 
-  defp stop_repo do
-    Supervisor.terminate_child(ConfluencePhxMirror.Desktop.Supervisor, ConfluencePhxMirror.Repo)
+  defp supervisor, do: ConfluencePhxMirror.Desktop.Supervisor
+
+  # "That child is not started" is a state, not a failure, for a caller that took
+  # it down itself — which is what a move does before it renames the file.
+  defp stop_child(id) do
+    case Supervisor.terminate_child(supervisor(), id) do
+      :ok -> :ok
+      {:error, :not_found} -> :ok
+      other -> other
+    end
   end
 
-  defp start_repo do
-    Supervisor.restart_child(ConfluencePhxMirror.Desktop.Supervisor, ConfluencePhxMirror.Repo)
+  # A child that does not come back is a tool that looks fine and cannot mirror,
+  # so it is said in the log rather than swallowed.
+  defp start_child(id) do
+    case Supervisor.restart_child(supervisor(), id) do
+      {:ok, pid} ->
+        {:ok, pid}
+
+      {:ok, pid, _info} ->
+        {:ok, pid}
+
+      other ->
+        Logger.error("could not restart #{inspect(id)}: #{inspect(other)}")
+        other
+    end
   end
 
   @doc """

@@ -761,7 +761,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     do: "in #{space_key}: #{describe_error(reason)}"
 
   def describe_error(reason) when is_binary(reason), do: reason
-  def describe_error(reason), do: inspect(reason)
+
+  # Everything else is the site's own answer, in one vocabulary shared with the
+  # error a run records — so `{:unauthorized, "<html…>"}` reads as "the site
+  # refused the token…", which is the sentence a person can act on.
+  def describe_error(reason), do: ConfluencePhxMirror.Confluence.ErrorText.describe(reason)
 
   @doc """
   The archive screen: what is in hand, what is being built, and the press.
@@ -822,12 +826,18 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   mirror's own pages, so there is nothing here to rebuild.
   """
   @spec problem(term()) :: String.t()
+  # Unreachable is the tool's most common failure, and the reason is the whole of
+  # what a person has to go on: `{:unauthorized, "<html…>"}` on this screen was a
+  # failure that named nothing and suggested nothing.
   def problem(reason) do
     document("Confluence could not be reached", """
     <h1>Confluence could not be reached</h1>
-    <p class="lede">#{escape(Settings.site() || "The site")} did not answer.</p>
-    <p class="error" role="alert">#{escape(inspect(reason))}</p>
-    <p><a href="/__tool/spaces">Try again</a></p>
+    <p class="lede">#{escape(Settings.site() || "The site")} could not be read.</p>
+    <p class="error" role="alert">#{escape(describe_error(reason))}</p>
+    <p class="actions">
+      <a class="button primary" href="/__tool/setup">Open the connection</a>
+      <a class="button secondary" href="/__tool/spaces">Try again</a>
+    </p>
     """)
   end
 

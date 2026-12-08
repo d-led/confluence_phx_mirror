@@ -261,10 +261,20 @@ defmodule ConfluencePhxMirror.Desktop.Workspaces do
   def move(slug) do
     record = read()
 
-    with {:ok, folder} <- Map.fetch(record["workspaces"], slug),
-         entry = describe(slug, folder, slug),
-         true <- shared?(entry) || {:error, :not_shared},
-         target = Path.join(home(), slug),
+    case Map.fetch(record["workspaces"], slug) do
+      :error ->
+        {:error, :unknown_workspace}
+
+      {:ok, folder} ->
+        move(slug, folder, record)
+    end
+  end
+
+  defp move(slug, folder, record) do
+    entry = describe(slug, folder, slug)
+    target = Path.join(home(), slug)
+
+    with true <- shared?(entry) || {:error, :not_shared},
          :ok <- aim(target, entry),
          :ok <- relocate(entry.root, target) do
       record =
