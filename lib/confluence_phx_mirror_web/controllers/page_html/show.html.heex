@@ -93,33 +93,6 @@
         </li>
       </ul>
     </.rail_section>
-
-    <.rail_section title="Export" icon="hero-arrow-down-tray">
-      <ul class="space-y-1.5">
-        <li>
-          <a
-            href={~p"/spaces/#{@space.key}/pages/#{@page.confluence_id}/export.md"}
-            class="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-          >
-            Download this page as Markdown
-          </a>
-        </li>
-        <li>
-          <a
-            href={~p"/spaces/#{@space.key}/pages/#{@page.confluence_id}/export.zip"}
-            class="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-          >
-            Download with its files (.zip)
-          </a>
-        </li>
-      </ul>
-      <p class="mt-1 text-[11px] text-base-content/70">
-        Metadata is included as front matter. The ZIP holds the Markdown and an
-        <code>attachments/</code>
-        folder, so images and file links open without this mirror. The whole space is available
-        as a ZIP from the space overview.
-      </p>
-    </.rail_section>
   </:rail>
 
   <article>
@@ -134,6 +107,33 @@
           resync_path={@resync_path}
           identities?={@identities?}
         >
+          <%!--
+            The copies sit in the page's own row, not in the rail: the rail is
+            hidden on a narrow window, and taking a page away with you is the
+            one thing a reader of a mirror may want on a phone. Nothing beyond
+            reading the page is asked for — a copy is a read.
+          --%>
+          <:downloads>
+            <span id="page-export" class="inline-flex items-center gap-3">
+              <a
+                id="page-export-markdown"
+                href={~p"/spaces/#{@space.key}/pages/#{@page.confluence_id}/export.md"}
+                class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                title="This page as a Markdown file, with its metadata as front matter"
+              >
+                <.icon name="hero-document-text" class="size-3.5" /> Markdown
+              </a>
+              <a
+                id="page-export-zip"
+                href={~p"/spaces/#{@space.key}/pages/#{@page.confluence_id}/export.zip"}
+                class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                title="The Markdown and an attachments folder, so its pictures and files open off a disk"
+              >
+                <.icon name="hero-archive-box" class="size-3.5" /> With files
+              </a>
+            </span>
+          </:downloads>
+
           <%!-- The rail carries the readers of this page, and it is hidden on a
           narrow screen; the count stays, as an icon and a number after the
           sync stamp. --%>

@@ -288,6 +288,10 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
   slot :presence,
     doc: "drawn after the sync stamp; the page's readers, on screens too narrow for the rail"
 
+  slot :downloads,
+    doc:
+      "the reader's own copies of the page, drawn beside its other presses so they are reachable on every width"
+
   slot :actions,
     doc:
       "an administrator's further presses, drawn after this page's own in the same row — the space-wide resync on a space's home page"
@@ -321,6 +325,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
         <.icon name="hero-arrow-path" class="size-3.5" /> Synced {Time.ago(@page.synced_at)}
       </.local_time>
       {render_slot(@presence)}
+      {render_slot(@downloads)}
       <a
         :if={@page.external_url}
         href={@page.external_url}

@@ -48,6 +48,44 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
     assert Enum.empty?(LazyHTML.query(page, "#page-live-doc"))
   end
 
+  # The rail that carried the export links is hidden on a narrow window, and a
+  # reader on a laptop was left with no way to take a page they may read. The
+  # page's own row carries both copies at every width — a copy is a read, so the
+  # site asks for no permission beyond reading the page.
+  test "a page offers its own copies in the page's row, at any width", %{conn: conn} do
+    document =
+      conn
+      |> get(~p"/spaces/ENG/pages/1002/Architecture+Overview")
+      |> html_response(200)
+      |> LazyHTML.from_fragment()
+
+    assert ["/spaces/ENG/pages/1002/export.md"] =
+             document |> LazyHTML.query("#page-meta #page-export-markdown") |> hrefs()
+
+    assert ["/spaces/ENG/pages/1002/export.zip"] =
+             document |> LazyHTML.query("#page-meta #page-export-zip") |> hrefs()
+  end
+
+  test "a reader who is not an administrator is offered the copies too", %{conn: conn} do
+    conn =
+      conn
+      |> log_in(user_fixture(%{email: "reader@example.com"}))
+      |> recycle()
+
+    document =
+      conn
+      |> get(~p"/spaces/ENG/pages/1002/Architecture+Overview")
+      |> html_response(200)
+      |> LazyHTML.from_fragment()
+
+    assert ["/spaces/ENG/pages/1002/export.md"] =
+             document |> LazyHTML.query("#page-meta #page-export-markdown") |> hrefs()
+
+    assert conn |> get(~p"/spaces/ENG/pages/1002/export.md") |> Map.fetch!(:status) == 200
+  end
+
+  defp hrefs(document), do: LazyHTML.attribute(document, "href")
+
   defp make_live_doc(confluence_id) do
     {:ok, page} = ConfluencePhxMirror.Mirror.find_page_by_path("ENG", confluence_id)
 
