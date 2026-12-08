@@ -28,6 +28,24 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     assert Page.setup(%{edition: "cloud"}) =~ ~s(<option value="cloud" selected)
   end
 
+  test "the fields follow the way of signing in, and the edition" do
+    html = Page.setup(%{auth_mode: "client_credentials", edition: "data_center"})
+
+    # Client credentials is the only way that asks for a token URL, a client id
+    # and a scope; the account e-mail is Cloud's alone.
+    assert html =~ ~s(<label data-auth="client_credentials">)
+    assert html =~ ~s(<label data-edition="cloud">)
+
+    # One secret field, labelled for the way it is used.
+    assert html =~ ~s(<span data-auth="token">API token</span>)
+    assert html =~ ~s(<span data-auth="client_credentials">Client secret</span>)
+    assert html =~ ~s(<span data-auth="cookie">Session cookie</span>)
+
+    # And it follows the choice as it is made, without a submit.
+    assert html =~ "auth.addEventListener(\"change\", apply)"
+    assert html =~ "label[hidden]"
+  end
+
   test "every row is a checkbox that feeds the one button" do
     html = Page.spaces(spaces(), %{}, %{matching: 2})
 

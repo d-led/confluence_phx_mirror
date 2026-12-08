@@ -108,7 +108,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
             stops working when the session does — the connection can be repaired here, at any time.
           </small>
         </label>
-        <label>
+        <label data-auth="client_credentials">
           <span>Token URL</span>
           <input name="token_url" type="text" value="#{token_url}" spellcheck="false"
                  placeholder="https://login.microsoftonline.com/&lt;tenant&gt;/oauth2/v2.0/token">
@@ -116,25 +116,29 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
             Entra ID, Okta, Keycloak and Auth0 all take the same form-encoded request; what differs is the address.
           </small>
         </label>
-        <label>
+        <label data-auth="client_credentials">
           <span>Client ID</span>
           <input name="client_id" type="text" value="#{client_id}" spellcheck="false">
         </label>
-        <label>
+        <label data-auth="client_credentials">
           <span>Scope</span>
           <input name="scope" type="text" value="#{scope}" spellcheck="false"
                  placeholder="&lt;client id&gt;/.default">
-          <small>Entra ID wants the client's own id and <code>/.default</code>. Leave blank when the provider wants none.</small>
+          <small>Entra ID wants the client's own id and <code>.default</code>. Leave blank when the provider wants none.</small>
         </label>
-        <label>
+        <label data-edition="cloud">
           <span>Account e-mail</span>
           <input name="email" type="email" placeholder="you@acme.com" value="#{email}">
-          <small>Cloud only. Leave blank for a Data Center personal access token.</small>
+          <small>Cloud only. A Data Center personal access token has no account beside it.</small>
         </label>
         <label>
-          <span>API token</span>
+          <span data-auth="token">API token</span>
+          <span data-auth="client_credentials">Client secret</span>
+          <span data-auth="cookie">Session cookie</span>
           <input name="secret" type="password" value=""#{secret_required} autocomplete="off">
-          <small>#{secret_hint}</small>
+          <small data-auth="token">#{secret_hint}</small>
+          <small data-auth="client_credentials">The application's own secret. Its token is fetched from the token URL and renewed before it expires.</small>
+          <small data-auth="cookie">The cookie itself, as the browser holds it: <code>JSESSIONID=…</code>. It stops working when the session does.</small>
         </label>
         <label>
           <span>Folder name</span>
@@ -148,6 +152,32 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         </label>
         <button type="submit">Save and continue</button>
       </form>
+      <script>
+        // The form asks one set of questions per way of signing in, and the
+        // edition decides whether an account is part of it. Showing every field
+        // at once asked a Data Center reader for a Cloud e-mail and a person with
+        // a token for a client secret — and choosing another way of signing in
+        // changed nothing on screen, which reads as a form that is not listening.
+        (function () {
+          var form = document.querySelector('form[action="/__tool/setup"]');
+          if (!form) return;
+          var auth = form.querySelector('[name="auth_mode"]');
+          var edition = form.querySelector('[name="edition"]');
+          function chosen(attribute, value) {
+            return attribute.split(" ").indexOf(value) !== -1;
+          }
+          function apply() {
+            form.querySelectorAll("[data-auth], [data-edition]").forEach(function (field) {
+              var authOk = !field.dataset.auth || chosen(field.dataset.auth, auth.value);
+              var editionOk = !field.dataset.edition || chosen(field.dataset.edition, edition.value);
+              field.hidden = !(authOk && editionOk);
+            });
+          }
+          auth.addEventListener("change", apply);
+          edition.addEventListener("change", apply);
+          apply();
+        })();
+      </script>
       """,
       # The first run is one question and gets the whole window; coming back to
       # change the connection is a place you are in, and a window has no back
@@ -1145,6 +1175,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         .note { margin: .5rem 0 0; font-size: .9375rem; color: var(--muted); }
         .hint { margin: 1rem 0 0; font-size: .875rem; color: var(--muted); }
         label { display: block; margin-bottom: 1.25rem; }
+        label[hidden], span[hidden], small[hidden] { display: none; }
         label span {
           display: block; margin-bottom: .35rem;
           font-size: .9375rem; font-weight: 600;
