@@ -193,6 +193,13 @@ defmodule ConfluencePhxMirror.MixProject do
       # reduction budget and no file, environment or network access — see
       # `ConfluencePhxMirror.Plugins`.
       {:dune, "~> 0.3"},
+      # Colour in the admin playground: a page's HTML and a deployment's script
+      # are lexed on the server and drawn as spans, so the boxes can be read
+      # without shipping a JavaScript editor. `makeup_html` is the HTML lexer;
+      # there is no Markdown one, and Markdown reads fine as itself.
+      {:makeup, "~> 1.2"},
+      {:makeup_elixir, "~> 1.0"},
+      {:makeup_html, "~> 0.1"},
       # Converted page bodies, for the MCP server and its repeated reads of one
       # page. Entries are keyed by content, so a sync that changes a body
       # simply misses rather than needs invalidating.

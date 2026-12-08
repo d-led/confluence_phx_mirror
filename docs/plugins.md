@@ -30,8 +30,9 @@ log at boot says what was loaded:
 ```
 plugins/
   acme/                     a plugin, named after whoever wrote it
-    html/link-rewrites.exs
-    markdown/tighten-tables.exs
+    html/01-mirror-links.exs
+    html/02-external-links.exs
+    markdown/01-em-dashes.exs
     macro/drawio.exs
 ```
 
@@ -39,6 +40,15 @@ The folder inside a plugin is named after the hook it fills, so nothing maps a
 folder to a name: `html`, `markdown` or `macro`, and anything else is not run.
 Scripts run in plugin order and then by file name, so `01-` and `02-` name their
 own order.
+
+**That exact tree is in this repository**, at `examples/plugins/acme`, and the
+suite runs every script in it (`test/confluence_phx_mirror/plugins/examples_test.exs`),
+so the snippets below are code that is known to work rather than code that looks
+right:
+
+```sh
+cp -R examples/plugins/acme /path/to/plugins/
+```
 
 ## The three hooks
 
@@ -57,11 +67,36 @@ conversion, which is what most rules need.
 
 ### Rewriting links before Markdown
 
+`examples/plugins/acme/html/01-mirror-links.exs`:
+
 ```elixir
-# plugins/acme/html/link-rewrites.exs
 Regex.replace(~r{href="https://intranet\.example\.com/([^"]+)"}, html, fn _, path ->
   ~s(href="/intranet/#{path}")
 end)
+```
+
+### Working on the tree rather than the text
+
+A rewrite that has to *decide* something about an element wants `Floki`, which
+the sandbox allows: it parses the page, so "is this an outward link" is a
+question about an `href` rather than a regular expression that must not match the
+`href` printed inside a code sample.
+`examples/plugins/acme/html/02-external-links.exs`:
+
+```elixir
+html
+|> Floki.parse_fragment!()
+|> Floki.traverse_and_update(fn
+  {"a", attrs, kids} ->
+    case List.keyfind(attrs, "href", 0) do
+      {"href", "http" <> _rest} -> {"a", [{"target", "_blank"} | attrs], kids}
+      _internal_or_anchor -> {"a", attrs, kids}
+    end
+
+  other ->
+    other
+end)
+|> Floki.raw_html()
 ```
 
 ### Drawing a macro
@@ -69,12 +104,18 @@ end)
 The name is Confluence's own `ac:name`, so the same script answers for a macro
 the mirror has never heard of and for one it draws itself:
 
+`examples/plugins/acme/macro/drawio.exs`:
+
 ```elixir
-# plugins/acme/macro/drawio.exs
 case macro["name"] do
-  "drawio" -> ~s(<figure class="drawio"><img src="/drawio/#{macro["attrs"]["diagram-name"]}.png"></figure>)
-  "toc" -> ~s(<nav class="ours"><!-- a table of contents of the deployment's own --></nav>)
-  _another -> nil
+  "drawio" ->
+    ~s(<figure class="drawio"><img src="/drawio/#{macro["attrs"]["diagram-name"]}.png"></figure>)
+
+  "toc" ->
+    ~s(<nav class="ours">a table of contents of the deployment's own</nav>)
+
+  _another ->
+    nil
 end
 ```
 
@@ -85,8 +126,9 @@ table of contents.
 
 ### Touching the Markdown
 
+`examples/plugins/acme/markdown/01-em-dashes.exs`:
+
 ```elixir
-# plugins/acme/markdown/em-dashes.exs
 String.replace(markdown, "—", "--")
 ```
 
@@ -167,11 +209,52 @@ would receive, built by the same code the sync uses:
 A draft therefore runs **last in its hook's chain**: it sees what a script
 appended to the folder would see. The box above the answer shows the exact input
 it used, the page's facts are beside it, and — unlike a sync, which logs a broken
-script and keeps the page — a failure is printed with its reason, so a wrong
-`Floki.find/2` argument is visible in a second rather than after a sync.
+script and keeps the page — a failure is printed with the compiler's own words
+and a line number counted in *your* script, so a wrong `Floki.find/2` argument is
+visible in a second rather than after a sync.
 
 Nothing is written: trying a script never touches the folder, and putting it in
 place is still copying a file in and re-reading the folder.
+
+### Finding out what a script may call, without the screen
+
+The panel's search answers with functions (`Floki.attr/4`), and clicking one
+opens its own documentation and types — read from the module the sandbox is
+running (`Code.fetch_docs/1`), so it is the version in force rather than a copy
+of the manual.
+
+The same facts are served as JSON for anything that has to ask — the desktop
+window, a generator, an editor offering completions — from the same source the
+screen uses:
+
+```sh
+curl -s -b cookie.txt "http://localhost:4000/admin/plugins/help.json?q=find" | jq
+```
+
+```json
+{
+  "hooks": [{"name": "html", "in_scope": ["html", "page"], "answer": "the HTML that becomes Markdown"}, "…"],
+  "allowed_modules": ["Enum", "Floki", "…"],
+  "refused_modules": ["Code", "File", "Node", "…"],
+  "page_facts": ["space_key", "confluence_id", "title", "source_url"],
+  "budgets": {"timeout_ms": 2000, "max_length": 60000, "max_reductions": 5000000},
+  "plugins_fingerprint": "9f2c1d…",
+  "functions": ["Floki.find/2", "Floki.find_and_update/3"]
+}
+```
+
+## Changing a script is a change to the content
+
+The set of scripts has a version (`Plugins.fingerprint/0`, shown on the plugins
+screen), and it means different things per hook:
+
+| hook | when it runs | what a change costs |
+| --- | --- | --- |
+| `macro` | while a page is synced | a resync of the spaces it touches — pages are only re-rendered when they change at the site |
+| `html`, `markdown` | when a page is exported or read | nothing: the next export uses the new script |
+
+Converted bodies the MCP server holds are keyed by that version, so a cache can
+never answer with Markdown made by an older script.
 
 ## What a broken script costs
 

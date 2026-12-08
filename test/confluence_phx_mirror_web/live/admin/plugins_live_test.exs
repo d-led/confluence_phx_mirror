@@ -139,6 +139,75 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     assert render(view) =~ "read again"
   end
 
+  test "the page says what a script may do, from what the sandbox enforces", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    assert has_element?(view, "#plugin-help")
+    help = view |> element("#plugin-help") |> render()
+
+    # Allowed modules and refused ones come from the allowlist, not from prose.
+    assert help =~ "Floki"
+    assert help =~ "File"
+    assert help =~ "2000 ms"
+    assert help =~ "goes on unchanged"
+  end
+
+  test "the help panel finds a function by name", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    view |> form("#function-search", query: "find") |> render_change()
+
+    results = view |> element("#function-results") |> render()
+
+    assert results =~ "Floki.find"
+  end
+
+  test "a function opens its own documentation, not just its name", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    view |> form("#function-search", query: "floki.attr") |> render_change()
+    view |> element("#function-results button", "Floki.attr/4") |> render_click()
+
+    modal = view |> element("#function-doc") |> render()
+
+    assert modal =~ "attr(html_elem_tuple, selector, attribute_name, mutation)"
+    assert modal =~ "Changes the attribute values of the elements"
+
+    view |> element("#close-function-doc") |> render_click()
+
+    refute has_element?(view, "#function-doc")
+  end
+
+  test "the help is also served as data for a client that has to ask", %{conn: conn} do
+    # The desktop window and any generator read this instead of the screen.
+    document =
+      conn
+      |> get(~p"/admin/plugins/help.json?q=floki")
+      |> json_response(200)
+
+    assert [%{"name" => "html"} | _] = document["hooks"]
+    assert "Floki" in document["allowed_modules"]
+    assert "File" in document["refused_modules"]
+    assert document["budgets"]["timeout_ms"] == 2000
+    assert Enum.any?(document["functions"], &(&1 =~ "Floki.find"))
+  end
+
+  test "an answer is shown as text, whatever markup it contains", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    view |> form("#find-page", q: "131089") |> render_change()
+
+    view
+    |> form("#evaluate-form", hook: "html", source: ~S|"<script>alert(1)</script>"|)
+    |> render_submit()
+
+    box = view |> element("#playground-output") |> render()
+
+    # The characters reach the reader — as text. Nothing in the box is a tag.
+    refute box =~ "<script"
+    assert box |> LazyHTML.from_fragment() |> LazyHTML.text() =~ "<script>alert(1)</script>"
+  end
+
   test "evaluating without a page asks for one instead of running", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 

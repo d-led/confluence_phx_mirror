@@ -81,6 +81,38 @@ defmodule ConfluencePhxMirror.Plugins.PlaygroundTest do
     end
   end
 
+  describe "the help the screen shows" do
+    test "names the hooks, what they are given and what they must answer" do
+      help = Playground.help()
+
+      assert Enum.map(help.hooks, & &1.name) == Playground.hooks()
+      html = Enum.find(help.hooks, &(&1.name == "html"))
+
+      assert html.in_scope == ~w(html page)
+      assert html.answer =~ "HTML"
+    end
+
+    test "reads what is allowed and refused from the allowlist the sandbox enforces" do
+      help = Playground.help()
+
+      assert "Floki" in help.allowed
+      assert "Enum" in help.allowed
+      assert "File" in help.refused
+      assert "System" in help.refused
+    end
+
+    test "names the version of the script set, so a stale conversion can be seen" do
+      help = Playground.help()
+
+      assert help.fingerprint =~ ~r/^[0-9a-f]{16}$/
+      assert help.scripts == 0
+    end
+
+    test "states the budgets the run applies" do
+      assert %{timeout_ms: 2_000, max_length: 60_000} = Playground.help().budgets
+    end
+  end
+
   describe "a draft's outcome" do
     setup do
       load("/nonexistent/cm-plugins")
@@ -113,6 +145,13 @@ defmodule ConfluencePhxMirror.Plugins.PlaygroundTest do
       outcome = Playground.run("html", page(), nil, ~S|File.cwd!()|)
 
       assert Playground.shown(outcome) =~ "restricted"
+    end
+
+    test "reads as what the compiler said, not as a pointer to a log" do
+      outcome = Playground.run("html", page(), nil, ~S|map[1]|)
+
+      assert Playground.shown(outcome) =~ ~s(undefined variable "map")
+      refute Playground.shown(outcome) =~ "errors have been logged"
     end
   end
 end

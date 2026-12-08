@@ -235,6 +235,9 @@ defmodule ConfluencePhxMirrorWeb.Router do
     get "/audit/export", AuditExportController, :index
     get "/sync-runs/export", SyncRunsExportController, :index
     get "/export/site.zip", SiteExportController, :index
+    # What a plugin script may do, for anything that has to ask rather than read
+    # the screen: `docs/plugins.md` and the desktop window both use this shape.
+    get "/plugins/help.json", PluginHelpController, :show
   end
 
   # ---------------------------------------------------------------------------

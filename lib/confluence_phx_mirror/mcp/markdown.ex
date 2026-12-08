@@ -19,6 +19,7 @@ defmodule ConfluencePhxMirror.Mcp.Markdown do
 
   alias ConfluencePhxMirror.Export
   alias ConfluencePhxMirror.Mirror.{Comment, Page}
+  alias ConfluencePhxMirror.Plugins
 
   # `expiration/1` and `hook/1` build Cachex's configuration records; in Cachex
   # 4 the size bound is a hook (`Cachex.Limit.Scheduled`) rather than an option.
@@ -42,18 +43,22 @@ defmodule ConfluencePhxMirror.Mcp.Markdown do
   @doc "The page's exported body as Markdown, converted at most once per version."
   @spec page(Page.t()) :: String.t()
   def page(%Page{} = page) do
-    cached({page.id, digest(page.body_export)}, page.body_export)
+    cached(page_key(page), page.body_export)
   end
 
   @doc "A comment's exported body as Markdown, converted at most once per version."
   @spec comment(Comment.t()) :: String.t()
   def comment(%Comment{} = comment) do
-    cached({:comment, comment.id, digest(comment.body_export)}, comment.body_export)
+    cached(
+      {:comment, comment.id, digest(comment.body_export), Plugins.fingerprint()},
+      comment.body_export
+    )
   end
 
   @doc "The key a page's Markdown is stored under. Exposed for tests and metrics."
   @spec page_key(Page.t()) :: tuple()
-  def page_key(%Page{} = page), do: {page.id, digest(page.body_export)}
+  def page_key(%Page{} = page),
+    do: {page.id, digest(page.body_export), Plugins.fingerprint()}
 
   @doc "Whether a converted body is currently held for this page."
   @spec cached?(Page.t()) :: boolean()

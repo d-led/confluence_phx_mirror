@@ -2054,6 +2054,117 @@ html[data-theme="dark"] .swagger-ui-frame {
 }
 
 /*
+  Coloured source (`ConfluencePhxMirrorWeb.Code`).
+
+  Makeup lexes on the server and draws its tokens as spans; these are those
+  classes. Each colour is mixed with `--color-base-content`, because a DaisyUI
+  token colour is made for a *solid* background and on the base surfaces of
+  either theme it would be text fighting its own wash.
+*/
+.highlight {
+  margin: 0;
+  font: inherit;
+}
+
+.highlight code {
+  font: inherit;
+}
+
+.highlight .p,
+.highlight .w {
+  color: color-mix(in oklab, var(--color-base-content) 55%, transparent);
+}
+
+.highlight .nt {
+  color: color-mix(
+    in oklab,
+    var(--color-primary) 55%,
+    var(--color-base-content)
+  );
+}
+
+.highlight .na {
+  color: color-mix(
+    in oklab,
+    var(--color-accent) 50%,
+    var(--color-base-content)
+  );
+}
+
+.highlight .nc {
+  color: color-mix(in oklab, var(--color-info) 55%, var(--color-base-content));
+}
+
+.highlight .nf {
+  color: color-mix(
+    in oklab,
+    var(--color-secondary) 55%,
+    var(--color-base-content)
+  );
+}
+
+.highlight .k,
+.highlight .kd,
+.highlight .kn,
+.highlight .kr,
+.highlight .kc {
+  color: color-mix(in oklab, var(--color-error) 50%, var(--color-base-content));
+}
+
+.highlight .s,
+.highlight .s1,
+.highlight .s2,
+.highlight .sb,
+.highlight .sx,
+.highlight .ss,
+.highlight .si {
+  color: color-mix(
+    in oklab,
+    var(--color-success) 45%,
+    var(--color-base-content)
+  );
+}
+
+.highlight .mi,
+.highlight .mf,
+.highlight .il {
+  color: color-mix(
+    in oklab,
+    var(--color-warning) 45%,
+    var(--color-base-content)
+  );
+}
+
+.highlight .c,
+.highlight .c1,
+.highlight .cm,
+.highlight .cs {
+  color: color-mix(in oklab, var(--color-base-content) 50%, transparent);
+  font-style: italic;
+}
+
+.highlight .o {
+  color: color-mix(in oklab, var(--color-base-content) 80%, transparent);
+}
+
+/*
+  In HTML a *string* is an attribute value — and the words between tags are a
+  string token too. Colouring a page's text green is not highlighting, so text
+  stays as it is and only what follows `=` is coloured.
+*/
+.highlight.code-html .s {
+  color: inherit;
+}
+
+.highlight.code-html .o + .s {
+  color: color-mix(
+    in oklab,
+    var(--color-success) 45%,
+    var(--color-base-content)
+  );
+}
+
+/*
   Print: the page is the article.
 
   On screen the mirror is a workspace — a header, a tree of pages, a rail of

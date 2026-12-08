@@ -15,11 +15,11 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   use ConfluencePhxMirrorWeb, :live_view
 
   import ConfluencePhxMirrorWeb.AdminComponents
+  import ConfluencePhxMirrorWeb.Code, only: [code_block: 1]
 
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Plugins
   alias ConfluencePhxMirror.Plugins.Playground
-
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
@@ -27,6 +27,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
        page_title: "Plugins",
        folder: Plugins.dir(),
        scripts: Plugins.scripts(),
+       help: Playground.help(),
+       functions: [],
+       function_query: "",
+       function_doc: nil,
        q: "",
        matches: nil,
        page: nil,
@@ -62,6 +66,21 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
         {:noreply, put_flash(socket, :error, "That page is not in the mirror.")}
     end
   end
+
+  # The help panel's search: type `find` and see that `Floki.find/2` exists,
+  # because a module list alone does not tell anybody what to write next.
+  def handle_event("functions", %{"query" => query}, socket) do
+    {:noreply, assign(socket, function_query: query, functions: Playground.functions(query))}
+  end
+
+  # A signature is not an explanation. The modal shows the function's own
+  # documentation and types, read from the module the sandbox is running.
+  def handle_event("document", %{"subject" => subject}, socket) do
+    {:noreply, assign(socket, function_doc: document(subject))}
+  end
+
+  def handle_event("close-document", _params, socket),
+    do: {:noreply, assign(socket, function_doc: nil)}
 
   def handle_event("hook", %{"hook" => hook}, socket) when hook in ["html", "markdown", "macro"],
     do: {:noreply, assign(socket, hook: hook, outcome: nil)}
@@ -274,10 +293,157 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
           </form>
 
           <.result :if={@outcome} outcome={@outcome} />
+
+          <%!-- Below the work: the help is read when a script is refused or
+          before the second one is written, not instead of writing the first. --%>
+          <.help_panel help={@help} functions={@functions} function_query={@function_query} />
+          <.function_doc :if={@function_doc} doc={@function_doc} />
         </section>
       </div>
     </Layouts.app>
     """
+  end
+
+  attr :doc, :map, required: true
+
+  # A signature is not an explanation: this is the function's own documentation
+  # and types, as the module the sandbox is running carries them.
+  defp function_doc(assigns) do
+    ~H"""
+    <div
+      id="function-doc"
+      role="dialog"
+      aria-modal="true"
+      aria-label={@doc.subject}
+      class="fixed inset-0 z-50 flex items-center justify-center bg-base-content/40 p-4"
+    >
+      <div class="max-h-[80vh] w-full max-w-2xl overflow-auto rounded-xl border border-base-300 bg-base-100 p-5 shadow-xl">
+        <div class="flex items-start justify-between gap-4">
+          <h2 class="font-mono text-sm font-semibold">{@doc.subject}</h2>
+          <button
+            type="button"
+            phx-click="close-document"
+            id="close-function-doc"
+            class="btn btn-ghost btn-xs"
+          >
+            Close
+          </button>
+        </div>
+
+        <p :if={@doc[:missing] == :no_docs} class="mt-3 text-xs text-base-content/70">
+          This function is callable but was compiled without documentation, so there
+          is nothing to quote. Its name and arity are all there is to say.
+        </p>
+        <p :if={@doc[:missing] == :unknown_function} class="mt-3 text-xs text-base-content/70">
+          That is not in the allowlist — a script may not call it.
+        </p>
+
+        <pre
+          :if={@doc[:signature]}
+          class="mt-3 overflow-auto rounded-lg bg-base-200/60 p-3 font-mono text-[11px]"
+        >{@doc[:signature]}{if @doc[:spec], do: "
+    " <> @doc[:spec], else: ""}</pre>
+
+        <div
+          :if={@doc[:doc]}
+          class="mt-3 whitespace-pre-wrap text-xs text-base-content/80"
+        >
+          {@doc[:doc]}
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :help, :map, required: true
+  attr :functions, :list, default: []
+  attr :function_query, :string, default: ""
+
+  # The page has to say what a script may do, or the only way to find out is to
+  # write one and be refused. Everything here is read from what the sandbox
+  # enforces (`Playground.help/0`), so it cannot drift from the truth.
+  defp help_panel(assigns) do
+    ~H"""
+    <details id="plugin-help" open class="rounded-xl border border-base-300/70 bg-base-100 p-4">
+      <summary class="cursor-pointer text-sm font-semibold">What a script may do</summary>
+      <div class="mt-3 space-y-3 text-xs text-base-content/80">
+        <table class="w-full text-left">
+          <thead class="text-base-content/60">
+            <tr>
+              <th class="py-1 pr-3 font-medium">hook</th>
+              <th class="py-1 pr-3 font-medium">in scope</th>
+              <th class="py-1 font-medium">must answer</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={hook <- @help.hooks}>
+              <td class="py-0.5 pr-3 font-mono">{hook.name}</td>
+              <td class="py-0.5 pr-3 font-mono">{Enum.join(hook.in_scope, ", ")}</td>
+              <td class="py-0.5">{hook.answer}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div>
+          <form phx-change="functions" id="function-search">
+            <label class="block text-xs font-medium">
+              Which functions? A module name or a function name
+              <input
+                type="search"
+                name="query"
+                id="function-query"
+                value={@function_query}
+                placeholder="Floki, find, replace"
+                class="mt-1 block w-full max-w-sm rounded-lg border border-base-300/70 bg-base-100 px-2 py-1.5 text-xs"
+              />
+            </label>
+          </form>
+          <p :if={@functions == []} class="mt-2">
+            <span class="font-medium">May call:</span>
+            <span class="font-mono text-[11px]">{Enum.join(@help.allowed, ", ")}</span>
+          </p>
+          <div :if={@functions != []} id="function-results" class="mt-2">
+            <p class="font-medium">May call:</p>
+            <ul class="mt-1 grid max-h-40 grid-cols-1 gap-x-4 overflow-auto font-mono text-[11px] sm:grid-cols-2">
+              <li :for={function <- @functions}>
+                <button
+                  type="button"
+                  phx-click="document"
+                  phx-value-subject={function}
+                  class="w-full rounded px-1 text-left text-primary transition hover:bg-base-200/70 hover:underline"
+                  title="What does it do?"
+                >
+                  {function}
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <p>
+          <span class="font-medium">Cannot call:</span>
+          <span class="font-mono text-[11px]">{Enum.join(@help.refused, ", ")}</span>
+          — no file system, no environment, no network, no other process.
+        </p>
+        <p>
+          <span class="font-medium">Budgets:</span>
+          {budget(@help.budgets)}. A script that breaks or overruns is skipped:
+          the text it was given goes on unchanged, the next script still runs, and a
+          <code>macro</code>
+          script that fails simply declines.
+        </p>
+        <p>
+          <code>page</code>
+          carries {Enum.join(@help.facts, ", ")}. A draft runs <em>last</em>
+          in its hook's chain. The guide is <code>docs/plugins.md</code>,
+          and runnable starting points are in <code>examples/plugins</code>.
+        </p>
+      </div>
+    </details>
+    """
+  end
+
+  defp budget(%{timeout_ms: timeout, max_length: length, max_reductions: reductions}) do
+    "#{timeout} ms, at most #{length} characters, #{reductions} reductions"
   end
 
   attr :page, :any, default: nil
@@ -335,11 +501,12 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
           <span class="text-xs text-base-content/60">{@outcome.hook}</span>
         </div>
         <p class="mt-1 text-xs text-base-content/70">{input_note(@outcome)}</p>
-        <pre
+        <.code_block
           id="playground-input"
-          phx-no-curly-interpolation
-          class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-base-200/60 p-3 font-mono text-[11px]"
-        ><%= input_text(@outcome) %></pre>
+          text={input_text(@outcome)}
+          kind={input_kind(@outcome)}
+          class="mt-2 max-h-64 whitespace-pre-wrap break-words font-mono"
+        />
       </section>
 
       <section class="rounded-xl border border-base-300/70 bg-base-100 p-4">
@@ -347,25 +514,36 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
           <h2 class="text-sm font-semibold">What it answered</h2>
           <span class="text-xs text-base-content/60">{status(@outcome)}</span>
         </div>
-        <pre
+        <.code_block
           id="playground-output"
-          phx-no-curly-interpolation
-          class={[
-            "mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg p-3 font-mono text-[11px]",
-            if(match?({:error, _}, @outcome.result),
-              do: "bg-error/10 text-error-content",
-              else: "bg-base-200/60"
-            )
-          ]}
-        ><%= Playground.shown(@outcome) %></pre>
-        <pre
+          text={Playground.shown(@outcome)}
+          kind={answer_kind(@outcome)}
+          class={
+            [
+              "mt-2 max-h-96 whitespace-pre-wrap break-words font-mono",
+              # A failure is marked by the edge beside it, not by a tint the text
+              # has to fight: `error-content` is the foreground for a *solid* error
+              # background, and on a 10% wash it is unreadable.
+              match?({:error, _}, @outcome.result) && "border-l-4 border-error text-base-content"
+            ]
+          }
+        />
+        <.code_block
           :if={stdio(@outcome) != ""}
-          phx-no-curly-interpolation
-          class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-base-300/70 p-3 font-mono text-[11px]"
-        ><%= stdio(@outcome) %></pre>
+          id="playground-stdio"
+          text={stdio(@outcome)}
+          class="mt-2 max-h-48 whitespace-pre-wrap border border-base-300/70 font-mono"
+        />
       </section>
     </div>
     """
+  end
+
+  defp document(subject) do
+    case Playground.docs(subject) do
+      {:ok, doc} -> doc
+      {:error, reason} -> %{subject: subject, missing: reason}
+    end
   end
 
   defp hook_note("html"),
@@ -373,6 +551,19 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
 
   defp hook_note("markdown"), do: "Rewrites the Markdown after the conversion."
   defp hook_note("macro"), do: "Draws one macro; answering nil declines it."
+
+  # The input is HTML only for the html hook; a macro's name and parameters are
+  # terms, and the converted body is Markdown, which reads as itself.
+  defp input_kind(%{hook: "html"}), do: :html
+  defp input_kind(%{hook: "macro"}), do: :elixir
+  defp input_kind(_markdown), do: :text
+
+  defp answer_kind(%{result: {:error, _failure}}), do: :elixir
+
+  defp answer_kind(%{result: {:ok, %{value: value}}, hook: "html"}) when is_binary(value),
+    do: :html
+
+  defp answer_kind(_answer), do: :text
 
   defp input_note(%{hook: "macro"}),
     do: "The macro's own name and parameters, as the page states them."

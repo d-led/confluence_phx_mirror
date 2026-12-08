@@ -63,11 +63,21 @@ defmodule ConfluencePhxMirror.Plugins do
   page first: `/admin/plugins` runs a draft on one page's own input and shows
   what it answered, what it printed, and why it failed, if it did.
 
-  A script that raises, is restricted, or runs too long is a *lost rewriting*,
-  not a lost sync: the text it was given goes on to the next script unchanged,
-  and the failure is logged once per script with the reason. A mirror that
-  stopped mirroring because a regular expression was wrong would be worse than
-  one that drew the page as the site described it.
+  ## The contract of a hook
+
+  A hook either answers or it does not, and the mirror is built so that *not*
+  answering is safe:
+
+    * the text the failing script was given goes on to the next script
+      **unchanged** — nothing it was half way through is kept;
+    * a `macro` script that fails **declines**, so the mirror draws the macro the
+      way it would have drawn it without the script;
+    * the failure is logged once, and a page is never lost to it.
+
+  So a hook's processing is not guaranteed, and what it returned is not
+  guaranteed to be its own: a later script may legitimately change it again. A
+  mirror that stopped mirroring because a regular expression was wrong would be
+  worse than one that drew the page as the site described it.
   """
 
   require Logger
@@ -82,6 +92,9 @@ defmodule ConfluencePhxMirror.Plugins do
   # `Dune`'s own default is 5 000 characters, which a real script passes.
   @max_length 60_000
   @max_reductions 5_000_000
+  # How long past its own budget an evaluation may still answer before this module
+  # stops waiting for the sandbox and reports a timeout itself.
+  @grace 1_000
 
   @typedoc "One script, as read from the folder."
   @type script :: %{plugin: String.t(), hook: String.t(), path: String.t(), source: String.t()}
@@ -150,6 +163,27 @@ defmodule ConfluencePhxMirror.Plugins do
   def scripts, do: :persistent_term.get(@key, [])
 
   @doc """
+  A digest of the scripts loaded now — the version of "what a page becomes".
+
+  Everything that *caches* a converted page has to be keyed by this: two runs
+  with the same page body and different scripts do not produce the same
+  Markdown, and a cache keyed by the body alone would serve the old text after a
+  script changed. It is order-independent (plugin, hook and source are sorted
+  before hashing) and stable across reloads of the same folder, so re-reading an
+  unchanged folder does not invalidate anything.
+  """
+  @spec fingerprint() :: String.t()
+  def fingerprint do
+    scripts()
+    |> Enum.map(&{&1.plugin, &1.hook, &1.source})
+    |> Enum.sort()
+    |> :erlang.term_to_binary()
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16(case: :lower)
+    |> binary_part(0, 16)
+  end
+
+  @doc """
   Runs the `html` scripts over a page's HTML, in order.
 
   The answer is the text the next step should see: a script that fails leaves
@@ -201,14 +235,25 @@ defmodule ConfluencePhxMirror.Plugins do
   on exactly the inputs it would get in place.
 
   Returns `{:ok, %{value: term, inspected: String.t(), stdio: String.t(), ms: integer}}`,
-  or `{:error, %{type: atom | term, message: String.t(), ms: integer}}`.
+  or `{:error, %{type: atom, message: String.t(), stdio: String.t(), ms: integer}}` —
+  where `stdio` on a failure is the compiler's own explanation, when it gave one.
+
+  The evaluation is bounded twice: Dune stops the script at the budget in
+  `limits/0`, and the call itself is given a little more than that before it
+  answers `:timeout`. A script cannot therefore hold the process that asked —
+  which in the playground is the page a person is looking at.
   """
-  @spec preview(String.t(), term(), map() | nil, String.t()) :: {:ok, map()} | {:error, map()}
-  def preview(hook_name, input, page, source) do
+  @spec preview(String.t(), term(), map() | nil, String.t(), keyword()) ::
+          {:ok, map()} | {:error, map()}
+  def preview(hook_name, input, page, source, opts \\ []) do
     script = %{plugin: "draft", hook: hook_name, path: "(draft)", source: source}
     started = System.monotonic_time(:millisecond)
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
 
-    case evaluate(script, bindings(hook_name, input, page), []) do
+    case bounded(
+           fn -> evaluate(script, bindings(hook_name, input, page), timeout: timeout) end,
+           timeout
+         ) do
       {:ok, %Dune.Success{} = success} ->
         {:ok,
          %{
@@ -218,8 +263,35 @@ defmodule ConfluencePhxMirror.Plugins do
            ms: elapsed(started)
          }}
 
-      {:error, {type, message}} ->
-        {:error, %{type: type, message: message, ms: elapsed(started)}}
+      {:error, %Dune.Failure{} = failure} ->
+        {:error,
+         %{
+           type: failure.type,
+           message: failure.message,
+           stdio: failure.stdio,
+           ms: elapsed(started)
+         }}
+    end
+  end
+
+  # The belt beside Dune's braces. Dune enforces the budget on the process it
+  # evaluates in; this bounds the call as a whole, so a sandbox that stopped
+  # answering is a failure the caller can show rather than a request that never
+  # returns. `async_nolink` on purpose: an evaluation that dies must not take the
+  # process displaying it down with it.
+  defp bounded(fun, timeout) do
+    task = Task.Supervisor.async_nolink(ConfluencePhxMirror.Export.TaskSupervisor, fun)
+
+    case Task.yield(task, timeout + @grace) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} ->
+        result
+
+      {:exit, reason} ->
+        {:error, %Dune.Failure{type: :host, message: "the sandbox stopped (#{inspect(reason)})"}}
+
+      nil ->
+        {:error,
+         %Dune.Failure{type: :timeout, message: "the script did not stop within #{timeout} ms"}}
     end
   end
 
@@ -268,19 +340,59 @@ defmodule ConfluencePhxMirror.Plugins do
   # `inspect/1` is the escaper — a title with a quote in it is a quote in a
   # literal, not the end of one.
   defp evaluate(script, bindings, opts) do
-    source =
-      Enum.map_join(bindings, "\n", fn {name, value} ->
-        "#{name} = #{inspect(value, limit: :infinity, printable_limit: :infinity)}\n"
-      end) <> "\n" <> script.source
+    preamble = preamble(bindings)
 
-    case Dune.eval_string(source, dune_opts(opts)) do
+    case Dune.eval_string(preamble <> script.source, dune_opts(opts)) do
       %Dune.Success{} = success -> {:ok, success}
-      %Dune.Failure{type: type, message: message} -> {:error, {type, message}}
+      %Dune.Failure{} = failure -> {:error, failure(preamble, failure)}
     end
   rescue
     # A script long enough to pass `max_length` in the parser's own accounting,
     # or an `inspect/1` that cannot render a value, is still a lost rewriting.
-    error -> {:error, {:host, Exception.message(error)}}
+    error -> {:error, %Dune.Failure{type: :host, message: Exception.message(error)}}
+  end
+
+  defp preamble(bindings) do
+    Enum.map_join(bindings, "\n", fn {name, value} ->
+      "#{name} = #{inspect(value, limit: :infinity, printable_limit: :infinity)}\n"
+    end) <> "\n"
+  end
+
+  # A compile error whose only message is "errors have been logged" is no use to
+  # the person who wrote the script: Dune puts the compiler's own words in
+  # `stdio`, and they say what is actually wrong ("undefined variable \"map\"").
+  # Their line numbers count from the top of the *whole* source, which starts with
+  # lines this module wrote to put the inputs in scope — so the count of those
+  # lines comes off, and a person counting lines in the box lands on the line that
+  # is wrong.
+  defp failure(preamble, %Dune.Failure{} = failure) do
+    # One per newline: the lines that stand above the script's first line.
+    offset = length(String.split(preamble, "\n")) - 1
+    %{failure | stdio: own_lines(failure.stdio, offset)}
+  end
+
+  defp own_lines(stdio, offset) do
+    Regex.replace(~r/nofile:(\d+)/, stdio, fn _, line ->
+      case String.to_integer(line) - offset do
+        own when own > 0 -> "line #{own}"
+        _in_the_preamble -> "the inputs"
+      end
+    end)
+  end
+
+  @doc """
+  The budgets a script runs under, in the words the help screen shows.
+
+  Read from the same attributes `dune_opts/1` applies, so a deployment reading
+  the help is reading the limits rather than a copy of them.
+  """
+  @spec limits() :: %{
+          timeout_ms: pos_integer(),
+          max_length: pos_integer(),
+          max_reductions: pos_integer()
+        }
+  def limits do
+    %{timeout_ms: @default_timeout, max_length: @max_length, max_reductions: @max_reductions}
   end
 
   defp dune_opts(opts) do
@@ -294,14 +406,17 @@ defmodule ConfluencePhxMirror.Plugins do
   end
 
   # Logged, not raised: one plugin's mistake must not be the deployment's.
-  defp failed(script, {type, message}) do
+  defp failed(script, %Dune.Failure{} = failure) do
     Logger.warning(
-      "plugin #{script.plugin} failed in #{script.hook} (#{type}): #{message} " <>
-        "— the page was kept as it was"
+      "plugin #{script.plugin} failed in #{script.hook} (#{failure.type}): " <>
+        "#{failure.message}" <> said(failure.stdio) <> " — the page was kept as it was"
     )
 
     nil
   end
+
+  defp said(""), do: ""
+  defp said(stdio), do: " — " <> String.trim(stdio)
 
   # ---------------------------------------------------------------------------
   # Reading the folder
@@ -315,11 +430,11 @@ defmodule ConfluencePhxMirror.Plugins do
     for plugin <- plugin_dirs(folder),
         hook_name <- @hooks,
         path <- script_paths(plugin, hook_name),
-        do: script(Path.basename(plugin), hook_name, path)
+        do: script(Path.basename(plugin), hook_name, path, folder)
   end
 
-  defp script(plugin, hook_name, path) do
-    %{plugin: plugin, hook: hook_name, path: path, source: read(path)}
+  defp script(plugin, hook_name, path, folder) do
+    %{plugin: plugin, hook: hook_name, path: path, source: read(path, folder)}
   end
 
   # A plugin is a folder; a stray file beside them is not one, and is reported
@@ -347,13 +462,17 @@ defmodule ConfluencePhxMirror.Plugins do
     end
   end
 
-  # A script is read from below the plugins folder and nowhere else. The path is
-  # built here from names `File.ls!/1` returned, so this is an invariant rather
-  # than a guard against the caller — said out loud because it is the one place
-  # this module touches the file system with a computed path.
+  # A script is read from below the folder it was found in and nowhere else. The
+  # path is built here from names `File.ls!/1` returned, so this is an invariant
+  # rather than a guard against the caller — said out loud because it is the one
+  # place this module touches the file system with a computed path.
+  #
+  # The root is the folder being read, not `dir/0`: `load("examples/plugins")` is
+  # a caller saying which folder it means, and a script read against the
+  # configured folder instead would come back empty.
   # sobelow_skip ["Traversal.FileModule"]
-  defp read(path) do
-    if below?(path, dir()) do
+  defp read(path, folder) do
+    if below?(path, folder) do
       case File.read(path) do
         {:ok, source} ->
           source
@@ -363,7 +482,7 @@ defmodule ConfluencePhxMirror.Plugins do
           ""
       end
     else
-      Logger.warning("plugin script #{path} is outside #{dir()} and was not read")
+      Logger.warning("plugin script #{path} is outside #{folder} and was not read")
       ""
     end
   end

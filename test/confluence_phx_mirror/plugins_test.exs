@@ -195,6 +195,14 @@ defmodule ConfluencePhxMirror.PluginsTest do
       assert type != nil
     end
 
+    test "a compile error carries the compiler's own words, counted from the script's first line" do
+      assert {:error, %{stdio: stdio}} = Plugins.preview("html", "keep me", nil, ~S|map[1]|)
+
+      assert stdio =~ ~s(undefined variable "map")
+      assert stdio =~ "line 1"
+      refute stdio =~ "nofile"
+    end
+
     test "reports what the script printed" do
       assert {:ok, %{stdio: stdio, value: nil}} =
                Plugins.preview("html", "x", nil, ~S|IO.puts("half way"); nil|)
@@ -210,6 +218,56 @@ defmodule ConfluencePhxMirror.PluginsTest do
 
       assert {:ok, %{value: nil}} =
                Plugins.preview("macro", %{"name" => "gliffy", "attrs" => %{}}, nil, source)
+    end
+  end
+
+  describe "the version of what a page becomes" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "cm-fingerprint-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(Path.join([dir, "acme", "html"]))
+      on_exit(fn -> File.rm_rf!(dir) end)
+      %{dir: dir}
+    end
+
+    defp script!(dir, name, source) do
+      path = Path.join([dir, "acme", "html", "#{name}.exs"])
+      File.write!(path, source)
+      path
+    end
+
+    test "is the same for the same scripts, however often they are read", %{dir: dir} do
+      script!(dir, "01-keep", ~S|html|)
+      Plugins.load(dir)
+      first = Plugins.fingerprint()
+
+      Plugins.load(dir)
+
+      assert Plugins.fingerprint() == first
+    end
+
+    test "changes when a script changes, which is what makes a cached body stale", %{dir: dir} do
+      script!(dir, "01-keep", ~S|html|)
+      Plugins.load(dir)
+      before = Plugins.fingerprint()
+
+      script!(dir, "01-keep", ~S{html |> String.upcase()})
+      Plugins.load(dir)
+
+      refute Plugins.fingerprint() == before
+    end
+
+    test "changes when a script is added, and returns when it is removed", %{dir: dir} do
+      script!(dir, "01-keep", ~S|html|)
+      Plugins.load(dir)
+      alone = Plugins.fingerprint()
+
+      script!(dir, "02-extra", ~S|html|)
+      Plugins.load(dir)
+      refute Plugins.fingerprint() == alone
+
+      File.rm!(Path.join([dir, "acme", "html", "02-extra.exs"]))
+      Plugins.load(dir)
+      assert Plugins.fingerprint() == alone
     end
   end
 

@@ -6,12 +6,15 @@ defmodule ConfluencePhxMirror.Mcp.MarkdownTest do
   own instead of reusing the demo pages.
   """
 
-  use ConfluencePhxMirror.DataCase, async: true
+  # Serial: one case loads a script folder, and the loaded set is the node's —
+  # every conversion in a concurrent case would run with those scripts.
+  use ConfluencePhxMirror.DataCase, async: false
 
   import ConfluencePhxMirror.Fixtures
 
   alias ConfluencePhxMirror.Mcp.Markdown
   alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.Plugins
 
   test "a rendered body is kept for the next call" do
     page = unique_page("Held for the next call")
@@ -20,6 +23,26 @@ defmodule ConfluencePhxMirror.Mcp.MarkdownTest do
 
     assert Markdown.page(page) =~ "Held for the next call"
     assert Markdown.cached?(page)
+  end
+
+  test "the entry is keyed by the script set too, not only by the page body" do
+    page = unique_page("Keyed by the scripts")
+    Plugins.load("/nonexistent/cm-plugins")
+
+    without_scripts = Markdown.page_key(page)
+
+    folder = Path.join(System.tmp_dir!(), "cm-cache-key-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join([folder, "acme", "markdown"]))
+
+    File.write!(
+      Path.join([folder, "acme", "markdown", "01-em.exs"]),
+      ~S{String.replace(markdown, "—", "--")}
+    )
+
+    Plugins.load(folder)
+    on_exit(fn -> Plugins.load("/nonexistent/cm-plugins") end)
+
+    assert Markdown.page_key(page) != without_scripts
   end
 
   test "two calls answer with the same Markdown" do
