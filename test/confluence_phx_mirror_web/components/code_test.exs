@@ -69,6 +69,34 @@ defmodule ConfluencePhxMirrorWeb.CodeTest do
              ~s(<code class="rounded bg-base-200/60 px-1 font-mono">concat/2</code>)
   end
 
+  test "the rest of Markdown's shapes survive as their own shape" do
+    doc = """
+    - one
+    - **two**
+
+    1. first
+    2. second
+
+    > quoted
+
+    ---
+
+    An *emphasis* and a [link](https://example.org), and `x` inline.
+    """
+
+    html = rendered(doc)
+
+    assert html =~ "<ul"
+    assert html =~ "<li>one</li>"
+    assert html =~ "<strong>two</strong>"
+    assert html =~ "<ol"
+    assert html =~ "<blockquote"
+    assert html =~ "<hr"
+    assert html =~ "<em>emphasis</em>"
+    assert shown(html) =~ "link"
+    assert html =~ "font-mono"
+  end
+
   test "markup inside documentation is shown, never rendered" do
     html = rendered("Pass `<script>alert(1)</script>` to it.")
 

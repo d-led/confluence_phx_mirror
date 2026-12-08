@@ -49,10 +49,10 @@ defmodule ConfluencePhxMirrorWeb.Code do
   escaped, and a fence is handed to the lexer for its language (Elixir, Erlang, or
   uncoloured code for anything this build has no lexer for).
   """
+  # The answer is built by `emit/1` from `escape/1` and `highlight/2` only.
+  # sobelow_skip ["XSS.Raw"]
   @spec documentation(String.t()) :: Phoenix.HTML.safe()
   def documentation(text) when is_binary(text) do
-    # The answer is built by `node/1` from `escape/1` and `highlight/2` only.
-    # sobelow_skip ["XSS.Raw"]
     text
     |> EarmarkParser.as_ast()
     |> ast()
@@ -72,7 +72,7 @@ defmodule ConfluencePhxMirrorWeb.Code do
   end
 
   defp emit({"code", attrs, children, _meta}) do
-    text = children |> Enum.map_join("", &text/1)
+    text = children |> Enum.map_join("", fn child -> if is_binary(child), do: child, else: "" end)
 
     if language(attrs) == "inline" do
       ~s(<code class="rounded bg-base-200/60 px-1 font-mono">#{escape(text)}</code>)
@@ -108,9 +108,6 @@ defmodule ConfluencePhxMirrorWeb.Code do
   defp emit({_tag, _attrs, children, _meta}), do: children(children)
 
   defp children(children), do: Enum.map_join(children, "", &emit/1)
-
-  defp text(value) when is_binary(value), do: value
-  defp text(other), do: other |> emit() |> safe_to_string() |> escape()
 
   defp language(attrs) do
     attrs
