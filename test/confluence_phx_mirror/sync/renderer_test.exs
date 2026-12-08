@@ -171,6 +171,58 @@ defmodule ConfluencePhxMirror.Sync.RendererTest do
     end
   end
 
+  describe "a user macro's output" do
+    # Measured on a Data Center 10.2.22 install: a user macro is rendered by
+    # Confluence itself, so `export_view` already carries its HTML and the mirror
+    # never sees the macro — this is the body the site served for
+    # `<ac:structured-macro ac:name="mirror-probe">`, verbatim.
+    defp user_macro_body do
+      """
+      <p>Probe follows.</p><style>.probe { color: rebeccapurple }</style>
+      <div class="probe">styled box</div>
+      <script>//<![CDATA[\nwindow.__probe = 1;\n//]]>
+      </script>
+      <p><a href="http://localhost:8090/display/ds" rel="nofollow">a space link</a></p>
+      <p><img src="/download/attachments/100/diagram.svg" alt="from a user macro"/></p>
+      """
+    end
+
+    test "keeps what the mirror can serve, and drops what it cannot" do
+      rendered = Renderer.render(user_macro_body(), context()).html
+
+      # The macro's own styling and its words are the page's content.
+      assert rendered =~ ~s(<style>.probe { color: rebeccapurple }</style>)
+      assert rendered =~ "styled box"
+
+      # A script is what a static mirror cannot serve, and the sanitizer drops it
+      # rather than shipping a page that half-works.
+      refute rendered =~ "__probe"
+    end
+
+    test "a link the macro emitted is a link inside the mirror" do
+      # `/display/ds` is the site's own spelling of the space overview, and the
+      # macro wrote it by hand — the same rewrite a body's own link gets.
+      lookup = fn
+        "ds" -> %ConfluencePhxMirror.Mirror.Space{key: "DS"}
+        _other -> nil
+      end
+
+      rendered = Renderer.render(user_macro_body(), context(%{space_lookup: lookup})).html
+
+      assert rendered =~ ~s(href="/spaces/DS")
+      refute rendered =~ "localhost:8090"
+    end
+
+    test "a picture the macro pointed at is the mirror's own file" do
+      # A user macro writes a plain site path (`/download/attachments/<id>/<file>`),
+      # not the `embedded-page` form Confluence's own renderer produces — both are
+      # the mirror's file when the mirror holds it.
+      rendered = Renderer.render(user_macro_body(), context()).html
+
+      assert rendered =~ ~s(src="/attachments/ENG/100/9001/diagram.svg")
+    end
+  end
+
   describe "a name in a body" do
     # Confluence writes a mention as a link to the site's people page. The mirror
     # has a page per author, so the name stays a link here — a reader of a closed

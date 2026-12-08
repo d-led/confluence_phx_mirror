@@ -91,6 +91,39 @@ table of contents.
 String.replace(markdown, "—", "--")
 ```
 
+## User macros are already drawn — what is lost is the browser
+
+A **user macro** is not a macro the mirror has to learn. Confluence renders it
+itself (Velocity, on the server), so the `export_view` body the mirror stores
+already carries its HTML: measured on a Data Center 10.2.22 install, a page
+holding `<ac:structured-macro ac:name="mirror-probe">` arrived as the macro's own
+`<style>`, its `<div>` and its words, with the parameters substituted.
+
+What a *static* mirror then keeps and drops, verified on that same page:
+
+| the macro emitted | in the mirror |
+| --- | --- |
+| `<style>`, `<div>`, text | kept — it is the page's content |
+| `<script>` | **dropped** — a mirror cannot run it, and half-running a page is worse |
+| `<a href="/display/ds">` | the mirror's own `/spaces/DS` |
+| `<img src="/download/attachments/<id>/<file>">` | the mirror's own file, when the mirror holds it |
+
+So the answer to "our user macros look wrong" is almost always "they were
+interactive": a chart library, a tab strip, a form. Two honest ways out, in this
+order:
+
+1. **An `html` hook** that rewrites what the macro emitted into something static —
+   a `<noscript>` fallback, a link to the original page, a table instead of a
+   chart.
+2. **A `macro` hook**, when Confluence itself could not render the macro: a user
+   macro with a Velocity error, or one whose methods the strict allowlist (9.0+)
+   refuses, arrives as an unknown-macro picture, which is exactly what the hook
+   is asked to draw.
+
+The macro's name is Confluence's own `ac:name`, so a hook that names it works for
+a user macro and a marketplace one alike.
+
+
 ## What a broken script costs
 
 A script that raises, calls a restricted function, or runs longer than its budget
