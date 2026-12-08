@@ -7,8 +7,9 @@ defmodule ConfluencePhxMirror.Desktop.StopSpaceTest do
   throws away the three they meant to keep, and the run screen's Stop speaks for
   the whole queue.
 
-  The catalogue is a temporary one, and the jobs are scheduled an hour out so
-  nothing in this case reads a site.
+  The catalogue is a temporary one, and the suite's queue performs nothing
+  (`test_helper.exs`), so a job queued here waits where it was put and no case
+  reads a site.
   """
 
   use ExUnit.Case, async: false
@@ -48,8 +49,8 @@ defmodule ConfluencePhxMirror.Desktop.StopSpaceTest do
   defp restore(key, nil), do: Application.delete_env(:confluence_phx_mirror, key)
   defp restore(key, value), do: Application.put_env(:confluence_phx_mirror, key, value)
 
-  # An hour out, so the queue holds it and no run starts: what this is about is
-  # the queue, not the mirror.
+  # A job in the queue, as a press would have left it: what this is about is the
+  # queue, not the mirror.
   defp queue(space_key) do
     {:ok, job} =
       %{space_key: space_key, trigger: "a test"}

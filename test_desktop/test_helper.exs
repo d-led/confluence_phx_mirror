@@ -14,3 +14,16 @@ ExUnit.start()
 # The tool's suite runs with no plugin scripts, whatever is in the operator's own
 # folder on this machine.
 ConfluencePhxMirror.Plugins.load("/nonexistent/cm-plugins")
+
+# The queue does not perform what a test queues. `config/desktop.exs` is the
+# release's own configuration, so the `sync` queue really runs here — and a test
+# that reads a job it just queued is then racing a worker that may have taken,
+# cancelled or discarded it in the meantime. `stop_space_test` failed on CI for
+# exactly that reason: the space's job had already been retired by the time
+# "stop" looked for it. `:manual` is the same setting `config/test.exs` gives the
+# server's suite; no case in this suite is about a job being performed.
+Application.put_env(
+  :confluence_phx_mirror,
+  Oban,
+  Application.fetch_env!(:confluence_phx_mirror, Oban) |> Keyword.put(:testing, :manual)
+)
