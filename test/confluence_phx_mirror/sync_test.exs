@@ -13,8 +13,10 @@ defmodule ConfluencePhxMirror.SyncTest do
     CountingSource,
     DemoContent,
     EditedSource,
+    ElsewhereSource,
     EmptyListingSource,
     HttpSource,
+    NoAddressSource,
     RestrictedListingSource,
     SpaceDroppingSource,
     SpaceIconSource,
@@ -382,6 +384,50 @@ defmodule ConfluencePhxMirror.SyncTest do
       # The same body, drawn again by the same rules, is the same bytes.
       assert refreshed.body_export == page.body_export
       assert run.stats["unchanged"] == 39
+    end
+  end
+
+  describe "the address of the original" do
+    test "a page whose content did not change follows the site to its new address" do
+      demo_snapshot!()
+      {:ok, _first} = Sync.run(:snapshot)
+
+      page = Repo.get_by!(Page, confluence_id: 1002)
+      refute page.external_url =~ ElsewhereSource.origin()
+
+      # The same wiki, now answered at another address: every version is what it
+      # was, so without the address the row would send a reader to the old site
+      # for as long as the page is not edited.
+      assert {:ok, run} = Sync.run(:snapshot, source: ElsewhereSource)
+
+      moved = Repo.get_by!(Page, confluence_id: 1002)
+
+      assert moved.external_url ==
+               String.replace_prefix(
+                 page.external_url,
+                 "https://demo.atlassian.net",
+                 ElsewhereSource.origin()
+               )
+
+      # The content moved nowhere, so the run says so and re-renders nothing.
+      assert run.stats["changed"] == 0
+      assert run.stats["unchanged"] == 40
+      assert moved.body_export == page.body_export
+      assert moved.synced_at == page.synced_at
+    end
+
+    test "a site that says nothing about the address leaves the one the row has" do
+      demo_snapshot!()
+      {:ok, _first} = Sync.run(:snapshot)
+
+      page = Repo.get_by!(Page, confluence_id: 1002)
+      assert page.external_url =~ "demo.atlassian.net"
+
+      # A source with nowhere to send a reader is not a site that took the page
+      # away: what the mirror does not know, it does not forget.
+      assert {:ok, _run} = Sync.run(:snapshot, source: NoAddressSource)
+
+      assert Repo.get_by!(Page, confluence_id: 1002).external_url == page.external_url
     end
   end
 

@@ -1971,11 +1971,11 @@ defmodule ConfluencePhxMirror.Sync do
       select:
         {p.confluence_id, p.version_number, p.title, p.type, not is_nil(p.body_export),
          p.deleted_at, p.deleted_reason, p.absent_since, p.subtype, p.synced_at,
-         p.render_revision, p.live_embeds}
+         p.render_revision, p.live_embeds, p.external_url}
     )
     |> Repo.all()
     |> Map.new(fn {id, version, title, type, rendered?, deleted_at, reason, absent_since, subtype,
-                   synced_at, render_revision, live_embeds} ->
+                   synced_at, render_revision, live_embeds, external_url} ->
       current? = is_nil(absent_since) and (is_nil(deleted_at) or reason == "manual")
 
       {id,
@@ -1988,13 +1988,16 @@ defmodule ConfluencePhxMirror.Sync do
          subtype: subtype,
          live_embeds: live_embeds,
          synced_at: synced_at,
-         render_revision: render_revision
+         render_revision: render_revision,
+         external_url: external_url
        })}
     end)
   end
 
   # The few fields a change decision needs, read either from the listing query
-  # above or from a page the caller already holds.
+  # above or from a page the caller already holds. The address is here for the
+  # same reason as the rest: a row that needs nothing but a new address must not
+  # be loaded to find that out.
   defp light(%{
          version_number: version,
          title: title,
@@ -2004,7 +2007,8 @@ defmodule ConfluencePhxMirror.Sync do
          subtype: subtype,
          live_embeds: live_embeds,
          synced_at: synced_at,
-         render_revision: render_revision
+         render_revision: render_revision,
+         external_url: external_url
        }) do
     %{
       version_number: version,
@@ -2015,7 +2019,8 @@ defmodule ConfluencePhxMirror.Sync do
       subtype: subtype,
       live_embeds: live_embeds,
       synced_at: synced_at,
-      render_revision: render_revision
+      render_revision: render_revision,
+      external_url: external_url
     }
   end
 
@@ -2031,7 +2036,8 @@ defmodule ConfluencePhxMirror.Sync do
       subtype: page.subtype,
       live_embeds: page.live_embeds,
       synced_at: page.synced_at,
-      render_revision: page.render_revision
+      render_revision: page.render_revision,
+      external_url: page.external_url
     })
   end
 
@@ -2043,7 +2049,7 @@ defmodule ConfluencePhxMirror.Sync do
 
     case change_of(previous, attrs, force?) do
       :unchanged when not force? ->
-        {:ok, :unchanged}
+        {:ok, readdress(dto, previous, attrs)}
 
       change ->
         Repo.transaction(fn ->
@@ -2067,6 +2073,28 @@ defmodule ConfluencePhxMirror.Sync do
         end)
     end
   end
+
+  # A page's address belongs to the site it was read from, and a site moves
+  # without its pages moving: a workspace re-pointed at another address of the
+  # same wiki — a reverse proxy renamed, a Data Center install standing in for
+  # the Cloud site it was restored from — would otherwise leave every row saying
+  # where the page *used* to live, and "View original" sends a reader to the
+  # wrong site for as long as the page itself does not change.
+  #
+  # Nothing about the content moved here, so the row keeps its version, its body,
+  # its local timestamps and the run's count of unchanged pages; only the address
+  # is written again, as one column. A site that says nothing about the address
+  # leaves the one the row has: what the mirror does not know, it does not forget.
+  defp readdress(dto, previous, %{external_url: url})
+       when is_binary(url) and url != "" and previous.external_url != url do
+    Repo.update_all(from(p in Page, where: p.confluence_id == ^dto.id),
+      set: [external_url: url]
+    )
+
+    :unchanged
+  end
+
+  defp readdress(_dto, _previous, _attrs), do: :unchanged
 
   defp change_of(nil, _attrs, _force?), do: :created
 
