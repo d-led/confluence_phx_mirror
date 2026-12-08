@@ -364,14 +364,13 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       end)
 
       apply_runtime_config()
-      apply_credentials()
 
+      # The folder first: `apply_credentials/0` ends by asking whether the folder
+      # belongs to the site in force, and a folder that changed has to be open
+      # before that question can be answered about it.
       if root() != before, do: reopen()
 
-      # A window keeps running when it disagrees with its folder, so the question
-      # is asked again whenever the connection changes: saving the right site
-      # clears the warning without a restart.
-      Sites.refresh_conflict()
+      apply_credentials()
       :ok
     end
   end
@@ -482,7 +481,6 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     ConfluencePhxMirror.Settings.forget()
     ConfluencePhxMirror.SiteSettings.load()
     ConfluencePhxMirror.Settings.reload()
-    Sites.refresh_conflict()
   end
 
   @doc """
@@ -729,24 +727,40 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   """
   @spec apply_credentials() :: :ok
   def apply_credentials do
+    put_credentials()
+    refresh_conflict()
+    :ok
+  end
+
+  defp put_credentials do
     case auth_mode() do
       "client_credentials" ->
         # No stored token to hand over: the token is fetched, and the keeper
         # replaces it before it expires.
         put_connection([])
         rotate_token()
-        :ok
 
       "cookie" ->
         # A session cookie is sent as it was pasted, and expires when the site's
         # session does — which is the connection form's business, not this one's.
         put_connection(cookie: token())
-        :ok
 
       _token ->
         put_connection(api_token: token())
-        :ok
     end
+  end
+
+  # Whether this folder belongs to the site in force is a question about the
+  # *applied* connection, so it is asked here and nowhere else: asked at boot
+  # before the token and the address were in place, it compared the folder with
+  # the site the environment had seeded — a window that said "this folder belongs
+  # to localhost, but the tool is set up for dled.atlassian.net" while the line
+  # under it read "this workspace mirrors http://localhost:8090".
+  #
+  # Only while the catalogue is open: the answer lives in it, and a caller that
+  # has not started the app is not asking about a folder.
+  defp refresh_conflict do
+    if Process.whereis(ConfluencePhxMirror.Repo), do: Sites.refresh_conflict()
   end
 
   # Where the client is told about this workspace, all at once.

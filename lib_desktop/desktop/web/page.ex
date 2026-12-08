@@ -48,13 +48,19 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     # with a content script — and, worse, a token the browser would carry into
     # whatever address is typed next. Blank means "keep this site's token", and
     # a changed site has no token to keep.
-    {secret_required, secret_hint} =
+    # Three things come out of one question: whether the field is required, what
+    # the line under it says, and what an empty field shows. An empty password box
+    # beside a stored token read as a token that had not been saved — the words
+    # were there, but the field looked like nothing was kept. The placeholder is a
+    # hint, never the value: the stored token is still not in this page.
+    {secret_required, secret_placeholder, secret_hint} =
       case Settings.secret() do
         {:ok, _secret} ->
-          {"", "A token is stored for this site. Leave this empty to keep it, or type a new one."}
+          {"", ~s( placeholder="Stored for this site — type to replace it"),
+           "A token is stored for this site. Leave this empty to keep it, or type a new one."}
 
         {:error, _none} ->
-          {" required",
+          {" required", "",
            "Stored in this machine's credential store, never in a file. A token belongs to the site named above."}
       end
 
@@ -135,7 +141,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           <span data-auth="token">API token</span>
           <span data-auth="client_credentials">Client secret</span>
           <span data-auth="cookie">Session cookie</span>
-          <input name="secret" type="password" value=""#{secret_required} autocomplete="off">
+          <input name="secret" type="password" value=""#{secret_required}#{secret_placeholder} autocomplete="off">
           <small data-auth="token">#{secret_hint}</small>
           <small data-auth="client_credentials">The application's own secret. Its token is fetched from the token URL and renewed before it expires.</small>
           <small data-auth="cookie">The cookie itself, as the browser holds it: <code>JSESSIONID=…</code>. It stops working when the session does.</small>
