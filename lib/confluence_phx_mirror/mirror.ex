@@ -1626,6 +1626,25 @@ defmodule ConfluencePhxMirror.Mirror do
     end
   end
 
+  @doc """
+  Pages an operator can name: the title they read, or the space key they remember.
+
+  The admin playground asks it to turn "words from a title" into a page to try a
+  plugin on, so it answers with the space loaded — a script is told that key.
+  """
+  @spec pages_named_like(String.t(), pos_integer()) :: [Page.t()]
+  def pages_named_like(term, limit \\ 10) do
+    from(p in Page,
+      join: s in assoc(p, :space),
+      where: is_nil(p.deleted_at),
+      preload: [space: s]
+    )
+    |> titled_like(term)
+    |> order_by([p], asc: p.title)
+    |> limit(^limit)
+    |> Repo.all()
+  end
+
   @doc "Finds a page by space key and Confluence id."
   def find_page_by_path(space_key, confluence_id) do
     from(p in Page,

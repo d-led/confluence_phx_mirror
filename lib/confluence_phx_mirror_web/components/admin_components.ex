@@ -37,6 +37,7 @@ defmodule ConfluencePhxMirrorWeb.AdminComponents do
      ]},
     {"Configuration",
      [
+       {:plugins, "Plugins", "hero-code-bracket-square"},
        {:webhooks, "Webhooks", "hero-bolt"},
        {:settings, "Settings", "hero-cog-6-tooth"}
      ]}
@@ -611,6 +612,7 @@ defmodule ConfluencePhxMirrorWeb.AdminComponents do
   defp page_path(:mail), do: ~p"/admin/mail"
   defp page_path(:sync_log), do: ~p"/admin/sync-log"
   defp page_path(:webhooks), do: ~p"/admin/webhooks"
+  defp page_path(:plugins), do: ~p"/admin/plugins"
   defp page_path(:audit), do: ~p"/admin/audit"
   defp page_path(:trash), do: ~p"/admin/trash"
   defp page_path(:spaces), do: ~p"/admin/spaces"

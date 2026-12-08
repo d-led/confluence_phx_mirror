@@ -11,7 +11,6 @@ and cannot reach the file system, the environment, the network or another
 process: the host evaluates them in [`Dune`](https://hex.pm/packages/dune), which
 applies an allowlist of pure functions (`String`, `Regex`, `URI`, `Enum`, `Map`,
 …), a timeout, a reduction budget and a heap limit.
-
 ## Where the folder is
 
 | setting | meaning |
@@ -123,6 +122,56 @@ order:
 The macro's name is Confluence's own `ac:name`, so a hook that names it works for
 a user macro and a marketplace one alike.
 
+
+## What a script may call
+
+The allowlist is Dune's default — `String`, `Regex`, `URI`, `Enum`, `Map`,
+`List`, `Integer`, `Kernel`, … — plus the tools for markup
+(`ConfluencePhxMirror.Plugins.Allowlist`):
+
+| module | why |
+| --- | --- |
+| `Floki` | parse, find, walk and print HTML or XML, so a rule can work on a tree instead of a regular expression |
+| `Phoenix.HTML` | `html_escape/1` and `safe_to_string/1`, for a title or attribute value put inside markup a script builds |
+
+```elixir
+# plugins/acme/html/external-links.exs — every outward link opens a new tab
+html
+|> Floki.parse_fragment!()
+|> Floki.traverse_and_update(fn
+  {"a", attrs, kids} ->
+    if external?(attrs), do: {"a", [{"target", "_blank"} | attrs], kids}, else: {"a", attrs, kids}
+
+  other ->
+    other
+end)
+|> Floki.raw_html()
+```
+
+Everything Dune's default refuses stays refused: `File`, `System`, `Process`,
+`Node`, and the side-effecting half of `:erlang`. A script gains the ability to
+*understand* markup, not the ability to reach outside the page it was given.
+
+## Trying a script on a real page
+
+`/admin/plugins` is the playground. It lists what the folder holds, and runs a
+draft against **one page's own input** — the text the next script in that hook
+would receive, built by the same code the sync uses:
+
+| hook | what the draft is given |
+| --- | --- |
+| `html` | the page's exported body, after the folder's `html` scripts |
+| `markdown` | the Markdown the conversion produced, after the folder's `markdown` scripts |
+| `macro` | the macro's own `name` and `attrs`, which you type |
+
+A draft therefore runs **last in its hook's chain**: it sees what a script
+appended to the folder would see. The box above the answer shows the exact input
+it used, the page's facts are beside it, and — unlike a sync, which logs a broken
+script and keeps the page — a failure is printed with its reason, so a wrong
+`Floki.find/2` argument is visible in a second rather than after a sync.
+
+Nothing is written: trying a script never touches the folder, and putting it in
+place is still copying a file in and re-reading the folder.
 
 ## What a broken script costs
 

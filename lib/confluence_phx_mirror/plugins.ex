@@ -49,12 +49,19 @@ defmodule ConfluencePhxMirror.Plugins do
   | `markdown` | `markdown`, `page` | the Markdown the reader downloads |
   | `macro` | `macro` (`name`, `attrs`), `page` | HTML for that macro, or `nil` to leave it |
 
-  ## What a script cannot do, and what a broken one costs
+  ## What a script can do, and what a broken one costs
 
-  Scripts run in `Dune`: an allowlist of pure functions (`String`, `Regex`,
-  `URI`, `Enum`, …), no file system, no environment, no network, no process
-  table, plus a timeout, a reduction budget and a heap limit. A plugin can
-  therefore rewrite a page and cannot reach anything else.
+  Scripts run in `Dune`: no file system, no environment, no network, no process
+  table, plus a timeout, a reduction budget and a heap limit. What they *may*
+  call is Dune's default allowlist of pure functions (`String`, `Regex`, `URI`,
+  `Enum`, …) extended by `ConfluencePhxMirror.Plugins.Allowlist` with the tools
+  for markup: `Floki` (parse, find, walk, print) and `Phoenix.HTML`/`Safe` for
+  escaping. A plugin can therefore rewrite a page — with a regular expression or
+  with a tree walk — and cannot reach anything else.
+
+  A deployment that is unsure what a script will do should try it against a real
+  page first: `/admin/plugins` runs a draft on one page's own input and shows
+  what it answered, what it printed, and why it failed, if it did.
 
   A script that raises, is restricted, or runs too long is a *lost rewriting*,
   not a lost sync: the text it was given goes on to the next script unchanged,
@@ -104,12 +111,18 @@ defmodule ConfluencePhxMirror.Plugins do
   @spec page_facts(map() | nil) :: map()
   def page_facts(page) do
     %{
-      "space_key" => field(page, :space_key) || field(page, :key),
+      "space_key" => space_key(page),
       "confluence_id" => field(page, :confluence_id),
       "title" => field(page, :title),
       "source_url" => field(page, :external_url)
     }
   end
+
+  # A mirrored page knows its space by id; the key is on the space. A page loaded
+  # with its space says so, and one loaded alone leaves the key out rather than
+  # guessing.
+  defp space_key(%{space: %{key: key}}) when is_binary(key), do: key
+  defp space_key(page), do: field(page, :space_key) || field(page, :key)
 
   defp field(%{} = page, key), do: Map.get(page, key)
   defp field(_no_page, _key), do: nil
@@ -145,13 +158,13 @@ defmodule ConfluencePhxMirror.Plugins do
   """
   @spec html(String.t(), map(), keyword()) :: String.t()
   def html(html, page, opts \\ []) when is_binary(html) do
-    run("html", html, page, :html, opts)
+    run("html", html, page, opts)
   end
 
   @doc "Runs the `markdown` scripts over exported Markdown, in order."
   @spec markdown(String.t(), map(), keyword()) :: String.t()
   def markdown(markdown, page, opts \\ []) when is_binary(markdown) do
-    run("markdown", markdown, page, :markdown, opts)
+    run("markdown", markdown, page, opts)
   end
 
   @doc """
@@ -163,27 +176,63 @@ defmodule ConfluencePhxMirror.Plugins do
   """
   @spec macro(String.t(), map(), map(), keyword()) :: String.t() | nil
   def macro(name, attrs, page, opts \\ []) do
-    bindings = [macro: %{"name" => name, "attrs" => attrs}, page: page]
+    bindings = bindings("macro", %{"name" => name, "attrs" => attrs}, page)
 
     Enum.reduce_while(hook("macro", opts), nil, fn script, _none ->
       case evaluate(script, bindings, opts) do
-        {:ok, html} when is_binary(html) -> {:halt, html}
+        {:ok, %Dune.Success{value: html}} when is_binary(html) -> {:halt, html}
         {:ok, _no_opinion} -> {:cont, nil}
         {:error, reason} -> {:cont, failed(script, reason)}
       end
     end)
   end
 
+  @doc """
+  Runs one draft script — a script that is not in the folder — and reports
+  everything it produced, including why it failed.
+
+  This is the difference between a run and a preview. `html/3`, `markdown/3` and
+  `macro/4` swallow a failed script on purpose: a mirror keeps drawing. A person
+  typing a script in the playground needs the opposite — the error, the printed
+  output, and the value it answered — because they are about to decide whether to
+  keep it.
+
+  The bindings are built by the same function the run uses, so a draft is tried
+  on exactly the inputs it would get in place.
+
+  Returns `{:ok, %{value: term, inspected: String.t(), stdio: String.t(), ms: integer}}`,
+  or `{:error, %{type: atom | term, message: String.t(), ms: integer}}`.
+  """
+  @spec preview(String.t(), term(), map() | nil, String.t()) :: {:ok, map()} | {:error, map()}
+  def preview(hook_name, input, page, source) do
+    script = %{plugin: "draft", hook: hook_name, path: "(draft)", source: source}
+    started = System.monotonic_time(:millisecond)
+
+    case evaluate(script, bindings(hook_name, input, page), []) do
+      {:ok, %Dune.Success{} = success} ->
+        {:ok,
+         %{
+           value: success.value,
+           inspected: success.inspected,
+           stdio: success.stdio,
+           ms: elapsed(started)
+         }}
+
+      {:error, {type, message}} ->
+        {:error, %{type: type, message: message, ms: elapsed(started)}}
+    end
+  end
+
+  defp elapsed(started), do: System.monotonic_time(:millisecond) - started
+
   # ---------------------------------------------------------------------------
   # Running
   # ---------------------------------------------------------------------------
 
-  defp run(hook_name, input, page, binding, opts) do
-    bindings = fn value -> [{binding, value}, {:page, page}] end
-
+  defp run(hook_name, input, page, opts) do
     Enum.reduce(hook(hook_name, opts), input, fn script, current ->
-      case evaluate(script, bindings.(current), opts) do
-        {:ok, value} when is_binary(value) ->
+      case evaluate(script, bindings(hook_name, current, page), opts) do
+        {:ok, %Dune.Success{value: value}} when is_binary(value) ->
           value
 
         {:ok, _no_opinion} ->
@@ -197,6 +246,12 @@ defmodule ConfluencePhxMirror.Plugins do
       end
     end)
   end
+
+  # One builder for the run and for the playground's preview, so "the inputs a
+  # script gets" is a fact about this function rather than a copy of it.
+  defp bindings("html", input, page), do: [html: input, page: page]
+  defp bindings("markdown", input, page), do: [markdown: input, page: page]
+  defp bindings("macro", input, page), do: [macro: input, page: page]
 
   defp hook(name, opts) do
     scripts =
@@ -219,7 +274,7 @@ defmodule ConfluencePhxMirror.Plugins do
       end) <> "\n" <> script.source
 
     case Dune.eval_string(source, dune_opts(opts)) do
-      %Dune.Success{value: value} -> {:ok, value}
+      %Dune.Success{} = success -> {:ok, success}
       %Dune.Failure{type: type, message: message} -> {:error, {type, message}}
     end
   rescue
@@ -230,6 +285,7 @@ defmodule ConfluencePhxMirror.Plugins do
 
   defp dune_opts(opts) do
     [
+      allowlist: ConfluencePhxMirror.Plugins.Allowlist,
       timeout: Keyword.get(opts, :timeout, @default_timeout),
       max_length: @max_length,
       max_reductions: @max_reductions,

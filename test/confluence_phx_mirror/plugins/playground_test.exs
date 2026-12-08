@@ -1,0 +1,118 @@
+defmodule ConfluencePhxMirror.Plugins.PlaygroundTest do
+  @moduledoc """
+  What a draft is tried on.
+
+  The promise the playground makes is that a draft receives *the run's own*
+  inputs, so the cases here are about where that text comes from: the page's
+  exported body for `html`, the converted Markdown for `markdown`, the macro's
+  name and parameters for `macro`. A page is built as a struct rather than
+  inserted: what the box shows depends on the page's fields, not on a database.
+  """
+
+  # Serial on purpose: the folder a deployment has loaded is the node's, and one
+  # case here loads a folder so the input is built after a script has run.
+  use ExUnit.Case, async: false
+
+  alias ConfluencePhxMirror.Mirror.Page
+  alias ConfluencePhxMirror.Plugins
+  alias ConfluencePhxMirror.Plugins.Playground
+  alias ConfluencePhxMirror.TestConfig
+
+  defp page(attrs \\ %{}) do
+    struct(
+      %Page{},
+      Map.merge(
+        %{
+          confluence_id: 131_089,
+          title: "Lay out your page",
+          body_export: "<h2>Layout</h2><p>one</p>",
+          external_url: "http://localhost:8090/pages/131089"
+        },
+        attrs
+      )
+    )
+  end
+
+  # Scripts loaded once, empty afterwards: a case that left its folder in place
+  # would be the next case's input.
+  defp load(folder) do
+    TestConfig.put(:plugins_dir, folder)
+    Plugins.load()
+
+    # `TestConfig` puts the folder back by itself; what needs undoing is the
+    # scripts it was loaded with.
+    on_exit(fn -> Plugins.load("/nonexistent/cm-plugins") end)
+  end
+
+  describe "the input a draft receives" do
+    test "the html hook gets the page's exported body, after the folder's own scripts" do
+      folder = Path.join(System.tmp_dir!(), "cm-play-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(Path.join([folder, "acme", "html"]))
+
+      File.write!(
+        Path.join([folder, "acme", "html", "01-mark.exs"]),
+        ~S|String.replace(html, "one", "one, rewritten")|
+      )
+
+      load(folder)
+
+      assert Playground.input("html", page(), nil) ==
+               "<h2>Layout</h2><p>one, rewritten</p>"
+    end
+
+    test "the markdown hook gets the Markdown the conversion produced" do
+      load("/nonexistent/cm-plugins")
+
+      converted = Playground.input("markdown", page(), nil)
+
+      assert converted =~ "## Layout"
+      assert converted =~ "one"
+      refute converted =~ "<h2>"
+    end
+
+    test "the macro hook gets the macro's own name and parameters" do
+      macro = %{"name" => "drawio", "attrs" => %{"diagram" => "flow"}}
+
+      assert Playground.input("macro", page(), macro) == macro
+    end
+
+    test "the macro hook without a macro answers empty inputs rather than crashing" do
+      assert Playground.input("macro", page(), nil) == %{"name" => "", "attrs" => %{}}
+    end
+  end
+
+  describe "a draft's outcome" do
+    setup do
+      load("/nonexistent/cm-plugins")
+      :ok
+    end
+
+    test "carries the input, the page's facts and the answer" do
+      outcome =
+        Playground.run("html", page(%{space: %{key: "DS"}}), nil, ~S|String.upcase(html)|)
+
+      assert outcome.facts["space_key"] == "DS"
+      assert outcome.facts["title"] == "Lay out your page"
+      assert outcome.input == "<h2>Layout</h2><p>one</p>"
+      assert {:ok, %{value: "<H2>LAYOUT</H2><P>ONE</P>"}} = outcome.result
+    end
+
+    test "reads as the answer itself when the answer is text" do
+      outcome = Playground.run("markdown", page(), nil, ~S|markdown <> "\nextra"|)
+
+      assert Playground.shown(outcome) =~ "extra"
+    end
+
+    test "reads as a declined drawing when a macro script has no opinion" do
+      outcome = Playground.run("macro", page(), %{"name" => "gliffy", "attrs" => %{}}, ~S|nil|)
+
+      assert Playground.shown(outcome) =~ "declined"
+    end
+
+    test "reads as the failure when the script broke" do
+      outcome = Playground.run("html", page(), nil, ~S|File.cwd!()|)
+
+      assert Playground.shown(outcome) =~ "restricted"
+    end
+  end
+end

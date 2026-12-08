@@ -219,6 +219,9 @@ defmodule ConfluencePhxMirrorWeb.Router do
       live "/spaces", SpacesLive, :index
       live "/upstream", UpstreamLive, :index
       live "/sync-log", SyncLogLive, :index
+      # The deployment's own scripts, and a place to try one on a real page
+      # before it is trusted. See `PluginsLive`.
+      live "/plugins", PluginsLive, :index
       live "/settings", SettingsLive, :index
     end
   end

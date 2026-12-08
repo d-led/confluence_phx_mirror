@@ -44,7 +44,10 @@ defmodule ConfluencePhxMirror.Export do
   """
   @spec page_markdown(Page.t(), map()) :: String.t()
   def page_markdown(%Page{} = page, ctx) do
-    ctx = Map.put(ctx, :source_url, page.external_url)
+    # The page itself goes into the context: a plugin script is told which page it
+    # is rewriting (`title`, `confluence_id`, `space_key`, `source_url`), and
+    # without this the `page` binding it was promised was empty in every export.
+    ctx = ctx |> Map.put(:source_url, page.external_url) |> Map.put(:page, page)
 
     front_matter(page) <> "\n" <> Markdown.from_html(page.body_export, ctx)
   end

@@ -124,6 +124,95 @@ defmodule ConfluencePhxMirror.PluginsTest do
     end
   end
 
+  describe "what a script may call" do
+    test "Floki is in scope, so a script rewrites markup as a tree rather than as text" do
+      scripts = [
+        script(
+          "acme",
+          "html",
+          ~S'''
+          html
+          |> Floki.parse_fragment!()
+          |> Floki.traverse_and_update(fn
+            {"a", attrs, kids} -> {"a", [{"rel", "noopener"} | attrs], kids}
+            other -> other
+          end)
+          |> Floki.raw_html()
+          '''
+        )
+      ]
+
+      assert Plugins.html(~s(<p><a href="/x">x</a></p>), nil, scripts: scripts) ==
+               ~s(<p><a rel="noopener" href="/x">x</a></p>)
+    end
+
+    test "a script can find a node and read what is in it" do
+      scripts = [
+        script(
+          "acme",
+          "html",
+          ~S{html <> "|table=" <> (html |> Floki.parse_fragment!() |> Floki.find("table") |> length() |> Integer.to_string())}
+        )
+      ]
+
+      assert Plugins.html("<table></table>", nil, scripts: scripts) ==
+               "<table></table>|table=1"
+    end
+
+    test "escaping is available for markup a script builds" do
+      scripts = [
+        script(
+          "acme",
+          "html",
+          ~S{"<span>" <> Phoenix.HTML.safe_to_string(Phoenix.HTML.html_escape("<b>")) <> "</span>"}
+        )
+      ]
+
+      assert Plugins.html("", nil, scripts: scripts) == "<span>&lt;b&gt;</span>"
+    end
+
+    test "the file system is still out of reach" do
+      scripts = [script("nosy", "html", ~S|File.read!("/etc/passwd")|)]
+
+      assert Plugins.html("keep me", nil, scripts: scripts) == "keep me"
+    end
+  end
+
+  describe "trying a draft script" do
+    test "answers the value it produced, the time it took, and the input it was given" do
+      assert {:ok, %{value: result, ms: ms, stdio: ""}} =
+               Plugins.preview("html", "a b", nil, ~S|String.replace(html, " ", "-")|)
+
+      assert result == "a-b"
+      assert is_integer(ms)
+    end
+
+    test "reports the failure a run would swallow" do
+      assert {:error, %{message: message, type: type}} =
+               Plugins.preview("html", "keep me", nil, ~S|File.cwd!()|)
+
+      assert is_binary(message)
+      assert type != nil
+    end
+
+    test "reports what the script printed" do
+      assert {:ok, %{stdio: stdio, value: nil}} =
+               Plugins.preview("html", "x", nil, ~S|IO.puts("half way"); nil|)
+
+      assert stdio =~ "half way"
+    end
+
+    test "a macro draft answers nil when it declines" do
+      source = ~S|if macro["name"] == "drawio", do: "<p>drawn</p>"|
+
+      assert {:ok, %{value: "<p>drawn</p>"}} =
+               Plugins.preview("macro", %{"name" => "drawio", "attrs" => %{}}, nil, source)
+
+      assert {:ok, %{value: nil}} =
+               Plugins.preview("macro", %{"name" => "gliffy", "attrs" => %{}}, nil, source)
+    end
+  end
+
   describe "a page exported with a script" do
     setup do
       dir = Path.join(System.tmp_dir!(), "cm-plugins-#{System.unique_integer([:positive])}")
