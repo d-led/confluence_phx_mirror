@@ -341,6 +341,14 @@ if export_tmp_dir = System.get_env("CM_EXPORT_TMP_DIR") do
   config :confluence_phx_mirror, export_tmp_dir: export_tmp_dir
 end
 
+# Where a deployment keeps the scripts that rewrite what a page becomes — its
+# own HTML-to-Markdown rules and its own drawings for macros. Unset means
+# `plugins` beside the application, and a folder that holds nothing is the
+# normal case: the mirror does not need any. See `ConfluencePhxMirror.Plugins`.
+if plugins_dir = System.get_env("CM_PLUGINS_DIR") do
+  config :confluence_phx_mirror, plugins_dir: plugins_dir
+end
+
 # How long a deleted space or page waits in the trash before the nightly purge
 # removes its rows and its attachment files. `0` keeps the trash: nothing is
 # purged until somebody empties it by hand.

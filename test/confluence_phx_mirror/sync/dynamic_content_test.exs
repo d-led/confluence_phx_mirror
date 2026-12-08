@@ -6,6 +6,7 @@ defmodule ConfluencePhxMirror.Sync.DynamicContentTest do
   alias ConfluencePhxMirror.Demo
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Sync.DynamicContent
+  alias ConfluencePhxMirror.TestConfig
 
   setup do
     demo_snapshot!()
@@ -122,6 +123,70 @@ defmodule ConfluencePhxMirror.Sync.DynamicContentTest do
     html = expand("<p>Plain <strong>content</strong>.</p>", host)
 
     assert html == "<p>Plain <strong>content</strong>.</p>"
+  end
+
+  describe "a deployment's own drawing" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "cm-plugins-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(Path.join([dir, "acme", "macro"]))
+
+      # One macro the mirror has never heard of, and one it draws itself — a
+      # deployment that prefers its own table of contents. The script's last
+      # value is its answer, so one `case` over the name is the shape that says
+      # "this macro, or nothing".
+      File.write!(
+        Path.join([dir, "acme", "macro", "own.exs"]),
+        ~S"""
+        case macro["name"] do
+          "drawio" -> ~s(<figure class="drawio">#{macro["attrs"]["diagram"]}</figure>)
+          "toc" -> ~s(<nav class="ours">contents</nav>)
+          _another -> nil
+        end
+        """
+      )
+
+      TestConfig.put(:plugins_dir, dir)
+      ConfluencePhxMirror.Plugins.load()
+
+      on_exit(fn ->
+        ConfluencePhxMirror.Plugins.load("/nonexistent/cm-plugins")
+        File.rm_rf!(dir)
+      end)
+
+      :ok
+    end
+
+    test "draws a macro the mirror does not know", %{host: host} do
+      html =
+        expand(
+          ~s(<div class="mirror-macro" data-macro="drawio" data-diagram="flow"></div>),
+          host
+        )
+
+      assert html =~ ~s(<figure class="drawio">flow</figure>)
+      refute html =~ "not supported by the mirror"
+    end
+
+    test "draws a macro the mirror knows, its own way", %{host: host} do
+      html =
+        expand(
+          ~s(<h2 id="first">First</h2><div class="mirror-macro" data-macro="toc"></div>),
+          host
+        )
+
+      assert html =~ ~s(<nav class="ours">contents</nav>)
+      refute html =~ ~s(href="#first")
+    end
+
+    test "leaves every other macro to the mirror", %{host: host} do
+      html =
+        expand(
+          ~s(<div class="mirror-macro" data-macro="content-by-user"></div>),
+          host
+        )
+
+      assert html =~ "not supported by the mirror"
+    end
   end
 
   describe "toc" do

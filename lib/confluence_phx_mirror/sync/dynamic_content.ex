@@ -26,6 +26,7 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent do
   changes, without a dependency graph or recursion.
   """
 
+  alias ConfluencePhxMirror.Plugins
   alias ConfluencePhxMirror.Sync.DynamicContent.{Context, Nodes, Registry, Source}
 
   @doc """
@@ -95,18 +96,33 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent do
   defp resolve(node, _context), do: node
 
   defp contents(attrs, context) do
-    case Registry.fetch(attr(attrs, "data-macro")) do
-      {:ok, renderer} ->
-        renderer.render(parameters(attrs), context)
+    name = attr(attrs, "data-macro")
+    parameters = parameters(attrs)
 
-      :error ->
-        [
-          Nodes.notice(
-            "Dynamic macro #{inspect(attr(attrs, "data-macro"))} is not supported by the mirror."
-          )
-        ]
+    # A deployment's own drawing comes first: a plugin written for `drawio` is
+    # an operator saying they know better than the notice the mirror would draw,
+    # and one written for a macro the mirror already draws is them saying so
+    # about that too.
+    case Plugins.macro(name, parameters, Plugins.page_facts(Map.get(context, :page))) do
+      html when is_binary(html) ->
+        html |> Floki.parse_fragment!()
+
+      _no_plugin ->
+        drawn_by_mirror(name, parameters, context)
     end
   end
+
+  defp drawn_by_mirror(name, parameters, context) do
+    case Registry.fetch(name) do
+      {:ok, renderer} ->
+        renderer.render(parameters, context)
+
+      :error ->
+        [Nodes.notice("Dynamic macro #{inspect(name)} is not supported by the mirror.")]
+    end
+  end
+
+  # What a plugin is told about the page the macro sits on.
 
   # `data-labels` is what a renderer calls `labels`: a macro never parses HTML.
   defp parameters(attrs) do

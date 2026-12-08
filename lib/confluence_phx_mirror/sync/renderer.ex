@@ -20,6 +20,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   """
 
   alias ConfluencePhxMirror.Mirror.URLs
+  alias ConfluencePhxMirror.Plugins
   alias ConfluencePhxMirror.Publishing
   alias ConfluencePhxMirror.Sync.{Adf, Embeds, Emoticons, MacroPlaceholder, VendorMacros}
   alias ConfluencePhxMirror.Sync.DynamicContent.Marker
@@ -310,6 +311,12 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   # the time a macro is drawn that pass has already run.
   @raw_html_macros ~w(html)
 
+  # Confluence Cloud writes `<ac:structured-macro>`; a Data Center install writes
+  # `<ac:macro>` for the very same declaration (its storage kept the short name
+  # when the editor moved on). Read as one thing here, or a DC body's macros have
+  # no parameters and never become markers.
+  @macro_tags ~w(ac:structured-macro ac:macro)
+
   defp expand_raw_html(nodes, context) do
     {expanded, _unused} = splice_raw_html(nodes, raw_html_bodies(context))
     expanded
@@ -328,12 +335,12 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
 
   defp splice_raw_html(nodes, bodies), do: Enum.flat_map_reduce(nodes, bodies, &splice_node/2)
 
-  defp splice_node({"ac:structured-macro", attrs, children}, bodies) do
+  defp splice_node({tag, attrs, children}, bodies) when tag in @macro_tags do
     if raw_html_macro?(attribute(attrs, "ac:name")) do
       drawn_body(bodies, children)
     else
       {children, rest} = splice_raw_html(children, bodies)
-      {[{"ac:structured-macro", attrs, children}], rest}
+      {[{tag, attrs, children}], rest}
     end
   end
 
@@ -368,7 +375,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
     |> Enum.join()
   end
 
-  defp raw_html?({"ac:structured-macro", attrs, _children}),
+  defp raw_html?({tag, attrs, _children}) when tag in @macro_tags,
     do: raw_html_macro?(attribute(attrs, "ac:name"))
 
   defp raw_html?(_element), do: false
@@ -452,7 +459,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
 
   defp declared_macros(_context), do: nil
 
-  defp declared_name({"ac:structured-macro", attrs, _children}) do
+  defp declared_name({tag, attrs, _children}) when tag in @macro_tags do
     case attribute(attrs, "ac:name") do
       name when is_binary(name) -> [name |> String.trim() |> String.downcase()]
       _no_name -> []
@@ -502,7 +509,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
 
   defp declared_panels(_context), do: []
 
-  defp declared_panel?({"ac:structured-macro", attrs, _children}) do
+  defp declared_panel?({tag, attrs, _children}) when tag in @macro_tags do
     case attribute(attrs, "ac:name") do
       name when is_binary(name) -> String.downcase(String.trim(name)) == "panel"
       _no_name -> false
@@ -734,16 +741,18 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
             {[marker], declarations}
 
           :error ->
-            {MacroPlaceholder.widget(name,
-               label: label(name),
-               url: external_url(context),
-               content: MacroPlaceholder.source(declaration.text)
-             ), declarations}
+            {plugin_drawing(name, declaration.parameters, context) ||
+               MacroPlaceholder.widget(name,
+                 label: label(name),
+                 url: external_url(context),
+                 content: MacroPlaceholder.source(declaration.text)
+               ), declarations}
         end
     end
   end
 
-  defp replace_node({"ac:structured-macro", attrs, children} = node, declarations, context) do
+  defp replace_node({tag, attrs, children} = node, declarations, context)
+       when tag in @macro_tags do
     # Children first: a macro may wrap other macros (a tab holding a panel), and
     # the wrapping macro is drawn from children that are already mirror-ready —
     # which is what the bottom-up traversal this replaced gave it.
@@ -820,7 +829,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
 
   defp declarations_by_name(_context), do: %{}
 
-  defp declaration({"ac:structured-macro", attrs, children}) do
+  defp declaration({tag, attrs, children}) when tag in @macro_tags do
     case attribute(attrs, "ac:name") do
       name when is_binary(name) ->
         [
@@ -888,16 +897,33 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   # goes inside the box, with the note after it, rather than being replaced by
   # the note.
   defp unresolved(name, parameters, body, text, context) do
-    case Marker.build(name, parameters) do
-      {:ok, marker} ->
-        marker
+    # A macro the mirror cannot draw is exactly the one a deployment has written
+    # a script for, so the script is asked before the placeholder that says so.
+    # `DynamicContent` asks again where a marker is expanded, which is how a
+    # script also wins over a macro the mirror *can* draw.
+    with nil <- plugin_drawing(name, parameters, context) do
+      case Marker.build(name, parameters) do
+        {:ok, marker} ->
+          marker
 
-      :error ->
-        MacroPlaceholder.widget(name,
-          label: label(name),
-          url: external_url(context),
-          content: body ++ MacroPlaceholder.source(text)
-        )
+        :error ->
+          MacroPlaceholder.widget(name,
+            label: label(name),
+            url: external_url(context),
+            content: body ++ MacroPlaceholder.source(text)
+          )
+      end
+    end
+  end
+
+  # What a deployment's scripts draw for this macro, as nodes, or `nil` when none
+  # of them names it. Both places that would otherwise draw a notice call this —
+  # an `export_view` body carries an unknown macro as a picture of one, and a
+  # storage body carries it as the macro itself.
+  defp plugin_drawing(name, parameters, context) do
+    case Plugins.macro(name, Map.new(parameters), Plugins.page_facts(context[:page])) do
+      html when is_binary(html) -> Floki.parse_fragment!(html)
+      _no_plugin -> nil
     end
   end
 

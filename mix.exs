@@ -187,6 +187,12 @@ defmodule ConfluencePhxMirror.MixProject do
       {:argon2_elixir, "~> 5.0", only: [:dev, :test, :prod]},
       {:req, "~> 0.5"},
       {:floki, "~> 0.38"},
+      # Operator-supplied scripts: a page's HTML and Markdown may be rewritten,
+      # and a macro the mirror cannot draw may be drawn by the deployment's own
+      # code. The scripts are Elixir, evaluated with an allowlist, a timeout, a
+      # reduction budget and no file, environment or network access — see
+      # `ConfluencePhxMirror.Plugins`.
+      {:dune, "~> 0.3"},
       # Converted page bodies, for the MCP server and its repeated reads of one
       # page. Entries are keyed by content, so a sync that changes a body
       # simply misses rather than needs invalidating.

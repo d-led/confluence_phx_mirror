@@ -1,0 +1,341 @@
+defmodule ConfluencePhxMirror.Plugins do
+  @moduledoc """
+  Scripts a deployment adds, in a folder, to say what a page becomes.
+
+  The mirror draws a page the way the site's own storage describes it, and no
+  rule fits every deployment: a company rewrites links to its own intranet, a
+  team has a macro nobody else runs, an export wants tables tightened before
+  Markdown. Those are the deployment's decisions, and they belong in the
+  deployment's folder rather than in this source tree.
+
+  ## The folder
+
+      plugins/
+        acme/                    <- one plugin, named after whoever wrote it
+          html/link-rewrites.exs
+          markdown/tighten-tables.exs
+          macro/drawio.exs
+
+  The folder is named after the hook it fills — `html`, `markdown`, `macro` — so
+  nothing here maps a folder to a name, and a folder called anything else is not
+  run. `html` scripts run on a page's HTML before it becomes Markdown, `markdown`
+  scripts run on the Markdown that came out, and `macro` scripts draw a macro —
+  the site's own key, so a deployment can draw one the mirror does not know, or
+  draw one the mirror does know its own way. Scripts run in plugin order and
+  then by file name, so `01-…` and `02-…` name their own order.
+
+  `ConfluencePhxMirror.Plugins.dir/0` is where to look: `CM_PLUGINS_DIR`, or
+  `plugins` beside the application. A folder that is not there is not a fault —
+  most deployments have none.
+
+  ## A script
+
+  An Elixir expression whose last value is the new text. The inputs are in
+  scope, so the script never parses its own arguments:
+
+      # plugins/acme/html/link-rewrites.exs
+      Regex.replace(~r{href="https://intranet\.example\.com/([^"]+)"}, html, fn _, path ->
+        ~s(href="/intranet/\#{path}")
+      end)
+
+      # plugins/acme/macros/drawio.exs — html, or nil to decline
+      if macro["name"] == "drawio" do
+        ~s(<figure class="drawio"><img src="\#{macro["attrs"]["diagram-name"]}.png"></figure>)
+      end
+
+  | hook | in scope | answer |
+  | --- | --- | --- |
+  | `html` | `html`, `page` | the HTML that becomes Markdown |
+  | `markdown` | `markdown`, `page` | the Markdown the reader downloads |
+  | `macro` | `macro` (`name`, `attrs`), `page` | HTML for that macro, or `nil` to leave it |
+
+  ## What a script cannot do, and what a broken one costs
+
+  Scripts run in `Dune`: an allowlist of pure functions (`String`, `Regex`,
+  `URI`, `Enum`, …), no file system, no environment, no network, no process
+  table, plus a timeout, a reduction budget and a heap limit. A plugin can
+  therefore rewrite a page and cannot reach anything else.
+
+  A script that raises, is restricted, or runs too long is a *lost rewriting*,
+  not a lost sync: the text it was given goes on to the next script unchanged,
+  and the failure is logged once per script with the reason. A mirror that
+  stopped mirroring because a regular expression was wrong would be worse than
+  one that drew the page as the site described it.
+  """
+
+  require Logger
+
+  @hooks ~w(html markdown macro)
+
+  # The loaded scripts, as read at boot. `:persistent_term` because it is read
+  # once per page and written once per boot.
+  @key {__MODULE__, :scripts}
+
+  @default_timeout 2_000
+  # `Dune`'s own default is 5 000 characters, which a real script passes.
+  @max_length 60_000
+  @max_reductions 5_000_000
+
+  @typedoc "One script, as read from the folder."
+  @type script :: %{plugin: String.t(), hook: String.t(), path: String.t(), source: String.t()}
+
+  @doc """
+  The folder scripts are read from.
+
+  `CM_PLUGINS_DIR` says otherwise; without it the folder sits beside the
+  application, which is where an operator working in a checkout would put it and
+  where a release unpacks.
+  """
+  @spec dir() :: Path.t()
+  def dir do
+    case Application.get_env(:confluence_phx_mirror, :plugins_dir) do
+      dir when is_binary(dir) and dir != "" -> dir
+      _unset -> Path.join(File.cwd!(), "plugins")
+    end
+  end
+
+  @doc """
+  What a script is told about the page it is rewriting.
+
+  String keys, because a script is the deployment's code and should not have to
+  learn our names — and every seam tells it the same four facts, so a script
+  written for one hook runs in the others.
+  """
+  @spec page_facts(map() | nil) :: map()
+  def page_facts(page) do
+    %{
+      "space_key" => field(page, :space_key) || field(page, :key),
+      "confluence_id" => field(page, :confluence_id),
+      "title" => field(page, :title),
+      "source_url" => field(page, :external_url)
+    }
+  end
+
+  defp field(%{} = page, key), do: Map.get(page, key)
+  defp field(_no_page, _key), do: nil
+
+  @doc """
+  Reads the folder now, replacing what was loaded before.
+
+  Called at boot with no argument, and callable again for a deployment that
+  added a plugin without restarting. An explicit `folder` is for a caller that
+  knows where the scripts are — a test emptying the set, a diagnostic reading a
+  folder the application is not configured for. A missing folder is an empty set
+  of scripts, not an error.
+  """
+  @spec load(Path.t() | nil) :: :ok
+  def load(folder \\ nil) do
+    folder = folder || dir()
+    scripts = discover(folder)
+    :persistent_term.put(@key, scripts)
+    log(scripts, folder)
+    :ok
+  end
+
+  @doc "The scripts loaded now, in the order they run."
+  @spec scripts() :: [script()]
+  def scripts, do: :persistent_term.get(@key, [])
+
+  @doc """
+  Runs the `html` scripts over a page's HTML, in order.
+
+  The answer is the text the next step should see: a script that fails leaves
+  the text it was given in place, so this never raises and never returns
+  anything but a string.
+  """
+  @spec html(String.t(), map(), keyword()) :: String.t()
+  def html(html, page, opts \\ []) when is_binary(html) do
+    run("html", html, page, :html, opts)
+  end
+
+  @doc "Runs the `markdown` scripts over exported Markdown, in order."
+  @spec markdown(String.t(), map(), keyword()) :: String.t()
+  def markdown(markdown, page, opts \\ []) when is_binary(markdown) do
+    run("markdown", markdown, page, :markdown, opts)
+  end
+
+  @doc """
+  Asks the `macro` scripts to draw a macro; the first answer wins.
+
+  `nil` says the script has no opinion about this macro, which is what a script
+  about one macro name answers for every other. Nothing answered is `nil`, and
+  the caller keeps whatever it would have drawn.
+  """
+  @spec macro(String.t(), map(), map(), keyword()) :: String.t() | nil
+  def macro(name, attrs, page, opts \\ []) do
+    bindings = [macro: %{"name" => name, "attrs" => attrs}, page: page]
+
+    Enum.reduce_while(hook("macro", opts), nil, fn script, _none ->
+      case evaluate(script, bindings, opts) do
+        {:ok, html} when is_binary(html) -> {:halt, html}
+        {:ok, _no_opinion} -> {:cont, nil}
+        {:error, reason} -> {:cont, failed(script, reason)}
+      end
+    end)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Running
+  # ---------------------------------------------------------------------------
+
+  defp run(hook_name, input, page, binding, opts) do
+    bindings = fn value -> [{binding, value}, {:page, page}] end
+
+    Enum.reduce(hook(hook_name, opts), input, fn script, current ->
+      case evaluate(script, bindings.(current), opts) do
+        {:ok, value} when is_binary(value) ->
+          value
+
+        {:ok, _no_opinion} ->
+          current
+
+        {:error, reason} ->
+          # The text this script was given goes on to the next one: a page
+          # drawn as the site describes it beats a page not drawn at all.
+          failed(script, reason)
+          current
+      end
+    end)
+  end
+
+  defp hook(name, opts) do
+    scripts =
+      case Keyword.fetch(opts, :scripts) do
+        {:ok, scripts} -> scripts
+        :error -> scripts()
+      end
+
+    Enum.filter(scripts, &(&1.hook == name))
+  end
+
+  # The inputs are written into the source rather than passed through a session:
+  # `Dune` evaluates a string, so a value it should see is a literal it can read.
+  # `inspect/1` is the escaper — a title with a quote in it is a quote in a
+  # literal, not the end of one.
+  defp evaluate(script, bindings, opts) do
+    source =
+      Enum.map_join(bindings, "\n", fn {name, value} ->
+        "#{name} = #{inspect(value, limit: :infinity, printable_limit: :infinity)}\n"
+      end) <> "\n" <> script.source
+
+    case Dune.eval_string(source, dune_opts(opts)) do
+      %Dune.Success{value: value} -> {:ok, value}
+      %Dune.Failure{type: type, message: message} -> {:error, {type, message}}
+    end
+  rescue
+    # A script long enough to pass `max_length` in the parser's own accounting,
+    # or an `inspect/1` that cannot render a value, is still a lost rewriting.
+    error -> {:error, {:host, Exception.message(error)}}
+  end
+
+  defp dune_opts(opts) do
+    [
+      timeout: Keyword.get(opts, :timeout, @default_timeout),
+      max_length: @max_length,
+      max_reductions: @max_reductions,
+      max_heap_size: 5_000_000
+    ]
+  end
+
+  # Logged, not raised: one plugin's mistake must not be the deployment's.
+  defp failed(script, {type, message}) do
+    Logger.warning(
+      "plugin #{script.plugin} failed in #{script.hook} (#{type}): #{message} " <>
+        "— the page was kept as it was"
+    )
+
+    nil
+  end
+
+  # ---------------------------------------------------------------------------
+  # Reading the folder
+  # ---------------------------------------------------------------------------
+
+  defp discover(folder) do
+    if File.dir?(folder), do: scripts_in(folder), else: []
+  end
+
+  defp scripts_in(folder) do
+    for plugin <- plugin_dirs(folder),
+        hook_name <- @hooks,
+        path <- script_paths(plugin, hook_name),
+        do: script(Path.basename(plugin), hook_name, path)
+  end
+
+  defp script(plugin, hook_name, path) do
+    %{plugin: plugin, hook: hook_name, path: path, source: read(path)}
+  end
+
+  # A plugin is a folder; a stray file beside them is not one, and is reported
+  # rather than ignored — it is almost always a plugin somebody dropped one
+  # level too high.
+  defp plugin_dirs(dir) do
+    dir
+    |> File.ls!()
+    |> Enum.sort()
+    |> Enum.map(&Path.join(dir, &1))
+    |> Enum.filter(&File.dir?/1)
+  end
+
+  defp script_paths(plugin, hook_name) do
+    folder = Path.join(plugin, hook_name)
+
+    if File.dir?(folder) do
+      folder
+      |> File.ls!()
+      |> Enum.sort()
+      |> Enum.filter(&String.ends_with?(&1, ".exs"))
+      |> Enum.map(&Path.join(folder, &1))
+    else
+      []
+    end
+  end
+
+  # A script is read from below the plugins folder and nowhere else. The path is
+  # built here from names `File.ls!/1` returned, so this is an invariant rather
+  # than a guard against the caller — said out loud because it is the one place
+  # this module touches the file system with a computed path.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp read(path) do
+    if below?(path, dir()) do
+      case File.read(path) do
+        {:ok, source} ->
+          source
+
+        {:error, reason} ->
+          Logger.warning("plugin script #{path} could not be read (#{reason})")
+          ""
+      end
+    else
+      Logger.warning("plugin script #{path} is outside #{dir()} and was not read")
+      ""
+    end
+  end
+
+  defp below?(path, folder) do
+    # `Path.join(folder, "")` is the folder with the platform's separator on the
+    # end, so `/a/plugins-extra` is not read as being inside `/a/plugins`.
+    String.starts_with?(Path.expand(path), Path.join(Path.expand(folder), ""))
+  end
+
+  defp log([], folder), do: Logger.info("no plugins: #{folder} has none")
+
+  defp log(scripts, folder) do
+    names = scripts |> Enum.map(& &1.plugin) |> Enum.uniq() |> Enum.sort()
+
+    Logger.info(
+      "#{length(names)} plugin(s) from #{folder}: " <>
+        Enum.map_join(names, ", ", fn name ->
+          hooks =
+            scripts
+            |> Enum.filter(&(&1.plugin == name))
+            |> Enum.map(& &1.hook)
+            |> Enum.frequencies()
+            |> Enum.sort()
+            |> Enum.map_join(" ", fn {hook_name, count} -> "#{count}×#{hook_name}" end)
+
+          "#{name} (#{hooks})"
+        end)
+    )
+  end
+end

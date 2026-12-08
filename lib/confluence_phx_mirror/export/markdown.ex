@@ -16,6 +16,7 @@ defmodule ConfluencePhxMirror.Export.Markdown do
   """
 
   alias ConfluencePhxMirror.Export.Fragment
+  alias ConfluencePhxMirror.Plugins
 
   @doc "Converts an HTML fragment to Markdown."
   @spec from_html(String.t() | nil, map()) :: String.t()
@@ -25,12 +26,21 @@ defmodule ConfluencePhxMirror.Export.Markdown do
   def from_html("", _ctx), do: ""
 
   def from_html(html, ctx) when is_binary(html) do
+    page = Plugins.page_facts(Map.get(ctx, :page))
+
     html
+    |> Plugins.html(page)
     |> Floki.parse_fragment!()
     |> blocks(ctx)
     |> String.trim()
     |> Kernel.<>("\n")
+    |> Plugins.markdown(page)
   end
+
+  # What a plugin is told about the page it is rewriting: the facts an export
+  # has in hand, under string keys so a script reads them without learning our
+  # names. A caller converting a body it holds alone (the MCP server) has no
+  # page, and a script that does not need one never looks.
 
   # ---------------------------------------------------------------------------
   # Blocks

@@ -14,6 +14,11 @@ defmodule ConfluencePhxMirror.Application do
     # default theme to everyone.
     ConfluencePhxMirrorWeb.Skins.validate!()
 
+    # The deployment's own scripts, read once: what a page becomes is a rule of
+    # the installation, and a folder read per page would be a folder read a
+    # million times. A missing folder is the normal case.
+    ConfluencePhxMirror.Plugins.load()
+
     children = [
       ConfluencePhxMirror.Repo,
       ConfluencePhxMirror.Mirror.Counters,

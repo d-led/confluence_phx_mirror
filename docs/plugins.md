@@ -1,0 +1,117 @@
+# Plugins: the deployment's own rules
+
+The mirror draws a page the way Confluence's own storage describes it, and no
+single rule fits every installation. One company rewrites links to its intranet,
+a team runs a macro nobody else has, an export wants em dashes turned into two
+hyphens. Those are decisions of the *installation*, so they live in a folder
+beside it rather than in this source tree.
+
+A plugin is a folder of Elixir scripts. They are read once at boot, run in order,
+and cannot reach the file system, the environment, the network or another
+process: the host evaluates them in [`Dune`](https://hex.pm/packages/dune), which
+applies an allowlist of pure functions (`String`, `Regex`, `URI`, `Enum`, `Map`,
+…), a timeout, a reduction budget and a heap limit.
+
+## Where the folder is
+
+| setting | meaning |
+| --- | --- |
+| `CM_PLUGINS_DIR` | the folder to read |
+| unset | `plugins/` beside the application |
+
+A folder that does not exist is not an error — most deployments have none. The
+log at boot says what was loaded:
+
+```
+2 plugin(s) from /app/plugins: acme (2×html 1×macro), intranet (1×markdown)
+```
+
+## The shape
+
+```
+plugins/
+  acme/                     a plugin, named after whoever wrote it
+    html/link-rewrites.exs
+    markdown/tighten-tables.exs
+    macro/drawio.exs
+```
+
+The folder inside a plugin is named after the hook it fills, so nothing maps a
+folder to a name: `html`, `markdown` or `macro`, and anything else is not run.
+Scripts run in plugin order and then by file name, so `01-` and `02-` name their
+own order.
+
+## The three hooks
+
+A script is an Elixir *expression*: its inputs are already in scope, and its last
+value is the answer.
+
+| hook | in scope | answer |
+| --- | --- | --- |
+| `html` | `html`, `page` | the HTML that becomes Markdown |
+| `markdown` | `markdown`, `page` | the Markdown the reader downloads |
+| `macro` | `macro` (`name`, `attrs`), `page` | HTML for that macro, or `nil` to leave it |
+
+`page` is a map with `space_key`, `confluence_id`, `title` and — for an export —
+`source_url`. The `html` hook is where links and markup are rewritten **before**
+conversion, which is what most rules need.
+
+### Rewriting links before Markdown
+
+```elixir
+# plugins/acme/html/link-rewrites.exs
+Regex.replace(~r{href="https://intranet\.example\.com/([^"]+)"}, html, fn _, path ->
+  ~s(href="/intranet/#{path}")
+end)
+```
+
+### Drawing a macro
+
+The name is Confluence's own `ac:name`, so the same script answers for a macro
+the mirror has never heard of and for one it draws itself:
+
+```elixir
+# plugins/acme/macro/drawio.exs
+case macro["name"] do
+  "drawio" -> ~s(<figure class="drawio"><img src="/drawio/#{macro["attrs"]["diagram-name"]}.png"></figure>)
+  "toc" -> ~s(<nav class="ours"><!-- a table of contents of the deployment's own --></nav>)
+  _another -> nil
+end
+```
+
+`nil` means "no opinion", which is what a script about one macro name answers for
+every other one. A deployment's answer comes **before** the mirror's own
+renderer, so writing a script for `toc` is how an installation prefers its own
+table of contents.
+
+### Touching the Markdown
+
+```elixir
+# plugins/acme/markdown/em-dashes.exs
+String.replace(markdown, "—", "--")
+```
+
+## What a broken script costs
+
+A script that raises, calls a restricted function, or runs longer than its budget
+is a *lost rewriting*, never a lost sync: the text it was given goes on to the
+next script unchanged, and the reason is logged once.
+
+```
+plugin acme failed in html (restricted): ** (DuneRestrictedError) function File.cwd!/0 is restricted — the page was kept as it was
+```
+
+A mirror that stopped mirroring because one regular expression was wrong would be
+worse than one that drew the page as the site described it.
+
+## Trying a plugin without restarting
+
+`mix confluence.plugins` lists what is loaded and re-reads the folder:
+
+```sh
+mix confluence.plugins            # what is loaded now
+mix confluence.plugins --reload   # re-read CM_PLUGINS_DIR and say what changed
+```
+
+A script's effect on one page can be seen without a sync — the export (`.md` and
+`.zip`) runs the `html` and `markdown` hooks each time it is downloaded.
