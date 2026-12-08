@@ -36,6 +36,7 @@ defmodule ConfluencePhxMirrorWeb.ConnCase do
 
   setup tags do
     ConfluencePhxMirror.DataCase.setup_sandbox(tags)
+    ConfluencePhxMirror.DataCase.empty_plugins()
     {:ok, conn: Phoenix.ConnTest.build_conn()}
   end
 

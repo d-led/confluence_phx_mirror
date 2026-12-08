@@ -31,6 +31,23 @@ defmodule ConfluencePhxMirror.DataCase do
 
   setup tags do
     ConfluencePhxMirror.DataCase.setup_sandbox(tags)
+    empty_plugins()
+    :ok
+  end
+
+  @doc """
+  Starts a case from a node with no plugin scripts loaded.
+
+  The loaded set is the node's, not a test's: a file that loads a folder and
+  forgets to put it back rewrites another file's Markdown, and the failure lands
+  a minute later in a test that never touched plugins. It happened in CI — a
+  page's body came back upper-cased in `Mcp.MarkdownTest` because a script from
+  another file was still loaded — and a suite that depends on every file
+  cleaning up after itself is a suite that fails on a seed nobody tried.
+  """
+  @spec empty_plugins() :: :ok
+  def empty_plugins do
+    ConfluencePhxMirror.Plugins.load("/nonexistent/cm-plugins")
     :ok
   end
 

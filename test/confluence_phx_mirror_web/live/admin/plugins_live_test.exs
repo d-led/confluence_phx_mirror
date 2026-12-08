@@ -222,6 +222,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     view |> element("#generate-stubs") |> render_click()
 
     assert render(view) =~ "example script(s) under"
+
+    # The press re-reads the folder, so the stubs it wrote are the scripts loaded
+    # now — and the loaded set is the node's, not this file's.
+    on_exit(fn -> Plugins.load("/nonexistent/cm-plugins") end)
   end
 
   test "the help panel finds a function by name", %{conn: conn} do
