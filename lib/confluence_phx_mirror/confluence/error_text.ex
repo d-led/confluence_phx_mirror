@@ -1,0 +1,108 @@
+defmodule ConfluencePhxMirror.Confluence.ErrorText do
+  @moduledoc """
+  What a failure from the site says to a person.
+
+  The clients answer with terms — `{:unauthorized, "<!DOCTYPE html>…"}`,
+  `:not_found`, a `%Req.TransportError{reason: :timeout}` — and those are right
+  for code. On a screen they are the opposite of help: a window that printed
+  `{:unauthorized, …}` told somebody their token had expired and then buried it
+  in an HTML body, and a run's row reading `:timeout` says nothing about what to
+  do next.
+
+  So the sentences live here, once: the desktop's screens translate through this
+  module (`Desktop.Web.Page.describe_error/1`), and so does the error a run
+  records (`Sync`), so the sentence a person reads after a failed sync is the one
+  they would have read on the screen that prevents it.
+
+  Each sentence names the failure **and the one thing that fixes it**. A message
+  that stops at the fact is a message a person has to research.
+  """
+
+  @transport [:timeout, :econnrefused, :nxdomain, :closed, :not_connected]
+
+  @doc """
+  The failure, in words, with what a person can do about it.
+
+  A string is already words and is returned unchanged; an exception is its own
+  message. Anything unrecognised keeps its term in brackets, so a screen says
+  "the site could not be read (…)" rather than only "(…)".
+  """
+  @spec describe(term()) :: String.t()
+  def describe(nil), do: "the site did not answer"
+
+  # The token: the one failure a person repairs in a minute, and the one this
+  # used to spell as a tuple with an HTML body in it.
+  def describe({:unauthorized, _detail}) do
+    "the site refused the token (HTTP 401 Unauthorized). " <>
+      "A Confluence API token expires and can be revoked — open the connection and paste a new one."
+  end
+
+  # 403 is both "wrong token" and "right token, no permission", so the sentence
+  # names both; a person who deliberately reads a space they were not given must
+  # not be told their token is wrong.
+  def describe({:forbidden, _detail}) do
+    "the site took the token but would not let it read this (HTTP 403 Forbidden). " <>
+      "The account needs permission on the site — and an Atlassian API token must belong to that account."
+  end
+
+  # Reachable and answering, so the address is nearly right: this is the shape of
+  # the wrong edition, which is the mistake the form can prevent and does not.
+  def describe(:not_found) do
+    "the site answered 404 Not Found. It is reachable, so the address or the edition is wrong: " <>
+      "a Cloud site is read under /wiki, a Data Center install on its own address."
+  end
+
+  def describe({:http, status, _detail}) when is_integer(status) do
+    "the site answered HTTP #{status} (#{reason_phrase(status)}). " <> advice(status)
+  end
+
+  # A run records `{:exit, reason}` for a page that died rather than answered and
+  # `{:error, reason}` for one that refused; the reason is the news.
+  def describe({tag, reason}) when tag in [:error, :exit], do: describe(reason)
+
+  # The machine's side of the conversation. These say where to look, because a
+  # timeout and an empty address are different problems.
+  def describe(%Req.TransportError{reason: reason}), do: transport(reason)
+  def describe(%Mint.TransportError{reason: reason}), do: transport(reason)
+  def describe(reason) when reason in @transport, do: transport(reason)
+
+  def describe(%{__exception__: true} = error), do: Exception.message(error)
+
+  def describe(reason) when is_binary(reason), do: reason
+  def describe(reason), do: "the site could not be read (#{inspect(reason)})"
+
+  defp transport(:timeout) do
+    "the site did not answer in time. A large space takes a while, but a connection that times out " <>
+      "at once is an address, or a proxy between this machine and the site."
+  end
+
+  defp transport(:econnrefused) do
+    "the connection was refused — nothing is listening at that address. Check the port, and that the site is up."
+  end
+
+  defp transport(:nxdomain) do
+    "the address does not resolve — the site's name is misspelt, or this machine has no DNS for it."
+  end
+
+  defp transport(:closed), do: "the connection closed before the site answered. Try again."
+
+  defp transport(reason) do
+    "the site could not be reached (#{reason}). Check the address and this machine's network."
+  end
+
+  defp advice(status) when status >= 500,
+    do: "That is the site's own trouble — trying again later is all there is to do."
+
+  defp advice(429),
+    do: "The site is rate-limiting this machine; a run waits and retries on its own."
+
+  defp advice(_status),
+    do: "The connection form names the edition and the address; check both against the site."
+
+  defp reason_phrase(401), do: "Unauthorized"
+  defp reason_phrase(403), do: "Forbidden"
+  defp reason_phrase(404), do: "Not Found"
+  defp reason_phrase(429), do: "Too Many Requests"
+  defp reason_phrase(status) when status >= 500, do: "server error"
+  defp reason_phrase(_other), do: "unexpected answer"
+end

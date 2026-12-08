@@ -2975,7 +2975,10 @@ defmodule ConfluencePhxMirror.Sync do
   defp format_error(nil), do: nil
   defp format_error(%{reason: reason}), do: format_error(reason)
   defp format_error(reason) when is_binary(reason), do: reason
-  defp format_error(reason), do: inspect(reason)
+
+  # A run's row is read by a person, so its failure is the same sentence the
+  # window shows: `Confluence.ErrorText` holds the vocabulary for both.
+  defp format_error(reason), do: ConfluencePhxMirror.Confluence.ErrorText.describe(reason)
 
   defp mode_to_string(:snapshot), do: "snapshot"
   defp mode_to_string(:incremental), do: "incremental"
