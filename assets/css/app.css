@@ -131,6 +131,22 @@
    --------------------------------------------------------------------------- */
 
 .confluence-content {
+  /*
+    Confluence writes its own theme variables into exported markup —
+    `style="color:var(--ds-text,#172b4d)"` — and the fallback is tuned for *its*
+    light theme. Nothing defines `--ds-*` here, so the fallback won and dark text
+    landed on the mirror's dark theme. Defining the handful the content uses to
+    the theme's own colours is what Confluence itself does, and it leaves colours
+    a page states outright (`#c0392b` on a highlight) alone.
+  */
+  --ds-text: var(--color-base-content);
+  --ds-text-subtle: color-mix(in oklab, var(--color-base-content) 70%, transparent);
+  --ds-link: var(--color-primary);
+  --ds-link-pressed: var(--color-primary);
+  --ds-heading: var(--color-base-content);
+  --ds-border: var(--color-base-300);
+  --ds-surface: var(--color-base-100);
+
   color: var(--color-base-content);
   font-size: 0.95rem;
   line-height: 1.7;
