@@ -29,6 +29,33 @@ defmodule ConfluencePhxMirror.Confluence.WebAddress do
   """
 
   @doc """
+  The site a record was read from, as the record's own answer spells it.
+
+  `_links.base` is the install's address *as that install sees it* —
+  `https://site.atlassian.net/wiki` on Cloud, `http://localhost:8090` on a Data
+  Center install — and it is the one value nothing has to guess: a Cloud site
+  behind a custom domain, and a Data Center install behind a proxy that rewrites
+  the host, both defeat any host-name rule. The configured address is the answer
+  for a record that carries none.
+
+      iex> site_of(%{"base" => "https://wiki.acme.com/wiki"}, "http://localhost:8090")
+      "https://wiki.acme.com/wiki"
+
+      iex> site_of(%{}, "http://localhost:8090")
+      "http://localhost:8090"
+
+      iex> site_of(%{"base" => ""}, "http://localhost:8090")
+      "http://localhost:8090"
+  """
+  @spec site_of(map() | nil, String.t() | nil) :: String.t() | nil
+  def site_of(links, configured) do
+    case links do
+      %{"base" => base} when is_binary(base) and base != "" -> base
+      _no_answer -> configured
+    end
+  end
+
+  @doc """
   The absolute address of `path` on the site at `base`.
 
       iex> url("/spaces/ENG/pages/12", "https://acme.atlassian.net")

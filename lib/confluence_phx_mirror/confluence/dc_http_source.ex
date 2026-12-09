@@ -30,7 +30,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
     * `:base_url` – the install's URL, e.g. `http://localhost:8090` or
       `https://wiki.example.com/confluence` (`CM_CONFLUENCE_SITE`)
     * `:api_token` – a personal access token, sent as `Authorization: Bearer`
-      (`CM_ATL_TOKEN`)
+      (`CM_DC_TOKEN` — not `CM_ATL_TOKEN`, which is a Cloud credential)
     * `:cookie` – a session cookie (`JSESSIONID=…`), for an install reached through
       a browser session; it expires with that session (`CM_DC_COOKIE`)
     * `:username` + `:password` – optional Basic credentials, for an instance

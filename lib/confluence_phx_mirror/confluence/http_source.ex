@@ -709,6 +709,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   the two clients are configured separately (`Confluence.WebAddress`).
   """
   def parse_space(content, base) do
+    site = WebAddress.site_of(content["_links"], base)
+
     %{
       key: content["key"],
       name: content["name"],
@@ -717,7 +719,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
       homepage_id: parse_id(get_in(content, ["homepage", "id"])),
       icon: parse_icon(content["icon"]),
       labels: parse_space_labels(get_in(content, ["metadata", "labels", "results"])),
-      url: WebAddress.url(content["_links"]["webui"], base)
+      url: WebAddress.url(content["_links"]["webui"], site)
     }
   end
 
@@ -761,6 +763,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   @doc false
   def parse_page(content, space_key, base) do
     ancestors = for ancestor <- content["ancestors"] || [], id = parse_id(ancestor["id"]), do: id
+    site = WebAddress.site_of(content["_links"], base)
 
     %{
       id: parse_id(content["id"]),
@@ -779,7 +782,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
         anonymous_export_view: get_in(content, ["body", "anonymous_export_view", "value"])
       },
       labels: Enum.map(get_in(content, ["metadata", "labels", "results"]) || [], & &1["name"]),
-      url: WebAddress.url(content["_links"]["webui"], base),
+      url: WebAddress.url(content["_links"]["webui"], site),
       created_at: parse_time(content["history"] && content["history"]["createdDate"]),
       updated_at:
         parse_time(
@@ -808,6 +811,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   and the files it carries.
   """
   def parse_comment(content, page_id, base) do
+    site = WebAddress.site_of(content["_links"], base)
+
     parent_id =
       content
       |> Map.get("ancestors", [])
@@ -832,7 +837,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
       version_number: version["number"],
       created_at: parse_time(get_in(content, ["history", "createdDate"]) || version["when"]),
       updated_at: parse_time(version["when"]),
-      url: WebAddress.url(content["_links"]["webui"], base)
+      url: WebAddress.url(content["_links"]["webui"], site)
     }
   end
 

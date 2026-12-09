@@ -81,7 +81,11 @@ config :confluence_phx_mirror, ConfluencePhxMirror.Confluence.DemoSource,
   sync_interval_seconds: 0
 
 config :confluence_phx_mirror, ConfluencePhxMirror.Confluence.HttpSource,
-  base_url: System.get_env("CM_CONFLUENCE_SITE", "https://example.atlassian.net"),
+  # No site of its own: with `CM_CONFLUENCE_SITE` unset, development mirrors the
+  # bundled snapshot. A placeholder host here *is* a configuration — it puts a
+  # Cloud-shaped address in front of anything that asks, which is how a mirror
+  # came to name a site nobody was reading (see `Confluence.WebAddress`).
+  base_url: System.get_env("CM_CONFLUENCE_SITE"),
   email: System.get_env("CM_ATL_EMAIL"),
   api_token: System.get_env("CM_ATL_TOKEN"),
   requests_per_second: 5,

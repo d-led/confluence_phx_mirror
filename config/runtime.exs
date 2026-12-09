@@ -120,9 +120,12 @@ config :confluence_phx_mirror,
        ConfluencePhxMirror.Confluence.DcHttpSource,
        Keyword.merge(dc_settings,
          base_url: System.get_env("CM_CONFLUENCE_SITE"),
-         # A DC deployment names its own token first, so a Cloud token sitting in
-         # the operator's environment cannot be sent to a Data Center host.
-         api_token: System.get_env("CM_DC_TOKEN") || System.get_env("CM_ATL_TOKEN"),
+         # A Data Center deployment names its own token, and only its own: a Cloud
+         # personal access token is a credential for a different service, and the
+         # fallback that used to sit here sent it to whichever host the DC client
+         # called. An install with no `CM_DC_TOKEN` is authenticating with Basic
+         # credentials or a session cookie (both below), or it is not configured.
+         api_token: System.get_env("CM_DC_TOKEN"),
          username: System.get_env("CM_DC_USERNAME"),
          password: System.get_env("CM_DC_PASSWORD"),
          # A browser session, for an install whose API tokens are switched off.

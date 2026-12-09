@@ -390,6 +390,29 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert page.url == "http://dc.example.test/spaces/ds/pages/1002/Overview"
     end
 
+    # The install its own answer names wins over any guess: a Cloud site behind a
+    # custom domain and a Data Center install behind a proxy both defeat a rule
+    # about host names, and `_links.base` is the install's own statement of the
+    # address its pages live at.
+    test "a record's own base names the site its address is built on" do
+      stub(fn conn ->
+        Req.Test.json(conn, %{
+          "id" => "1002",
+          "type" => "page",
+          "title" => "Overview",
+          "space" => %{"key" => "ds"},
+          "body" => %{"storage" => %{"value" => "<p>hi</p>"}},
+          "_links" => %{
+            "base" => "https://wiki.acme.com/wiki",
+            "webui" => "/spaces/ds/pages/1002/Overview"
+          }
+        })
+      end)
+
+      assert {:ok, page} = DcHttpSource.page(1002, [])
+      assert page.url == "https://wiki.acme.com/wiki/spaces/ds/pages/1002/Overview"
+    end
+
     test "a count comes from the search total" do
       stub(fn conn ->
         assert conn.request_path == "/rest/api/content/search"
