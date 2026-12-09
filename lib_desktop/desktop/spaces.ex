@@ -109,34 +109,37 @@ defmodule ConfluencePhxMirror.Desktop.Spaces do
   @impl true
   def handle_info(:refresh, state), do: {:noreply, start_refresh(state)}
 
-  def handle_info({:loaded, place, {:ok, spaces}}, state) do
+  def handle_info({:loaded, answered, {:ok, spaces}}, state) do
     # The site answered, so whatever it refused before has been repaired — or
-    # never happened. The home screen reads this.
-    ConfluencePhxMirror.Desktop.Health.clear()
+    # never happened. The home screen reads this, and it is one record for the
+    # site in force: an answer about the site somebody left is not news here.
+    if answered == place(), do: ConfluencePhxMirror.Desktop.Health.clear()
 
     # The answer is the end of the task as far as this module is concerned: a
     # task that has spoken cannot turn its own exit into the failure the screens
     # report. That is how `(noproc)` reached a window — the answer arrived, then
     # the exit did, and the exit won.
-    {:noreply, %{state | spaces: spaces, place: place, error: nil, refreshing?: false, task: nil}}
+    {:noreply,
+     %{state | spaces: spaces, place: answered, error: nil, refreshing?: false, task: nil}}
   end
 
-  def handle_info({:loaded, place, {:error, reason}}, state) do
+  def handle_info({:loaded, answered, {:error, reason}}, state) do
     # A refusal is the one failure a person can repair from this tool, so it is
-    # recorded where the screens read it. An outage is not: it is reported and
-    # asked again.
+    # recorded where the screens read it — for the site in force, since that is
+    # the one those screens are about. An outage is not recorded: it is reported
+    # and asked again.
     # A failed refresh keeps the list it already had — a site that is briefly
     # unreachable should not empty the screen somebody was working from — but
     # only if that list is the one this place produced. A failure with no list
     # is remembered with its place, so the screen can say what went wrong
     # instead of waiting for ever.
-    spaces = if state.place == place, do: state.spaces, else: nil
+    spaces = if state.place == answered, do: state.spaces, else: nil
 
-    if ConfluencePhxMirror.Desktop.Health.refusal?(reason),
+    if answered == place() and ConfluencePhxMirror.Desktop.Health.refusal?(reason),
       do: ConfluencePhxMirror.Desktop.Health.auth_refused(reason)
 
     {:noreply,
-     %{state | spaces: spaces, place: place, error: reason, refreshing?: false, task: nil}}
+     %{state | spaces: spaces, place: answered, error: reason, refreshing?: false, task: nil}}
   end
 
   # The task says `:loaded` before it exits, so this is normally only the exit —

@@ -12,8 +12,7 @@ defmodule ConfluencePhxMirror.Desktop.SpacesTest do
   use ExUnit.Case, async: false
 
   alias ConfluencePhxMirror.Confluence.Source
-  alias ConfluencePhxMirror.Desktop.Settings
-  alias ConfluencePhxMirror.Desktop.Spaces
+  alias ConfluencePhxMirror.Desktop.{Health, Settings, Spaces}
 
   # What a listing is about: the source, and the site it answered for. The cache
   # asks this of the tool whether the list it holds is an answer to the question
@@ -81,5 +80,30 @@ defmodule ConfluencePhxMirror.Desktop.SpacesTest do
     send(spaces, {:loaded, elsewhere(), {:ok, [%{key: "~OLD"}]}})
 
     refute Spaces.personal?("~OLD")
+  end
+
+  # One record of what the site said, read by every screen — so it belongs to
+  # the site in force. A fetch that was still in flight when somebody switched
+  # workspaces answered about the site they left, and its refusal was reported
+  # over a site that had said nothing.
+  test "a refusal from the site somebody left is not recorded against this one" do
+    {:ok, spaces} = start_supervised(Spaces)
+    Health.clear()
+    on_exit(&Health.clear/0)
+
+    send(spaces, {:loaded, elsewhere(), {:error, {:unauthorized, "no"}}})
+
+    assert Health.auth_refused_status() == nil
+  end
+
+  test "an answer from the site somebody left does not clear this one's refusal" do
+    {:ok, spaces} = start_supervised(Spaces)
+    Health.clear()
+    on_exit(&Health.clear/0)
+
+    Health.auth_refused({:unauthorized, "no"})
+    send(spaces, {:loaded, elsewhere(), {:ok, [%{key: "OLD"}]}})
+
+    assert Health.auth_refused_status().status == 401
   end
 end
