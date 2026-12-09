@@ -27,18 +27,21 @@ defmodule ConfluencePhxMirrorWeb.TelemetryTest do
     assert_receive {@page_view, %{count: 1}, %{kind: :page}}
   end
 
-  test "a revalidation is not a read — nothing rendered, nothing counted", %{conn: conn} do
+  test "a page is counted every time it is drawn, and nothing else is", %{conn: conn} do
     first = conn |> get("/spaces/ENG/pages/1002/Architecture+Overview")
     assert_receive {@page_view, %{count: 1}, _}
 
-    cached =
+    # A document is never answered with 304 (see `PageController.render_page/3`),
+    # so a reader asking again is a reader being served again — and counted
+    # again. No request reaches the counter without a page behind it.
+    again =
       conn
       |> Plug.Test.recycle_cookies(first)
       |> put_req_header("if-none-match", hd(get_resp_header(first, "etag")))
       |> get("/spaces/ENG/pages/1002/Architecture+Overview")
 
-    assert cached.status == 304
-    refute_receive {@page_view, %{count: 1}, _}
+    assert again.status == 200
+    assert_receive {@page_view, %{count: 1}, _}
   end
 
   # A handler that forwards what it hears into this test process. The suite

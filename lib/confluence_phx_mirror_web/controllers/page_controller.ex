@@ -194,9 +194,17 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   instead of a redirect followed by a second request for the same bytes. See
   `ConfluencePhxMirrorWeb.SpaceController.show/2`.
 
-  A mirrored page only changes when the sync rewrites it, so the answer carries
-  an ETag and a reader who already has this version is answered with an empty
-  304.
+  A mirrored page names its version in an ETag, so a reader who already has it is
+  not sent the bytes again.
+
+  It is never answered with a 304. An empty 304 is only useful to a client that
+  certainly has the body, and a document that is *navigated to* is exactly where
+  that is not safe: the window loads this page, macOS trims the webview's disk
+  cache, the conditional request is answered "not modified" while the body the
+  client should have drawn is gone, and the webview navigates again — measured
+  at one request every 32 ms, 194 of them, until the reader's own rate limit
+  answered 429 and the window died. A 304 belongs to a resource (an attachment,
+  an API answer, a stylesheet); a document is answered with its body.
   """
   # The page body is Confluence's export_view after Sync.Renderer sanitised it
   # (scripts, event handlers, javascript: URLs removed) when the page was
@@ -213,14 +221,9 @@ defmodule ConfluencePhxMirrorWeb.PageController do
       |> put_resp_header("cache-control", "private, no-store")
       |> do_render_page(page, kind)
     else
-      etag = page_etag(conn, page, kind)
-      conn = conn |> put_reader_cache(etag)
-
-      if requested_etag?(conn, etag) do
-        send_resp(conn, 304, "")
-      else
-        do_render_page(conn, page, kind)
-      end
+      conn
+      |> put_reader_cache(page_etag(conn, page, kind))
+      |> do_render_page(page, kind)
     end
   end
 
@@ -262,14 +265,6 @@ defmodule ConfluencePhxMirrorWeb.PageController do
     # open, the permission dialogs. A shared cache that stored one reader's copy
     # could hand it to the next.
     |> put_resp_header("cache-control", "private, max-age=0, must-revalidate")
-  end
-
-  defp requested_etag?(conn, etag) do
-    conn
-    |> get_req_header("if-none-match")
-    |> Enum.flat_map(&String.split(&1, ","))
-    |> Enum.map(&String.trim/1)
-    |> Enum.any?(&(&1 == etag or &1 == "*"))
   end
 
   # `page.body_export` is rendered raw on purpose — see `render_page/3`: Sync

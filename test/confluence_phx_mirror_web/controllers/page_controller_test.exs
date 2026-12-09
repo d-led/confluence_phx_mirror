@@ -319,19 +319,24 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
     assert redirected_to(conn) == "/spaces/PROD/blog/2001/Release+2+0"
   end
 
-  test "a page names its version in an etag and answers 304 to a repeat", %{conn: conn} do
+  test "a page names its version in an etag, and is always answered with its body", %{conn: conn} do
     conn = get(conn, "/spaces/ENG/pages/1002/Architecture+Overview")
     assert [etag] = get_resp_header(conn, "etag")
     assert get_resp_header(conn, "cache-control") == ["private, max-age=0, must-revalidate"]
 
+    # Not a 304. An empty 304 is only useful to a client that certainly has the
+    # body; the window that loads this page lost the cached body to macOS's
+    # cache trimming, was told "not modified", and navigated again — 194 times in
+    # six seconds, until the reader's rate limit answered 429.
     again =
       conn
       |> recycle()
       |> put_req_header("if-none-match", etag)
       |> get("/spaces/ENG/pages/1002/Architecture+Overview")
 
-    assert again.status == 304
-    assert again.resp_body == ""
+    assert again.status == 200
+    assert get_resp_header(again, "etag") == [etag]
+    assert html_response(again, 200) =~ "Architecture Overview"
   end
 
   test "a copy drawn in one variant is not handed back to another", %{conn: conn} do
@@ -342,9 +347,9 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
 
     assert [etag] = get_resp_header(light, "etag")
 
-    # The palette is painted on `<html>`, so a copy cached in one variant is not
-    # the page this reader asked for: switching the theme must not revalidate to
-    # a 304 and leave the old colours on screen — which is what it did.
+    # The palette is painted on `<html>`, so a copy drawn for one variant is not
+    # the page another reader asked for: the tag names the variant, and a page
+    # that switched palette is drawn again rather than revalidated.
     dark =
       light
       |> recycle()
@@ -354,6 +359,7 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
 
     assert dark.status == 200
     assert html_response(dark, 200) =~ ~s(data-variant="dark")
+    refute get_resp_header(dark, "etag") == [etag]
   end
 
   test "a notice is said once and never handed back by a cache", %{conn: conn} do
