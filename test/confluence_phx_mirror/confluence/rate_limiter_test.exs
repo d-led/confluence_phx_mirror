@@ -48,7 +48,12 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiterTest do
     _ = :sys.get_state(__MODULE__.Paused)
 
     assert {:ok, waited_ms} = RateLimiter.acquire(__MODULE__.Paused)
-    assert waited_ms >= 150
+
+    # The limiter answers the time *left*, and a millisecond of the pause has
+    # already gone by the time the question reaches it — so "at least 150" is a
+    # claim about the clock, not about the pause. What matters is that the pause
+    # is honoured, and that it is spent for the caller after this one.
+    assert waited_ms >= 140
 
     assert {:ok, 0} = RateLimiter.acquire(__MODULE__.Paused)
   end

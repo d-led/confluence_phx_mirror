@@ -1043,44 +1043,47 @@ defmodule ConfluencePhxMirror.Sync do
   defp do_run(:space, source, opts) do
     space_key = Keyword.fetch!(opts, :space_key)
 
-    with {:ok, space, icon_errors} <- ensure_space(source, space_key, opts) do
-      record_phase(opts, "people")
-      {people, people_errors, refreshed} = sync_groups(source, opts)
-      record_phase(opts, "spaces")
-      {_spaces, permission_errors} = sync_space_permissions(source, [space])
-      {entries, counts, errors, absent} = sync_pages_of([space], source, opts)
-      resolve_trees([space])
-      index = Mirror.page_index()
+    case ensure_space(source, space_key, opts) do
+      {:ok, space, icon_errors} ->
+        record_phase(opts, "people")
+        {people, people_errors, refreshed} = sync_groups(source, opts)
+        record_phase(opts, "spaces")
+        {_spaces, permission_errors} = sync_space_permissions(source, [space])
+        {entries, counts, errors, absent} = sync_pages_of([space], source, opts)
+        resolve_trees([space])
+        index = Mirror.page_index()
 
-      record_phase(opts, "people")
-      {new_people, newcomer_errors, _} = sync_groups(source, opts, newcomers(refreshed))
-      record_phase(opts, "details")
-      {stats, detail_errors} = sync_details(source, entries, index, opts)
-      record_phase(opts, "links")
-      relink_links(entries, opts)
-      record_phase(opts, "groups")
-      {group_rows, group_errors} = refresh_groups(source, opts)
-      record_phase(opts, "people")
-      {faces, face_errors} = sync_people(source, opts)
-      members = people + new_people + group_rows
+        record_phase(opts, "people")
+        {new_people, newcomer_errors, _} = sync_groups(source, opts, newcomers(refreshed))
+        record_phase(opts, "details")
+        {stats, detail_errors} = sync_details(source, entries, index, opts)
+        record_phase(opts, "links")
+        relink_links(entries, opts)
+        record_phase(opts, "groups")
+        {group_rows, group_errors} = refresh_groups(source, opts)
+        record_phase(opts, "people")
+        {faces, face_errors} = sync_people(source, opts)
+        members = people + new_people + group_rows
 
-      stats =
-        Map.merge(stats, %{
-          "spaces" => 1,
-          "absent" => absent,
-          "people" => faces,
-          "group_members" => members
-        })
-        |> Map.merge(page_counts(counts))
+        stats =
+          Map.merge(stats, %{
+            "spaces" => 1,
+            "absent" => absent,
+            "people" => faces,
+            "group_members" => members
+          })
+          |> Map.merge(page_counts(counts))
 
-      {stats,
-       errors ++
-         icon_errors ++
-         permission_errors ++
-         people_errors ++ newcomer_errors ++ detail_errors ++ group_errors ++ face_errors}
-      |> then(fn {stats, errors} -> {:ok, stats, errors} end)
-    else
-      {:error, reason} -> source_answer(:space, space_key, reason)
+        {stats,
+         errors ++
+           icon_errors ++
+           permission_errors ++
+           people_errors ++ newcomer_errors ++ detail_errors ++ group_errors ++ face_errors}
+        |> then(fn {stats, errors} -> {:ok, stats, errors} end)
+
+      # A space the site will not answer for: the failure or the stop it is.
+      {:error, reason} ->
+        source_answer(:space, space_key, reason)
     end
   end
 
