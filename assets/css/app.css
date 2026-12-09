@@ -371,8 +371,15 @@
   vertical-align: middle;
 }
 
+/* A picture keeps its place in the line. Confluence writes a *row* of them —
+   the previous / home / next thumbnails at the foot of a page are three images
+   and two spaces inside one heading — and `display: block` stacked them down the
+   page at the column's width. Inline-block also means a picture alone in its
+   paragraph still sits on a line of its own, which is what a page means by
+   putting one there. Alignment wrappers stay block: they are the author saying
+   "this one is centred / left / right". */
 .confluence-content .confluence-embedded-image {
-  display: block;
+  display: inline-block;
 }
 
 /* Confluence writes pixel width/height into the export view. The width is the
