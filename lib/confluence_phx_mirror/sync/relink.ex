@@ -31,6 +31,7 @@ defmodule ConfluencePhxMirror.Sync.Relink do
   """
 
   alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.Renderer
 
   @doc """
@@ -39,16 +40,23 @@ defmodule ConfluencePhxMirror.Sync.Relink do
 
   `confluence_ids` is what the run just wrote: those are the only arrivals that
   can turn a waiting link into an internal one.
+
+  `opts` is the run's own options, and the only thing this pass needs from them
+  is the question "has someone asked the run to stop?" — asked once per body,
+  because a referrer is a page and a sweep can name thousands.
   """
-  @spec run([integer()]) :: non_neg_integer()
-  def run(confluence_ids) do
+  @spec run([integer()], keyword()) :: non_neg_integer()
+  def run(confluence_ids, opts \\ []) do
     confluence_ids
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
     |> chunks()
     |> Enum.flat_map(&Mirror.unresolved_referrers/1)
     |> Enum.uniq_by(& &1.id)
-    |> Enum.count(&repair/1)
+    |> Enum.reduce(0, fn page, repaired ->
+      Sync.stop_requested!(opts)
+      if repair(page), do: repaired + 1, else: repaired
+    end)
   end
 
   # Both databases limit how many parameters one statement may carry (Postgres

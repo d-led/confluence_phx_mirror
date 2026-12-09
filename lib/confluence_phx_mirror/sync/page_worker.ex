@@ -5,8 +5,10 @@ defmodule ConfluencePhxMirror.Sync.PageWorker do
   Jobs for the same page within a minute are coalesced (`unique`), because
   Confluence often sends several events for one edit.
 
-  The outcome is left to `Sync.run/2`, which records a failed run and re-raises
-  so that Oban retries; a run that returns is a run that finished.
+  The outcome is left to `Sync.run/2`, which records the run — finished,
+  stopped, or failed — and answers with it. A failed run is handed back to Oban
+  as `{:error, message}`, so the attempt count and the backoff are Oban's own and
+  the jobs page shows the sentence the run's row already carries.
 
   A sync already in flight makes this job wait rather than drop the edit: the
   webhook said a page changed, and snoozing keeps that promise.
@@ -43,6 +45,9 @@ defmodule ConfluencePhxMirror.Sync.PageWorker do
 
       {:error, :already_running} ->
         Sync.wait_or_stand_down()
+
+      {:error, message} ->
+        {:error, message}
     end
   end
 

@@ -46,9 +46,8 @@ defmodule ConfluencePhxMirror.Sync.SweepWorkerTest do
   test "a site that cannot be listed queues nothing and fails" do
     configure_source(FailingSource)
 
-    error = assert_raise RuntimeError, fn -> perform_job(SweepWorker, %{}) end
-
-    assert error.message =~ ":unreachable"
+    assert {:error, message} = perform_job(SweepWorker, %{})
+    assert message =~ ":unreachable"
     assert all_enqueued(worker: SpaceWorker) == []
   end
 

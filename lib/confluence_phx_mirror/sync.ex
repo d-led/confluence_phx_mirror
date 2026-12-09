@@ -36,18 +36,16 @@ defmodule ConfluencePhxMirror.Sync do
   alias Oban.Job
 
   alias ConfluencePhxMirror.Sync.{
-    Cancelled,
     DynamicContent,
     Emoticons,
     Gate,
     Log,
     PageProperties,
-    Paused,
-    Refused,
     Relink,
     Renderer,
     Runs,
     SpaceScope,
+    Stop,
     SyncRun
   }
 
@@ -110,7 +108,8 @@ defmodule ConfluencePhxMirror.Sync do
     * `:gate` – what keeps two runs apart, defaults to `Sync.Gate`; a caller that
       owns the mirror outright (a test with its own database) may pass its own
   """
-  @spec run(mode(), keyword()) :: report() | {:error, :already_running} | {:error, :paused}
+  @spec run(mode(), keyword()) ::
+          report() | {:error, :already_running} | {:error, :paused} | {:error, String.t()}
   def run(mode, opts \\ []) do
     gate = Keyword.get(opts, :gate, Gate)
 
@@ -261,39 +260,27 @@ defmodule ConfluencePhxMirror.Sync do
 
     read_site_settings(source, run)
 
-    try do
-      {stats, errors} = run_work(mode, source, opts, run)
-      finish_run(run, stats, errors, actor, trigger)
-    rescue
-      Cancelled ->
-        finish_cancelled(run, actor, trigger)
+    # The work answers with what it did, with what stopped it, or with what
+    # broke it. Nothing is raised on the way out: a stop and a crash are two
+    # terms of one result, and the run's row is where they are recorded.
+    case run_work(mode, source, opts, run) do
+      {:ok, stats, errors} ->
+        finish_run(run, stats, errors, actor, trigger)
 
-      paused in Paused ->
-        finish_paused(run, actor, trigger, paused)
+      {:stopped, reason} ->
+        finish_stopped(run, reason, actor, trigger)
 
-      error ->
-        fail_run(run, Exception.message(error), __STACKTRACE__, trigger)
-
-        Logger.error("sync failed",
-          sync_run_id: run.id,
-          mode: mode_to_string(mode),
-          source: source_label(source),
-          reason: Exception.message(error)
-        )
-
-        reraise error, __STACKTRACE__
-    catch
-      kind, reason ->
-        fail_run(run, Exception.format(kind, reason, __STACKTRACE__), __STACKTRACE__, trigger)
+      {:failed, message, stacktrace} ->
+        fail_run(run, message, stacktrace, trigger)
 
         Logger.error("sync failed",
           sync_run_id: run.id,
           mode: mode_to_string(mode),
           source: source_label(source),
-          reason: Exception.format(kind, reason, __STACKTRACE__)
+          reason: message
         )
 
-        :erlang.raise(kind, reason, __STACKTRACE__)
+        {:error, message}
     end
   end
 
@@ -339,42 +326,29 @@ defmodule ConfluencePhxMirror.Sync do
         Logger.metadata(sync_run_id: run.id)
         Runs.register(run.id)
 
-        result =
-          try do
-            check_cancelled!(opts)
-            {stats, errors} = do_run(mode, source, opts)
-            {:ok, reconcile_accounts(mode, source, stats, errors, opts)}
-          rescue
-            error -> {:error, error, __STACKTRACE__}
-          catch
-            kind, reason -> {:caught, kind, reason, __STACKTRACE__}
-          end
+        check_cancelled!(opts)
+        {stats, errors} = do_run(mode, source, opts)
+        {stats, errors} = reconcile_accounts(mode, source, stats, errors, opts)
 
         # Unlinked before the answer is sent: from here the caller's fate is not
         # this process's business, and a link left standing would send it an
         # exit it has no use for.
         Process.unlink(parent)
-        send(parent, {tag, result})
+        send(parent, {tag, {:ok, stats, errors}})
       end)
 
     ref = Process.monitor(pid)
 
     try do
       receive do
-        {^tag, {:ok, report}} ->
-          report
+        {^tag, {:ok, stats, errors}} ->
+          {:ok, stats, errors}
 
-        {^tag, {:error, error, stacktrace}} ->
-          reraise error, stacktrace
-
-        {^tag, {:caught, kind, reason, stacktrace}} ->
-          :erlang.raise(kind, reason, stacktrace)
-
-        # The work died linked: no answer is coming. `:shutdown` is a request to
-        # stop and nothing else is: `:killed` is an out-of-memory killer or a
-        # stray `Process.exit/2`, and `:normal` is work that ended without a
-        # word — recording either as "stopped on request" blames a person for a
-        # crash.
+        # The work died linked: no answer is coming. A stop is a reason of its
+        # own (`Stop.asked/1` reads it, `:shutdown` included, which is how OTP
+        # asks); everything else is a crash, and a crash is not a person's
+        # press — `:killed` is an out-of-memory killer or a stray
+        # `Process.exit/2`, and `:normal` is work that ended without a word.
         {:EXIT, ^pid, reason} ->
           died(reason)
 
@@ -401,38 +375,39 @@ defmodule ConfluencePhxMirror.Sync do
   end
 
   defp died(reason) do
-    case reason do
-      :shutdown ->
-        raise Cancelled
-
-      # The pages run in tasks linked to the child, so a raise inside a page
-      # leaves the child with that exception as its exit reason — a stop that
-      # landed there, or the page's own failure, which is re-raised as itself
-      # rather than as "the process exited".
-      {%Cancelled{}, _stacktrace} ->
-        raise Cancelled
-
-      :killed ->
-        raise "the sync was killed before it finished — it was not asked to stop"
-
-      :normal ->
-        raise "the sync process ended without saying what it did"
-
-      {exception, stacktrace} when is_exception(exception) ->
-        reraise(exception, stacktrace)
-
-      # An Erlang error (a bad argument to a BIF, an `:ets` miss) arrives as the
-      # reason itself with its frames. Raised as it is, it keeps both: the run's
-      # record then says what went wrong and where, instead of "the sync process
-      # exited" around a term `inspect/1` truncated.
-      {reason, stacktrace} when is_list(stacktrace) ->
-        :erlang.raise(:error, reason, stacktrace)
-
-      other ->
-        raise "the sync process exited: " <>
-                inspect(other, limit: :infinity, printable_limit: :infinity)
+    # A stop is not a death: the work ended because it was told to, and the
+    # reason is the term `Stop.now/1` put on the link.
+    case Stop.asked(reason) do
+      nil -> crashed(reason)
+      stop -> {:stopped, stop}
     end
   end
+
+  # A crash is a failure, and a failure is a term the run's row records: the
+  # message for the reader, the frames for whoever looks later.
+  defp crashed(:killed),
+    do: {:failed, "the sync was killed before it finished — it was not asked to stop", []}
+
+  defp crashed(:normal),
+    do: {:failed, "the sync process ended without saying what it did", []}
+
+  # The work died with an exception as its reason: the message is what it said,
+  # and the frames are kept beside it.
+  defp crashed({exception, stacktrace}) when is_exception(exception),
+    do: {:failed, Exception.message(exception), stacktrace}
+
+  # An Erlang error (a bad argument to a BIF, an `:ets` miss) arrives as the
+  # reason itself with its frames, and it has no message of its own — the
+  # banner `Exception` prints for it is the closest thing, and the frames
+  # travel beside it so the run's record can say where.
+  defp crashed({reason, stacktrace}) when is_list(stacktrace),
+    do: {:failed, Exception.format_banner(:error, reason), stacktrace}
+
+  defp crashed(other),
+    do:
+      {:failed,
+       "the sync process exited: " <>
+         inspect(other, limit: :infinity, printable_limit: :infinity), []}
 
   # ---------------------------------------------------------------------------
   # One run at a time, and stopping one
@@ -640,43 +615,23 @@ defmodule ConfluencePhxMirror.Sync do
     "#{@abandoned} (#{quiet_seconds}s without progress)"
   end
 
-  defp finish_cancelled(run, actor, trigger) do
-    # Whatever the progress flushes left on the row is the honest total: the
-    # pages copied before the stop are in the mirror, so the run reports them.
-    stats = Repo.get(SyncRun, run.id).stats || %{}
-
-    {:ok, run} =
-      run
-      |> SyncRun.changeset(%{
-        status: "cancelled",
-        finished_at: now(),
-        stats: stats,
-        error: "stopped on request; the #{stats["pages"] || 0} pages listed before that stay"
-      })
-      |> Repo.update()
-
-    Log.add(:warn, "sync cancelled: #{stats["pages"] || 0} pages were listed first",
-      sync_run_id: run.id
-    )
-
-    log_traffic_summary()
-    Log.current_run(nil)
-
-    Audit.log(actor, SyncRun.audit_event_cancelled(run, by: actor_name(actor), trigger: trigger))
-
-    {:ok, run}
+  # A run that was told to stop, whatever told it: a person's press, a paused
+  # mirror, or a site that asked to be left alone. The pages already written
+  # stay — every one of them was its own transaction — and the row says which of
+  # the three it was, in the words `Stop` gives it.
+  #
+  # A refusal storm is the one of the three that is a failure rather than a
+  # request, so its row is failed and the failure is raised to the caller: a job
+  # that was refused read after read earns its retry.
+  defp finish_stopped(run, {:refused, _errors} = reason, _actor, trigger) do
+    message = Stop.message(reason)
+    fail_run(run, message, [], trigger)
+    {:error, message}
   end
 
-  defp finish_paused(run, actor, trigger, paused) do
-    # A pause is not a failure and not a person's stop: the run makes no calls
-    # from the moment the switch is flipped — a pause that only applies to the
-    # *next* run is a pause a forty-minute run never notices. What was written
-    # stays, and resuming reads the rest.
-    #
-    # The same ending serves a site that throttled the client past every retry:
-    # the mirror did not break and the pages it wrote are whole, so the row says
-    # what stopped it and the schedule comes back to the rest.
+  defp finish_stopped(run, reason, actor, trigger) do
     stats = Repo.get(SyncRun, run.id).stats || %{}
+    sentence = Stop.message(reason)
 
     {:ok, run} =
       run
@@ -684,15 +639,11 @@ defmodule ConfluencePhxMirror.Sync do
         status: "cancelled",
         finished_at: now(),
         stats: stats,
-        error:
-          "paused: #{paused.message}; the run stopped after " <>
-            "#{stats["pages"] || 0} pages, and reads the rest when it runs again"
+        error: "#{sentence}; the #{stats["pages"] || 0} pages listed before that stay"
       })
       |> Repo.update()
 
-    Log.add(:warn, "sync paused: #{stats["pages"] || 0} pages were listed first",
-      sync_run_id: run.id
-    )
+    Log.add(:warn, "sync stopped: #{sentence}", sync_run_id: run.id)
 
     log_traffic_summary()
     Log.current_run(nil)
@@ -725,6 +676,12 @@ defmodule ConfluencePhxMirror.Sync do
   # limit on bind parameters (Postgres 65535, SQLite 32766).
   @pages_per_probe 500
 
+  @doc false
+  # A long phase with no pages of its own to count — the link repair, the
+  # dynamic-page refresh — still has to stop when a person asked it to, and this
+  # is the question it asks between pages.
+  def stop_requested!(opts), do: check_cancelled!(opts)
+
   defp check_cancelled!(opts) do
     # A pause is checked here as well as at the start of a run: a run that is
     # already reading books hundreds of calls a minute, and "paused" that only
@@ -733,12 +690,14 @@ defmodule ConfluencePhxMirror.Sync do
 
     case opts[:run_id] do
       nil -> :ok
-      run_id -> if cancel_requested?(run_id), do: raise(Cancelled), else: :ok
+      run_id -> if cancel_requested?(run_id), do: Stop.now(:cancelled), else: :ok
     end
   end
 
   defp check_paused! do
-    if Settings.sync_paused?(), do: raise(Paused)
+    # A pause is not an error and does not unwind as one: the work stops, and
+    # the process that owns the run says why (see `Stop`).
+    if Settings.sync_paused?(), do: Stop.now({:paused, "the mirror was set to stop reading"})
     :ok
   end
 
@@ -757,10 +716,12 @@ defmodule ConfluencePhxMirror.Sync do
         case Enum.find_value(newest, &throttled_for/1) do
           nil ->
             if length(newest) == @refusals_before_stopping and Enum.all?(newest, &refusal?/1),
-              do: raise(Refused, newest)
+              do: Stop.now({:refused, newest})
 
           seconds ->
-            raise Paused, "the site is throttling the mirror (429) and asked for #{seconds}s"
+            Stop.now(
+              {:paused, "the site is throttling the mirror (429) and asked for #{seconds}s"}
+            )
         end
     end
   end
@@ -956,9 +917,9 @@ defmodule ConfluencePhxMirror.Sync do
       {stats, errors} = sync_details(source, [entry], index, opts)
       {_spaces, permission_errors} = sync_space_permissions(source, [space])
       {group_rows, referenced_errors} = refresh_groups(source, opts)
-      refresh_dynamic_pages()
+      refresh_dynamic_pages(opts)
       # This page may be the target somebody's body was waiting for.
-      relink_links([%{confluence_id: confluence_id}])
+      relink_links([%{confluence_id: confluence_id}], opts)
 
       {Map.merge(stats, %{
          "spaces" => 1,
@@ -1021,7 +982,7 @@ defmodule ConfluencePhxMirror.Sync do
         record_phase(opts, "details")
         {stats, detail_errors} = sync_details(source, entries, index, opts)
         record_phase(opts, "links")
-        relink_links(entries)
+        relink_links(entries, opts)
 
         # Restrictions and permissions are in by now, so the groups the content
         # depends on can finally be asked about.
@@ -1075,7 +1036,7 @@ defmodule ConfluencePhxMirror.Sync do
       record_phase(opts, "details")
       {stats, detail_errors} = sync_details(source, entries, index, opts)
       record_phase(opts, "links")
-      relink_links(entries)
+      relink_links(entries, opts)
       record_phase(opts, "groups")
       {group_rows, group_errors} = refresh_groups(source, opts)
       record_phase(opts, "people")
@@ -1181,7 +1142,7 @@ defmodule ConfluencePhxMirror.Sync do
         record_phase(opts, "backlog")
         {caught_up, catch_up_errors} = catch_up_details(source, opts)
         record_phase(opts, "links")
-        relink_links(entries)
+        relink_links(entries, opts)
         record_phase(opts, "groups")
         {group_rows, group_errors} = refresh_groups(source, opts)
         record_phase(opts, "people")
@@ -1391,13 +1352,13 @@ defmodule ConfluencePhxMirror.Sync do
 
   defp raise_source_error(scope, id, reason) do
     # A site that throttled the client past every retry did not break the run:
-    # it told it to come back. The run ends paused, keeping what it wrote.
+    # it told it to come back. The run stops, keeping what it wrote.
     case throttle_in(reason) do
       nil ->
         raise "Confluence #{scope} fetch failed#{if id, do: " for #{inspect(id)}"}: #{inspect(reason)}"
 
       seconds ->
-        raise Paused, "the site is throttling the mirror (429) and asked for #{seconds}s"
+        Stop.now({:paused, "the site is throttling the mirror (429) and asked for #{seconds}s"})
     end
   end
 
@@ -2437,14 +2398,9 @@ defmodule ConfluencePhxMirror.Sync do
         record_details_progress(done, stats, errors, opts)
         {stats, errors}
 
-      # A stop or a pause is not a failure of the page it landed in: it is the
-      # run ending.
-      {{:exit, {%Cancelled{}, _stacktrace}}, _entry, _done}, _work ->
-        raise Cancelled
-
-      {{:exit, {%Paused{}, _stacktrace}}, _entry, _done}, _work ->
-        raise Paused
-
+      # A page's task died rather than answered. A stop is not this: it ends the
+      # run, and the reduce never sees it (the task's exit takes this process
+      # with it, and the parent records the reason).
       {{:exit, reason}, entry, done}, {stats, errors} ->
         Log.add(:warn, "page failed: #{entry.dto.title}",
           page: entry.dto.id,
@@ -2481,13 +2437,12 @@ defmodule ConfluencePhxMirror.Sync do
   # One page's crash is one page's error, because the next page has nothing to
   # do with it: the tasks these pages run in are linked to this process, so
   # without this a single raise — a renderer bug, a malformed body — took the
-  # whole run with it, and the record could not even say which page. A
-  # `Cancelled` or a `Paused` is not a crash: it is the run ending, and it must
-  # take the run with it.
+  # whole run with it, and the record could not even say which page. A stop is
+  # not a crash and is not rescued here: it is an exit, it is wanted, and it
+  # takes the run with it.
   defp render_entry_safely(source, entry, index, opts) do
     render_entry(source, entry, index, opts)
   rescue
-    error in [Cancelled, Paused] -> reraise(error, __STACKTRACE__)
     error -> {:crashed, error, __STACKTRACE__, entry.dto}
   end
 
@@ -2690,8 +2645,9 @@ defmodule ConfluencePhxMirror.Sync do
   # A page's labels or properties change what label listings and property
   # reports show. Expansion is idempotent (the marker stays in the body), so
   # every page carrying a marker is simply re-expanded in place.
-  defp refresh_dynamic_pages do
+  defp refresh_dynamic_pages(opts) do
     Enum.each(Mirror.pages_with_dynamic_content(), fn page ->
+      stop_requested!(opts)
       export = DynamicContent.expand(page.body_export, %{space: page.space, page: page})
       text = Renderer.plain_text(export)
 
@@ -2709,10 +2665,10 @@ defmodule ConfluencePhxMirror.Sync do
   # link pointing at the source. The mirror recorded each such link with the id
   # it was waiting for, so the pages that need a second look are the ones that
   # linked what this run just wrote — a lookup, not a scan, and no cap.
-  defp relink_links(entries) do
+  defp relink_links(entries, opts) do
     entries
     |> Enum.map(&written_id/1)
-    |> Relink.run()
+    |> Relink.run(opts)
 
     :ok
   end

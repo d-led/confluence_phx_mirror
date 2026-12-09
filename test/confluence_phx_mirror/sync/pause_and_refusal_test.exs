@@ -160,16 +160,12 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
 
   # Ten refusals are not a flaky site, they are an answer. The run stops and
   # says what the answer means — the token was taken, the read was not allowed —
-  # rather than reporting the same refusal for every page that follows. A failed
-  # run is recorded and then raised to its caller, so the row is what this reads.
+  # rather than reporting the same refusal for every page that follows. The row
+  # is failed and the reason is handed back, because a job refused read after
+  # read earns its retry.
   test "a site refusing every read stops the run, and says what it means" do
-    message =
-      try do
-        Sync.run(:space, space_key: "ENG", source: RefusingSource, force: true)
-        flunk("the run was expected to stop")
-      rescue
-        error in ConfluencePhxMirror.Sync.Refused -> error.message
-      end
+    assert {:error, message} =
+             Sync.run(:space, space_key: "ENG", source: RefusingSource, force: true)
 
     assert message =~ "refused 10 reads in a row"
     assert message =~ "would not let it read this"
@@ -181,11 +177,8 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
   end
 
   test "the pages written before a refusal storm stay in the mirror" do
-    try do
-      Sync.run(:space, space_key: "ENG", source: RefusingSource, force: true)
-    rescue
-      _stopped -> last_space_run()
-    end
+    assert {:error, _message} =
+             Sync.run(:space, space_key: "ENG", source: RefusingSource, force: true)
 
     assert Repo.aggregate(ConfluencePhxMirror.Mirror.Page, :count) > 0
     assert last_space_run().stats["pages"] > 0
@@ -200,7 +193,7 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
 
     assert run.status == "cancelled"
     assert run.error =~ "paused: the site is throttling the mirror (429) and asked for 42s"
-    assert run.error =~ "reads the rest when it runs again"
+    assert run.error =~ "pages listed before that stay"
   end
 
   defp last_space_run do

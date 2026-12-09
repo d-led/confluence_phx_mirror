@@ -44,10 +44,9 @@ defmodule ConfluencePhxMirror.Sync.PageWorkerTest do
     assert finished_entry(last_run()).metadata["trigger"] == "a webhook"
   end
 
-  test "a page the source cannot find fails the run, and raises for Oban to retry" do
-    assert_raise RuntimeError, ~r/not_found/, fn ->
-      perform_job(PageWorker, %{"confluence_id" => 999_999})
-    end
+  test "a page the source cannot find fails the run, and hands the reason to Oban" do
+    assert {:error, message} = perform_job(PageWorker, %{"confluence_id" => 999_999})
+    assert message =~ "not_found"
 
     assert last_run().status == "failed"
   end

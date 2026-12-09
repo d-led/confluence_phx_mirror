@@ -103,21 +103,14 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
-    run_task =
-      Task.async(fn ->
-        try do
-          Sync.run(:page, confluence_id: 1002, source: AskingSource)
-        rescue
-          error -> {:raised, Exception.message(error)}
-        end
-      end)
+    run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, run_process}, 15_000
     assert [run_id] = Runs.running()
 
     Process.exit(run_process, :kill)
 
-    assert {:raised, message} = Task.await(run_task, 15_000)
+    assert {:error, message} = Task.await(run_task, 15_000)
     assert message =~ "killed"
 
     run = Repo.get!(SyncRun, run_id)
@@ -133,14 +126,7 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
-    run_task =
-      Task.async(fn ->
-        try do
-          Sync.run(:page, confluence_id: 1002, source: AskingSource)
-        rescue
-          error -> {:raised, Exception.message(error)}
-        end
-      end)
+    run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, run_process}, 15_000
     assert [run_id] = Runs.running()
@@ -148,7 +134,7 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     # What a node going away gives: an exit reason with no meaning of its own.
     Process.exit(run_process, :noconnection)
 
-    assert {:raised, message} = Task.await(run_task, 15_000)
+    assert {:error, message} = Task.await(run_task, 15_000)
     assert message =~ "the sync process exited: :noconnection"
 
     run = Repo.get!(SyncRun, run_id)
@@ -162,14 +148,7 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
-    run_task =
-      Task.async(fn ->
-        try do
-          Sync.run(:page, confluence_id: 1002, source: AskingSource)
-        rescue
-          error -> {:raised, Exception.message(error)}
-        end
-      end)
+    run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, run_process}, 15_000
     assert [run_id] = Runs.running()
@@ -177,7 +156,7 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     {:current_stacktrace, frames} = Process.info(self(), :current_stacktrace)
     Process.exit(run_process, {:badarg, frames})
 
-    assert {:raised, message} = Task.await(run_task, 15_000)
+    assert {:error, message} = Task.await(run_task, 15_000)
     # Erlang's own words for `:badarg`, which is what the row then carries.
     assert message =~ "argument error"
 
@@ -232,5 +211,51 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
       |> Repo.insert()
 
     run
+  end
+
+  # The run a press cancels is not the process that answered the request: it is
+  # the child doing the reading (see `run_work/4`), and it is in the middle of a
+  # page when the press lands. The press has to reach that child and stop it
+  # where it stands — not at the next page boundary, which is what a run that is
+  # stuck in one call never reaches.
+  test "a cancel reaches the process doing the run and stops it where it stands" do
+    :persistent_term.put({AskingSource, :test_process}, self())
+    on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
+
+    run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
+
+    assert_receive {:in_comments, _reading}, 15_000
+    assert [run_id] = Runs.running()
+    assert [{work, _value}] = Registry.lookup(Runs, run_id)
+    ref = Process.monitor(work)
+
+    assert {:ok, _asked} = Sync.cancel(run_id, {:system, "test"})
+
+    assert_receive {:DOWN, ^ref, :process, ^work, :shutdown}, 5_000
+    assert {:ok, cancelled} = Task.await(run_task, 15_000)
+    assert cancelled.status == "cancelled"
+  end
+
+  # `:shutdown` is a request, and a process that traps exits can ignore it — a
+  # stop that only asks is a press that does nothing. So the stop watches, and
+  # takes down what is still there after the grace, exactly as a supervisor does.
+  test "a process that ignores the request to stop is killed" do
+    run = start_running_run()
+
+    parent = self()
+
+    pid =
+      spawn(fn ->
+        Process.flag(:trap_exit, true)
+        Runs.register(run.id)
+        send(parent, :registered)
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive :registered
+    ref = Process.monitor(pid)
+
+    assert Runs.stop(run.id, 10) == :stopped
+    assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 2_000
   end
 end

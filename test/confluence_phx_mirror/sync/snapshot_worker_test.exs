@@ -52,11 +52,11 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorkerTest do
     assert finished_entry(last_run()).metadata["trigger"] == "the sync schedule"
   end
 
-  test "a source that cannot be reached fails the run, and raises for Oban to retry" do
+  test "a source that cannot be reached fails the run, and hands the reason to Oban" do
     configure_source(FailingSource)
 
-    error = assert_raise RuntimeError, fn -> perform_job(SnapshotWorker, %{}) end
-    assert error.message =~ ":unreachable"
+    assert {:error, message} = perform_job(SnapshotWorker, %{})
+    assert message =~ ":unreachable"
 
     assert last_run().status == "failed"
     assert last_run().error =~ "unreachable"

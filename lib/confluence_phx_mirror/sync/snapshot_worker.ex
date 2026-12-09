@@ -12,9 +12,9 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
 
   What it does with the outcome is deliberately dull: a run that finishes —
   completely or, when individual pages failed, `partial` — is done, and the next
-  tick picks up whatever is missing. A run that *raises* has already been
-  recorded as failed by `Sync`; the raise is left to travel, because that is
-  what makes Oban retry the job.
+    tick picks up whatever is missing. A run that fails has already been recorded
+    as failed by `Sync`, and the job is failed with the same sentence, so Oban's
+    own attempt count decides whether it is tried again.
 
   A sync that is already in flight makes this tick a no-op: the run it would
   have started would have copied the same pages (see `Sync.Gate`), and the next
@@ -51,6 +51,9 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
         {:error, :already_running} ->
           Logger.info("a sync is already running; this scheduled pull waits for the next tick")
           :ok
+
+        {:error, message} ->
+          {:error, message}
       end
     end
   end

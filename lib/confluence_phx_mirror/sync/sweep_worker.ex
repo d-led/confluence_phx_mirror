@@ -55,23 +55,38 @@ defmodule ConfluencePhxMirror.Sync.SweepWorker do
   end
 
   defp sweep(trigger) do
-    # A sweep that could not list the site queued nothing: raise so Oban records
-    # the failure instead of a job that "finished" having done no work.
-    spaces =
-      case Source.source().spaces([]) do
-        {:ok, spaces} -> spaces
-        {:error, reason} -> raise "could not list the site's spaces: #{inspect(reason)}"
-      end
+    # A sweep that could not list the site queued nothing: it says so as the
+    # job's own error, rather than a job that "finished" having done no work.
+    case Source.source().spaces([]) do
+      {:ok, spaces} -> queue_spaces(spaces, trigger)
+      {:error, reason} -> {:error, "could not list the site's spaces: #{inspect(reason)}"}
+    end
+  end
 
-    spaces
-    |> Enum.with_index()
-    |> Enum.each(fn {space, position} -> queue(space.key, trigger, position) end)
+  # The first refusal stops the rest: half a sweep is not a sweep, and the next
+  # tick is soon enough to try the whole thing again.
+  defp queue_spaces(spaces, trigger) do
+    queued =
+      spaces
+      |> Enum.with_index()
+      |> Enum.reduce_while(:ok, fn {space, position}, :ok ->
+        case queue(space.key, trigger, position) do
+          :ok -> {:cont, :ok}
+          {:error, _reason} = failure -> {:halt, failure}
+        end
+      end)
 
-    Logger.info("sweep queued #{length(spaces)} spaces, #{@spacing_seconds}s apart",
-      trigger: trigger
-    )
+    case queued do
+      :ok ->
+        Logger.info("sweep queued #{length(spaces)} spaces, #{@spacing_seconds}s apart",
+          trigger: trigger
+        )
 
-    :ok
+        :ok
+
+      failure ->
+        failure
+    end
   end
 
   defp queue(space_key, trigger, position) do
@@ -79,7 +94,7 @@ defmodule ConfluencePhxMirror.Sync.SweepWorker do
 
     case Sync.enqueue(SpaceWorker, args, schedule_in: position * @spacing_seconds) do
       {:ok, _job} -> :ok
-      {:error, reason} -> raise "could not queue a sync of #{space_key}: #{inspect(reason)}"
+      {:error, reason} -> {:error, "could not queue a sync of #{space_key}: #{inspect(reason)}"}
     end
   end
 

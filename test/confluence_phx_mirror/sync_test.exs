@@ -621,9 +621,8 @@ defmodule ConfluencePhxMirror.SyncTest do
     end
 
     test "returns an error when the page does not exist" do
-      assert_raise RuntimeError, ~r/not_found/, fn ->
-        Sync.run(:page, confluence_id: 999_999)
-      end
+      assert {:error, message} = Sync.run(:page, confluence_id: 999_999)
+      assert message =~ "not_found"
     end
   end
 

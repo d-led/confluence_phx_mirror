@@ -79,6 +79,32 @@ defmodule ConfluencePhxMirror.Sync.RelinkTest do
     assert Mirror.get_page!(referrer.confluence_id).body_export == body(site_link(987_654))
   end
 
+  # A repair pass can name thousands of bodies, so it is one of the places a run
+  # spends minutes without listing a page — and the one place a stop that is only
+  # a row never reached: it touched every body before anyone noticed.
+  test "a run asked to stop touches no more bodies", %{space: space} do
+    referrer = page(space, confluence_id: 101, body_export: body(site_link(999)))
+    waiting_on(referrer, 999)
+    page(space, confluence_id: 999, title: "Hidden", slug: "Hidden")
+
+    {:ok, run} =
+      %ConfluencePhxMirror.Sync.SyncRun{}
+      |> ConfluencePhxMirror.Sync.SyncRun.changeset(%{
+        source: "confluence-demo",
+        mode: "snapshot",
+        status: "running",
+        started_at: DateTime.utc_now() |> DateTime.truncate(:second),
+        cancel_requested_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      })
+      |> Repo.insert()
+
+    # A stop is an exit reason, not an exception: it is how a process is told to
+    # end, and the reason says why.
+    assert catch_exit(Relink.run([999], run_id: run.id)) == {:sync_stop, :cancelled}
+
+    assert Mirror.get_page!(referrer.confluence_id).body_export == body(site_link(999))
+  end
+
   test "a body whose links all resolve is not written again", %{space: space} do
     referrer = page(space, confluence_id: 101, body_export: body(site_link(999)))
     waiting_on(referrer, 999)

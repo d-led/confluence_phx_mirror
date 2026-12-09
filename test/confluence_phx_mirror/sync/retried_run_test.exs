@@ -73,9 +73,8 @@ defmodule ConfluencePhxMirror.Sync.RetriedRunTest do
   end
 
   defp attempt_that_fails do
-    assert_raise RuntimeError, fn ->
-      Sync.run(:snapshot, source: FailingSource, job_id: @job, trigger: @trigger)
-    end
+    assert {:error, _message} =
+             Sync.run(:snapshot, source: FailingSource, job_id: @job, trigger: @trigger)
 
     Repo.one(from run in SyncRun, order_by: [desc: run.id], limit: 1)
   end

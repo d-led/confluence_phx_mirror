@@ -7,9 +7,10 @@ defmodule ConfluencePhxMirror.Sync.PeopleWorker do
   answers it too, but a snapshot also lists every page of every space, which is
   the wrong price for "somebody joined a group an hour ago".
 
-  The outcome is left to `Sync.run/2`, which records a failed run and re-raises
-  so that Oban retries; a run that returns is a run that finished. A sync already
-  in flight makes this job wait rather than drop the request.
+  The outcome is left to `Sync.run/2`, which records the run — finished,
+  stopped, or failed — and answers with it; a failed run goes back to Oban as
+  `{:error, message}` so its own attempt count applies. A sync already in flight
+  makes this job wait rather than drop the request.
   """
 
   use Oban.Worker,
@@ -32,6 +33,7 @@ defmodule ConfluencePhxMirror.Sync.PeopleWorker do
       {:ok, _run} -> :ok
       {:error, :paused} -> Sync.paused_wait()
       {:error, :already_running} -> Sync.wait_or_stand_down()
+      {:error, message} -> {:error, message}
     end
   end
 
