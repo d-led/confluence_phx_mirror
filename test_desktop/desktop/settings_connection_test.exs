@@ -36,6 +36,8 @@ defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
 
       Credentials.delete(Settings.account(@dc))
       Credentials.delete(Settings.account(@cloud))
+      Credentials.delete(Settings.oauth_account(@dc))
+      Credentials.delete(Settings.oauth_account(@cloud))
       restore(:workspace_home, previous_home)
       restore(:desktop_credentials, previous_store)
       File.rm_rf!(home)
@@ -155,5 +157,27 @@ defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
     refute Keyword.has_key?(config(HttpSource), :base_url)
     # What is not a connection stays: the address is the workspace's to state.
     assert config(HttpSource)[:page_size] == 25
+  end
+
+  # A client secret is filed under the site's *application* account, and "is a
+  # secret stored?" and "is this workspace ready?" are questions about the
+  # secret this workspace actually signs in with. Asked of the personal-token
+  # account, a saved client secret read as none — so the tool called a
+  # configured workspace unconfigured and served the setup form again, which is
+  # what "I enter the client secret and Save and continue does nothing" is.
+  test "a saved client secret is the secret this workspace reports" do
+    record(@dc, "data_center", %{
+      "auth" => %{
+        "mode" => "client_credentials",
+        "token_url" => "http://localhost:8090/rest/oauth2/latest/token",
+        "client_id" => "an-application"
+      }
+    })
+
+    :ok = Credentials.put(Settings.oauth_account(@dc), "the-client-secret")
+
+    assert Settings.secret() == {:ok, "the-client-secret"}
+    assert Settings.readiness() == :ready
+    assert Settings.configured?()
   end
 end

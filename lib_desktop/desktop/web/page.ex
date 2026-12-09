@@ -62,11 +62,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
       case Settings.secret() do
         {:ok, _secret} ->
           {"", ~s( placeholder="Stored for this site — type to replace it"),
-           "A token is stored for this site. Leave this empty to keep it, or type a new one."}
+           "A #{secret_noun()} is stored for this site. Leave this empty to keep it, or type a new one."}
 
         {:error, _none} ->
           {" required", "",
-           "Stored in this machine's credential store, never in a file. A token belongs to the site named above."}
+           "Stored in this machine's credential store, never in a file. A #{secret_noun()} belongs to the site named above."}
       end
 
     error =
@@ -687,6 +687,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
 
   defp noun(1), do: "space"
   defp noun(_count), do: "spaces"
+
+  # What the secret belongs to: an application's client secret or a person's
+  # token. The form asks for one of the two, and calling both a token is how a
+  # saved client secret read like a token that had not been kept.
+  defp secret_noun, do: if(Settings.client_credentials?(), do: "client secret", else: "token")
 
   # Where the list came from is the list's own business, not the settings': a
   # screen that named the configured site while showing the bundled sample's two

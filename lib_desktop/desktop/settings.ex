@@ -311,14 +311,23 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     end
   end
 
-  # The account a token is filed under carries the site, so asking whether a
-  # workspace is ready cannot be the thing that creates it.
+  # The secret this workspace signs in with, filed under the account that
+  # matches *how* it signs in: an application's client secret lives under
+  # `<site>:oauth`, a personal token under `<site>`. Asking for the personal
+  # token's account in client-credentials mode is how a saved client secret read
+  # as "no secret" — the form said the field was required, and the tool called a
+  # configured workspace unconfigured, so "Save and continue" went nowhere.
   defp stored_secret(site) do
-    case account(site) do
+    case secret_account_for(site) do
       nil -> {:error, :not_found}
       id -> Credentials.fetch(id)
     end
   end
+
+  # An application's secret is not a personal token, and the environment's token
+  # (`CM_ATL_TOKEN`) is a personal token: it is never offered in its place.
+  defp secret_account_for(site),
+    do: if(client_credentials?(), do: oauth_account(site), else: account(site))
 
   defp secret_for(site) do
     case stored_secret(site) do
@@ -332,7 +341,8 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # for whatever address a form holds would send a provisioned secret to a site
   # nobody provisioned, which is the whole of what keying by site prevents.
   defp env_secret(site) do
-    with env_site when is_binary(env_site) <- suggested_site(),
+    with false <- client_credentials?(),
+         env_site when is_binary(env_site) <- suggested_site(),
          true <- ConfluencePhxMirror.SiteUrl.same?(site, env_site),
          token when is_binary(token) <- from_env("CM_ATL_TOKEN") do
       {:ok, token}
@@ -651,7 +661,11 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   @doc "Forgets everything about this workspace, including its secret."
   @spec forget() :: :ok
   def forget do
-    with id when is_binary(id) <- account(site()), do: Credentials.delete(id)
+    # Both accounts: a site may have been reached with a personal token and with
+    # an application's credentials, and forgetting the workspace is not a
+    # reason to leave one of the two secrets in the login keychain.
+    for id <- [account(site()), oauth_account(site())], is_binary(id), do: Credentials.delete(id)
+
     File.rm(file())
     :ok
   end
