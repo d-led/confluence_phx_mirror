@@ -258,7 +258,6 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
       |> drop_undeclared_macro_chrome(context)
       |> Adf.repair(context)
       |> expand_raw_html(context)
-      |> drop_empty_headings()
 
     # Links are collected *before* rewriting, while hrefs still carry the
     # Confluence identity the link table needs.
@@ -278,42 +277,6 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
       |> restore_spaces()
 
     %{html: rewritten, links: links, text: plain_text(rewritten)}
-  end
-
-  # A heading with nothing to read in it is not a heading. Confluence's editor
-  # leaves one behind when the text of a heading is deleted and its line break is
-  # not: the site draws an empty line, and drawn here it is a stray rule, a gap
-  # the reader cannot explain, and a permalink glyph ("#") on a line of its own.
-  # A heading that holds a picture is not empty — that is how a page's banner is
-  # written — so a heading keeps everything it can still show.
-  @heading_tags ~w(h1 h2 h3 h4 h5 h6)
-  @media_tags ~w(img iframe video audio svg picture canvas table object embed)
-
-  defp drop_empty_headings(nodes) do
-    nodes
-    |> Enum.reject(&empty_heading?/1)
-    |> Enum.map(&descend_headings/1)
-  end
-
-  defp descend_headings({tag, attrs, children}) when is_binary(tag),
-    do: {tag, attrs, drop_empty_headings(children)}
-
-  defp descend_headings(other), do: other
-
-  defp empty_heading?({tag, _attrs, children}) when tag in @heading_tags do
-    children |> Floki.text() |> String.trim() == "" and not shows_media?(children)
-  end
-
-  defp empty_heading?(_node), do: false
-
-  defp shows_media?(nodes) do
-    Enum.any?(nodes, fn
-      {tag, _attrs, children} when is_binary(tag) ->
-        tag in @media_tags or shows_media?(children)
-
-      _text_or_comment ->
-        false
-    end)
   end
 
   @doc "Plain text of rendered HTML, used for Postgres full-text search."

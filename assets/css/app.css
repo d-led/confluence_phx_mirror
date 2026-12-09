@@ -205,22 +205,35 @@
 .confluence-content h4,
 .confluence-content h5,
 .confluence-content h6 {
-  margin: 1.1em 0 0.4em;
+  margin: 1.25em 0 0.5em;
   /* Atlassian's own heading weight is medium, not bold: a page whose intro
      sits in a heading (as the demo space's does) was a wall of bold, which is
      not what the same page looks like on the site. */
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.3;
   scroll-margin-top: 5.5rem;
 }
 
+/* One scale for the whole body, read off the base size rather than picked per
+   heading: 1.65 / 1.35 / 1.15 / 1rem is 26 / 21.6 / 18.4 / 16px against a
+   15.2px body, which is the proportion Confluence's own editor uses. */
 .confluence-content h1 {
-  font-size: 1.75rem;
+  font-size: 1.65rem;
 }
 .confluence-content h2 {
-  font-size: 1.5rem;
+  font-size: 1.35rem;
   border-bottom: 1px solid var(--color-base-300);
   padding-bottom: 0.25rem;
+}
+/* A heading that carries a picture is a banner, not a section title: the rule
+   that says "a section starts here" lands under the banner's own text, where it
+   reads as a line drawn across a paragraph. The sentences an author writes
+   inside such a heading are prose, so they are set like prose — the heading's
+   own tight leading is for a title, not for two lines of a paragraph. */
+.confluence-content h2:has(img) {
+  border-bottom: 0;
+  padding-bottom: 0;
+  line-height: 1.45;
 }
 .confluence-content h3 {
   font-size: 1.15rem;
@@ -229,16 +242,17 @@
   font-size: 1rem;
 }
 
-/* A heading holding nothing but a line break: Confluence's editor leaves one
-   behind when a heading's text is deleted and its break is not. The site draws
-   an empty line; here it drew a stray rule and a gap nobody could explain. The
-   renderer drops such a heading when it draws the page (`Sync.Renderer`), and
-   these two shapes are for the copies already stored — a page re-read loses the
-   heading for good. */
+/* A heading holding nothing but a line break is how the editor writes a blank
+   line *inside* a heading — the space a page's author put between a banner and
+   what follows. It is kept, because the site shows that space; what it is not
+   allowed to do is draw the section rule, which is what made it look like a
+   mistake. The permalink glyph is hidden everywhere until a heading is pointed
+   at (below), so the blank line carries nothing else either. */
 .confluence-content :is(h1, h2, h3, h4, h5, h6):has(> br:only-child),
 .confluence-content
   :is(h1, h2, h3, h4, h5, h6):has(> span:only-child > br:only-child) {
-  display: none;
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 /* A heading a reader can link to. The id is Confluence's own, so an anchor

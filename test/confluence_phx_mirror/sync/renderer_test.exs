@@ -40,23 +40,26 @@ defmodule ConfluencePhxMirror.Sync.RendererTest do
   end
 
   describe "a heading with nothing in it" do
-    # A demo space's own front page: the intro sits in a heading with a banner
-    # in it, and the heading after it was emptied in the editor — a break left
-    # inside a span, nothing else. Drawn as it stands it is a rule across the
-    # page and a gap before the list, with a permalink "#" alone on a line.
-    test "is dropped when the site left a line break in it" do
+    # A demo space's front page: the banner and the intro live in one heading,
+    # and the heading after it holds only a line break — the blank line its
+    # author drew between the intro and the list. It is spacing, and the site
+    # shows it; deleting it pulled the list up under the intro. What made it
+    # look like a mistake was the section rule and the permalink glyph, and both
+    # are the stylesheet's business (an empty heading draws no border, and the
+    # glyph is hidden until a heading is pointed at).
+    test "is kept, because it is the blank line the author drew" do
       body =
         ~s(<h2 id="intro"><span><img src="/attachments/ENG/100/banner.png"/></span></h2>) <>
-          ~s(<h3 id="empty"><span><br/></span></h3><ol><li>one</li></ol>)
+          ~s(<h2 id="blank"><span><br/></span></h2><ol><li>one</li></ol>)
 
       rendered = Renderer.render(body, context())
 
-      assert rendered.html =~ "intro"
-      refute rendered.html =~ "empty"
+      assert rendered.html =~ ~s(id="intro")
+      assert rendered.html =~ ~s(id="blank")
       assert rendered.html =~ "<ol>"
     end
 
-    test "keeps the heading when all it holds is a picture" do
+    test "keeps a banner heading and the picture in it" do
       rendered =
         Renderer.render(
           ~s(<h2 id="banner"><img src="/attachments/ENG/100/banner.png"/></h2>),

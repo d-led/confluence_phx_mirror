@@ -17,6 +17,11 @@ function addHeadingAnchors(root = document) {
   root.querySelectorAll(HEADINGS).forEach((heading) => {
     if (heading.querySelector(":scope > .heading-anchor")) return;
 
+    // A heading holding only a line break is the editor's blank line, not a
+    // section: there is nothing to link to, and the glyph would be the only
+    // thing on it.
+    if (heading.textContent.trim() === "") return;
+
     const link = document.createElement("a");
     link.className = "heading-anchor";
     // The fragment is the id verbatim: ids may be non-ASCII, and a browser
