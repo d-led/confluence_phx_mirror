@@ -255,7 +255,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLive do
   defp shown_count(shown, held), do: "#{shown} of #{held} shown"
 
   defp shown_tooltip(held) when held >= @limit,
-    do: "The log keeps the last #{@limit} lines; older ones have fallen off the end."
+    do:
+      "The log keeps the last #{@limit} lines; ordinary lines fall off the end before errors do."
 
   defp shown_tooltip(_held), do: "Every line the log holds."
 

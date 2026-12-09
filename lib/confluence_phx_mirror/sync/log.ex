@@ -148,6 +148,12 @@ defmodule ConfluencePhxMirror.Sync.Log do
   # A ring with its counts kept as lines come in and go out: a page watching the
   # log asks "how many warnings so far?" on every line, and counting four
   # hundred entries each time is how a log becomes the expensive part of a sync.
+  #
+  # The window sheds its oldest *ordinary* line first. A site that refuses a
+  # thousand calls writes more lines than the window holds, and the lines a
+  # reader opens the page to find are the errors: a storm of them used to push
+  # every error out of the window and leave a page that said the run failed with
+  # nothing on it to say why.
   defp keep(state, entry) do
     counts = Map.update!(state.counts, entry.level, &(&1 + 1))
     entries = :queue.in(entry, state.entries)
@@ -155,9 +161,36 @@ defmodule ConfluencePhxMirror.Sync.Log do
     if state.held < @limit do
       %{state | entries: entries, counts: counts, held: state.held + 1}
     else
-      {{:value, leaving}, entries} = :queue.out(entries)
-      %{state | entries: entries, counts: Map.update!(counts, leaving.level, &(&1 - 1))}
+      shed(%{state | entries: entries, counts: counts}, entries)
     end
+  end
+
+  defp shed(state, entries) do
+    case :queue.out(entries) do
+      # The ordinary case: the oldest line is not one of the lines kept.
+      {{:value, %{level: :error} = _kept}, _rest} -> shed_first_ordinary(state, entries)
+      {{:value, leaving}, rest} -> drop(state, rest, leaving)
+    end
+  end
+
+  # Only while the front of the window is an error: the oldest line that is not
+  # one has to go instead, wherever it is. Walking the window here is what keeps
+  # the walk out of the ordinary case above.
+  defp shed_first_ordinary(state, entries) do
+    lines = :queue.to_list(entries)
+    # A window of nothing but errors keeps its newest, as it did before.
+    index = Enum.find_index(lines, &(&1.level != :error)) || 0
+    {leaving, kept} = List.pop_at(lines, index)
+
+    drop(state, :queue.from_list(kept), leaving)
+  end
+
+  defp drop(state, entries, leaving) do
+    %{
+      state
+      | entries: entries,
+        counts: Map.update!(state.counts, leaving.level, &(&1 - 1))
+    }
   end
 
   defp empty_counts, do: %{debug: 0, info: 0, warn: 0, error: 0}

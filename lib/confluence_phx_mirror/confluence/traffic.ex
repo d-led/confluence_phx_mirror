@@ -34,6 +34,7 @@ defmodule ConfluencePhxMirror.Confluence.Traffic do
           throttled: non_neg_integer(),
           waited_ms: non_neg_integer(),
           failed: non_neg_integer(),
+          failures: %{String.t() => pos_integer()},
           statuses: %{status() => pos_integer()},
           slowest: {non_neg_integer(), String.t()} | nil
         }
@@ -106,6 +107,7 @@ defmodule ConfluencePhxMirror.Confluence.Traffic do
       throttled: get(:throttled),
       waited_ms: get(:waited_ms),
       failed: get(:failed),
+      failures: failures(),
       statuses: statuses(),
       slowest: slowest()
     }
@@ -124,7 +126,7 @@ defmodule ConfluencePhxMirror.Confluence.Traffic do
       "avg #{summary.avg_ms} ms",
       retried(summary.retries),
       throttled(summary.throttled, summary.waited_ms),
-      failed_count(summary.failed),
+      failed_count(summary),
       slowest_call(summary.slowest)
     ]
     |> Enum.reject(&is_nil/1)
@@ -153,8 +155,32 @@ defmodule ConfluencePhxMirror.Confluence.Traffic do
   defp throttled(count, waited_ms),
     do: "#{number(count)} throttled (#{duration(waited_ms)} waited)"
 
-  defp failed_count(0), do: nil
-  defp failed_count(count), do: "#{number(count)} failed"
+  defp failed_count(%{failed: 0}), do: nil
+
+  # "1,340 failed" alone reads as "the mirror broke". The labels say what failed,
+  # and a call refused for a whole minute of throttling is the site's answer
+  # rather than a defect here.
+  defp failed_count(%{failed: count} = summary) do
+    case summary |> Map.get(:failures, %{}) |> Enum.sort_by(fn {_label, n} -> -n end) do
+      [] ->
+        "#{number(count)} failed"
+
+      labels ->
+        "#{number(count)} failed (" <>
+          Enum.map_join(labels, ", ", fn {label, n} -> "#{number(n)} #{label}" end) <> ")"
+    end
+  end
+
+  # What failed, by label: a status the site answered with, or `throttled` for a
+  # `429` that outlived the retry budget.
+  defp failures do
+    table()
+    |> :ets.tab2list()
+    |> Enum.reduce(%{}, fn
+      {{:failure, label}, count}, acc -> Map.put(acc, to_string(label), count)
+      _other, acc -> acc
+    end)
+  end
 
   defp slowest_call(nil), do: nil
   defp slowest_call({duration_ms, label}), do: "slowest #{label} #{duration_ms} ms"

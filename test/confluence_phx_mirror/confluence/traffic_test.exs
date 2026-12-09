@@ -47,6 +47,21 @@ defmodule ConfluencePhxMirror.Confluence.TrafficTest do
     assert Traffic.summary().failed == 1
   end
 
+  # "1,340 failed" alone reads as "the mirror broke". The sentence names what
+  # failed, so a site that throttled the client for a whole minute reads as the
+  # site's answer rather than as a defect here.
+  test "the summary says what failed, not only how many" do
+    Traffic.request(429, 5, 0)
+    Traffic.failed(:throttled)
+    Traffic.failed(:throttled)
+    Traffic.request(503, 5, 0)
+    Traffic.failed(503)
+
+    sentence = Traffic.describe(Traffic.summary())
+
+    assert sentence =~ "3 failed (2 throttled, 1 503)"
+  end
+
   test "keeps the slowest call, which is the one worth looking at first" do
     Traffic.slowest("GET /content", 40)
     Traffic.slowest("GET /space", 120)

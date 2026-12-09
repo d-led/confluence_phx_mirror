@@ -716,7 +716,7 @@ defmodule ConfluencePhxMirror.Sync do
   defp check_paused! do
     # A pause is not an error and does not unwind as one: the work stops, and
     # the process that owns the run says why (see `Stop`).
-    if Settings.sync_paused?(), do: Stop.now({:paused, "the mirror was set to stop reading"})
+    if Settings.sync_paused?(), do: Stop.now({:paused, Settings.paused_sentence()})
     :ok
   end
 
@@ -1383,8 +1383,10 @@ defmodule ConfluencePhxMirror.Sync do
   defp detail_backlog, do: Settings.sync_detail_backlog()
 
   # A source that refused answers with what it means for the run, as a term:
-  # a failure the row records, or a throttle the run stops for. Nothing here
-  # raises — a stop is `Stop.now/1`'s job and a failure is the caller's answer.
+  # a failure the row records, or a stop it ends with. Nothing here raises.
+  defp source_answer(_scope, _id, {:paused, sentence}),
+    do: {:stopped, {:paused, sentence}}
+
   defp source_answer(scope, id, reason) do
     # A site that throttled the client past every retry did not break the run:
     # it told it to come back. The run stops, keeping what it wrote.

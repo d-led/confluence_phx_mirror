@@ -663,8 +663,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
           %{kind: :http, url: url, status: status}
         )
 
-        Process.sleep(backoff(attempt))
-        attempt(url, attempt + 1)
+        stopped_or(backoff(attempt), fn -> attempt(url, attempt + 1) end)
 
       status == 401 ->
         Traffic.failed(status)
@@ -684,6 +683,19 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
         Traffic.failed(status)
         refused(url, status, elapsed, response.body)
         {:error, {:http, status, body_snippet(response.body)}}
+    end
+  end
+
+  # A wait before the next attempt, unless the mirror was set to stop reading:
+  # a pause that only applies to the *next* run is a pause a request sleeping
+  # through a minute of backoff never notices, which is what an operator sees as
+  # "pause did nothing".
+  defp stopped_or(wait_ms, again) do
+    if Settings.sync_paused?() do
+      {:error, {:paused, Settings.paused_sentence()}}
+    else
+      Process.sleep(wait_ms)
+      again.()
     end
   end
 
@@ -734,8 +746,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
           %{kind: :http, url: url, status: 429}
         )
 
-        Process.sleep(wait_ms)
-        again.(attempt + 1)
+        stopped_or(wait_ms, fn -> again.(attempt + 1) end)
 
       {:come_back, seconds} ->
         # Longer than a request may sit still: sleeping through it is what turned

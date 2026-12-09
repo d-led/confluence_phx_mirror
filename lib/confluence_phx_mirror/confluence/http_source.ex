@@ -1396,8 +1396,14 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
         log_call(:warn, method, url, facts, note)
 
-        Process.sleep(wait_ms)
-        request(method, url, options, attempt + 1)
+        # A pause that only applies to the *next* run is a pause a request
+        # sleeping through a minute of backoff never notices.
+        if Settings.sync_paused?() do
+          {:error, {:paused, Settings.paused_sentence()}}
+        else
+          Process.sleep(wait_ms)
+          request(method, url, options, attempt + 1)
+        end
 
       {:throttled, seconds} ->
         # The site asked to be left alone for longer than a request may sit

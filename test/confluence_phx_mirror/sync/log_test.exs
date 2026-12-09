@@ -90,4 +90,33 @@ defmodule ConfluencePhxMirror.Sync.LogTest do
     assert [entry] = Log.entries()
     assert entry.message == "sync failed: the site went away"
   end
+
+  # A site that refuses a thousand calls writes more lines than the window
+  # holds, and the lines a reader opens the page to find are the errors. A
+  # storm of them used to push every error out of the window and leave a page
+  # that said the run failed with nothing on it to say why.
+  test "a storm of lines does not push the errors out of the window" do
+    for n <- 1..Log.limit(), do: Log.add(:debug, "GET /content #{n} 200")
+
+    Log.add(:error, "GET /content 429 — the site is throttling the client")
+
+    for n <- 1..20, do: Log.add(:debug, "GET /content again #{n} 200")
+
+    entries = Log.entries()
+
+    assert Enum.any?(entries, &(&1.message =~ "the site is throttling"))
+    assert length(entries) == Log.limit()
+    assert Enum.count(entries, &(&1.level == :error)) == 1
+  end
+
+  test "the oldest ordinary line is the one that goes" do
+    for n <- 1..Log.limit(), do: Log.add(:info, "line #{n}")
+    Log.add(:info, "line last")
+
+    messages = Enum.map(Log.entries(), & &1.message)
+
+    refute "line 1" in messages
+    assert "line last" in messages
+    assert hd(messages) == "line 2"
+  end
 end

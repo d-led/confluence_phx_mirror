@@ -728,6 +728,46 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
     %{"operation" => %{"operationKey" => "read", "targetType" => "space"}, "subject" => subject}
   end
 
+  # The line the operator reads is the only place the site's own words arrive:
+  # 1,340 "failed" in a summary, with nothing on the page saying what the site
+  # said, is why the sync log grew this rule.
+  test "a refusal is a line that carries the code and the site's words" do
+    ConfluencePhxMirror.Sync.Log.clear()
+
+    stub(fn conn ->
+      conn
+      |> Req.Test.json(%{"message" => "Please contact your administrator"})
+      |> Map.put(:status, 500)
+    end)
+
+    assert {:error, {:http, 500, body}} = DcHttpSource.spaces([])
+    assert body =~ "contact your administrator"
+
+    # The attempt that ended the call is the error line; the one before it is
+    # the retry's warning, and both name what the site said.
+    last =
+      ConfluencePhxMirror.Sync.Log.entries()
+      |> Enum.filter(&(&1.message =~ " 500 "))
+      |> List.last()
+
+    assert last.level == :error
+    assert last.message =~ "Please contact your administrator"
+  end
+
+  # The button promises that nothing is read from the site. A request sleeping
+  # out a minute of backoff used to keep reading once it woke, which is what an
+  # operator sees as "pause did nothing".
+  test "a paused mirror stops instead of waiting out a retry" do
+    TestConfig.put(:sync, paused: true)
+
+    Req.Test.expect(__MODULE__, 1, fn conn ->
+      conn |> Req.Test.json(%{"message" => "boom"}) |> Map.put(:status, 500)
+    end)
+
+    assert {:error, {:paused, sentence}} = DcHttpSource.spaces([])
+    assert sentence =~ "stop reading"
+  end
+
   defp header(conn, name) do
     conn.req_headers |> List.keyfind(name, 0) |> then(&(&1 && elem(&1, 1)))
   end

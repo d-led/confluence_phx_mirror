@@ -283,6 +283,16 @@ defmodule ConfluencePhxMirror.Settings do
   def sync_paused?, do: effective("sync.paused") == true
 
   @doc """
+  What a run says when it stopped because of the switch above.
+
+  One spelling: the sync's own check and both HTTP clients quote it, so a run
+  that stopped from inside a retry and one stopped between two pages read the
+  same on the row.
+  """
+  @spec paused_sentence() :: String.t()
+  def paused_sentence, do: "the mirror was set to stop reading"
+
+  @doc """
   Whether the mail queue is paused.
 
   A paused queue keeps filling and nothing leaves the mirror: instant
