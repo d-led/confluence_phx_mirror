@@ -25,6 +25,8 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       api_token: "dc-pat",
       retries: 2,
       retry_backoff_ms: 0,
+      throttle_retries: 2,
+      throttle_backoff_ms: 0,
       req_options: [plug: {Req.Test, __MODULE__}]
     ]
 
@@ -593,6 +595,63 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       stub(fn conn -> Plug.Conn.send_resp(conn, 200, "<html>login</html>") end)
 
       assert {:error, :invalid_json} = DcHttpSource.spaces([])
+    end
+
+    # A `429` is the site telling the client to stop, so it is asked again as
+    # often as a throttle is worth asking — not as often as a flaky server —
+    # and then the number goes to the run, which comes back later.
+    test "a site that keeps refusing with 429 is handed to the run, not retried forever" do
+      on_exit(fn -> ConfluencePhxMirror.Confluence.RateLimiter.configure(5, 5) end)
+
+      stub(fn conn ->
+        send(self(), :asked)
+        Plug.Conn.send_resp(conn, 429, "<html>Too Many Requests</html>")
+      end)
+
+      assert {:error, {:throttled, _seconds}} = DcHttpSource.spaces([])
+      assert_received :asked
+      assert_received :asked
+      refute_received :asked
+    end
+
+    # The old client ignored the site's own number when it was large and asked
+    # again a quarter of a second later, which is how one throttle became a
+    # storm of them.
+    test "a site that names a long wait is not asked again at all" do
+      on_exit(fn -> ConfluencePhxMirror.Confluence.RateLimiter.configure(5, 5) end)
+
+      stub(fn conn ->
+        send(self(), :asked)
+
+        conn
+        |> Plug.Conn.put_resp_header("retry-after", "300")
+        |> Plug.Conn.send_resp(429, "")
+      end)
+
+      assert {:error, {:throttled, 300}} = DcHttpSource.spaces([])
+      assert_received :asked
+      refute_received :asked
+    end
+
+    # Not every install answers with `Retry-After`: a rate-limiting proxy in
+    # front of one publishes when it will be ready again instead, and that
+    # number is just as good as the other.
+    test "a proxy's reset header is read as the wait" do
+      on_exit(fn -> ConfluencePhxMirror.Confluence.RateLimiter.configure(5, 5) end)
+      ready_at = System.system_time(:second) + 240
+
+      stub(fn conn ->
+        send(self(), :asked)
+
+        conn
+        |> Plug.Conn.put_resp_header("x-ratelimit-reset", Integer.to_string(ready_at))
+        |> Plug.Conn.send_resp(429, "")
+      end)
+
+      assert {:error, {:throttled, seconds}} = DcHttpSource.spaces([])
+      assert seconds in 230..240
+      assert_received :asked
+      refute_received :asked
     end
   end
 

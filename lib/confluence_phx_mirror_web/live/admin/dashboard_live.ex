@@ -101,9 +101,11 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
 
   # A run moved. The message says only which row, because the row is the state:
   # reading it again is the one way a screen cannot show a number that never
-  # existed.
+  # existed. Both readers of the row read it here — the strip above and the
+  # table below — because a run that writes its counters while it works is a
+  # table row that changes.
   def handle_info({:sync_run_changed, _run_id}, socket) do
-    {:noreply, refresh_progress(socket)}
+    {:noreply, socket |> refresh_progress() |> assign_rows()}
   end
 
   def handle_info(:progress, socket) do
@@ -424,14 +426,9 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   # the totals, the run table, the audit tail, the recent pages, and what this
   # node occupies.
   defp assign_stats(socket) do
-    runs =
-      Repo.all(
-        from r in SyncRun,
-          order_by: [desc: r.started_at],
-          limit: 8
-      )
-
-    assign(socket,
+    socket
+    |> assign_rows()
+    |> assign(
       paused?: Settings.sync_paused?(),
       stats: Mirror.stats(),
       # What this node occupies and the room beside it: the mount is the last
@@ -444,9 +441,6 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
       # The shell's switcher draws a window of the directory, so the dashboard
       # sends a window.
       spaces: Mirror.list_spaces(limit: Plugs.SiteContext.switcher_limit()),
-      # Queue and history are one list: what waits is what an operator can still
-      # stop, and it reads next to what already ran.
-      rows: sync_rows(Sync.queued(), runs),
       audit: Audit.recent(18),
       recent_pages: Mirror.recent_pages(8),
       last_sync: Mirror.last_successful_sync_run(),
@@ -455,6 +449,20 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
       # question only a full re-read could answer.
       upstream: upstream_pages()
     )
+  end
+
+  # The run table alone, which a live run asks for: queue and history are one
+  # list, because what waits is what an operator can still stop and it reads
+  # next to what already ran.
+  defp assign_rows(socket) do
+    runs =
+      Repo.all(
+        from r in SyncRun,
+          order_by: [desc: r.started_at],
+          limit: 8
+      )
+
+    assign(socket, rows: sync_rows(Sync.queued(), runs))
   end
 
   defp upstream_pages do
@@ -1278,7 +1286,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
       # A run from before the scope column was always a whole-site pull.
       scope: run.scope || "whole site",
       status: run.status,
-      duration: Time.duration(run.started_at, run.finished_at),
+      # A run that has not finished has no end to measure to, so it is measured
+      # to now: the table says how long it has been going, which is the question
+      # a reader has while it runs.
+      duration: Time.duration(run.started_at, run.finished_at || DateTime.utc_now()),
       # What the site listed for this run's window, and of those, what had to be
       # fetched and what was already up to date. A run's numbers are its window,
       # not the mirror: the mirror's size is `Mirror.stats/0`, printed above.

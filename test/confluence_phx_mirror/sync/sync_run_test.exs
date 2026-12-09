@@ -26,4 +26,19 @@ defmodule ConfluencePhxMirror.Sync.SyncRunTest do
 
     assert SyncRun.trigger(run) == "the admin dashboard, by ops@acme.com"
   end
+
+  # A run still going has written the number it has reached, not the list of
+  # errors it will keep at the end; a finished one wrote the list. Both answer
+  # "how many pages failed so far", so `summary/1` answers with a count.
+  test "a run that is still going counts the errors it has reached" do
+    run = %SyncRun{stats: %{"errors_so_far" => 7}}
+
+    assert %{errors: 7} = SyncRun.summary(run)
+  end
+
+  test "a run that has finished counts the errors it kept" do
+    errors = [%{"kind" => "page"}, %{"kind" => "attachment"}]
+
+    assert %{errors: 2} = SyncRun.summary(%SyncRun{stats: %{"errors" => errors}})
+  end
 end

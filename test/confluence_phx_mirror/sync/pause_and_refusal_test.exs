@@ -101,6 +101,42 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
     end
   end
 
+  # The demo site, throttling every detail read: what a site answers with when
+  # the client has asked it too much for a while.
+  defmodule ThrottledSource do
+    @behaviour ConfluencePhxMirror.Confluence.Source
+
+    @impl true
+    defdelegate name(), to: DemoSource
+    @impl true
+    defdelegate kind(), to: DemoSource
+    @impl true
+    defdelegate spaces(opts), to: DemoSource
+    @impl true
+    defdelegate pages(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate page(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate space_permissions(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate group_members(group_name, opts), to: DemoSource
+    @impl true
+    defdelegate user_status(account_id, opts), to: DemoSource
+    @impl true
+    defdelegate changed_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate touched_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate attachment_data(attachment, opts), to: DemoSource
+
+    @impl true
+    def comments(_confluence_id, _opts), do: {:error, {:throttled, 42}}
+    @impl true
+    def attachments(_confluence_id, _opts), do: {:error, {:throttled, 42}}
+    @impl true
+    def restrictions(_confluence_id, _opts), do: {:error, {:throttled, 42}}
+  end
+
   setup do
     Settings.reload()
 
@@ -123,10 +159,10 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
   end
 
   # Ten refusals are not a flaky site, they are an answer. The run stops and
-  # says what the site said, rather than reporting the same refusal for every
-  # page that follows. A failed run is recorded and then raised to its caller,
-  # so the row is what this reads.
-  test "a site refusing every read stops the run, in the site's own words" do
+  # says what the answer means — the token was taken, the read was not allowed —
+  # rather than reporting the same refusal for every page that follows. A failed
+  # run is recorded and then raised to its caller, so the row is what this reads.
+  test "a site refusing every read stops the run, and says what it means" do
     message =
       try do
         Sync.run(:space, space_key: "ENG", source: RefusingSource, force: true)
@@ -135,8 +171,8 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
         error in ConfluencePhxMirror.Sync.Refused -> error.message
       end
 
-    assert message =~ "refused"
-    assert message =~ "may not read this page"
+    assert message =~ "refused 10 reads in a row"
+    assert message =~ "would not let it read this"
     assert message =~ "check that the connection"
 
     run = last_space_run()
@@ -153,6 +189,18 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
 
     assert Repo.aggregate(ConfluencePhxMirror.Mirror.Page, :count) > 0
     assert last_space_run().stats["pages"] > 0
+  end
+
+  # A `429` that outlived the client's retries is the site telling the client to
+  # go away for a while — not twenty pages failing. The run ends as paused, keeps
+  # what it wrote, and the schedule comes back to the rest.
+  test "a site throttling the reads pauses the run instead of failing every page" do
+    assert {:ok, run} =
+             Sync.run(:space, space_key: "ENG", source: ThrottledSource, force: true)
+
+    assert run.status == "cancelled"
+    assert run.error =~ "paused: the site is throttling the mirror (429) and asked for 42s"
+    assert run.error =~ "reads the rest when it runs again"
   end
 
   defp last_space_run do

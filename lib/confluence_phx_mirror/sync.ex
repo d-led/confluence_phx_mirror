@@ -268,8 +268,8 @@ defmodule ConfluencePhxMirror.Sync do
       Cancelled ->
         finish_cancelled(run, actor, trigger)
 
-      Paused ->
-        finish_paused(run, actor, trigger)
+      paused in Paused ->
+        finish_paused(run, actor, trigger, paused)
 
       error ->
         fail_run(run, Exception.message(error), __STACKTRACE__, trigger)
@@ -667,11 +667,15 @@ defmodule ConfluencePhxMirror.Sync do
     {:ok, run}
   end
 
-  defp finish_paused(run, actor, trigger) do
+  defp finish_paused(run, actor, trigger, paused) do
     # A pause is not a failure and not a person's stop: the run makes no calls
     # from the moment the switch is flipped — a pause that only applies to the
     # *next* run is a pause a forty-minute run never notices. What was written
     # stays, and resuming reads the rest.
+    #
+    # The same ending serves a site that throttled the client past every retry:
+    # the mirror did not break and the pages it wrote are whole, so the row says
+    # what stopped it and the schedule comes back to the rest.
     stats = Repo.get(SyncRun, run.id).stats || %{}
 
     {:ok, run} =
@@ -681,8 +685,8 @@ defmodule ConfluencePhxMirror.Sync do
         finished_at: now(),
         stats: stats,
         error:
-          "paused: the mirror was set to stop reading, so the run stopped after " <>
-            "#{stats["pages"] || 0} pages; it reads the rest when the pause ends"
+          "paused: #{paused.message}; the run stopped after " <>
+            "#{stats["pages"] || 0} pages, and reads the rest when it runs again"
       })
       |> Repo.update()
 
@@ -742,18 +746,32 @@ defmodule ConfluencePhxMirror.Sync do
     Repo.exists?(from(r in SyncRun, where: r.id == ^run_id and not is_nil(r.cancel_requested_at)))
   end
 
-  # The refusals are the newest first, so the first twenty are the twenty most
-  # recent pages: a run that hit one locked page and carried on is not stopped by
-  # the refusal it logged two hundred pages ago.
-  defp stop_if_refused!(errors) do
+  # The newest refusal is at the head, because errors are prepended. A throttle
+  # stops the run at once — the site has said "not now", and every further page
+  # spends the same answer — where a refusal has to be the whole of the newest
+  # few: a run that hit ten locked pages while reading a thousand is not a run
+  # that lost its credentials.
+  defp stop_when_the_site_refuses!(errors) do
     case Enum.take(errors, @refusals_before_stopping) do
-      refusals when length(refusals) == @refusals_before_stopping ->
-        if Enum.all?(refusals, &refusal?/1), do: raise(Refused, refusals)
+      newest ->
+        case Enum.find_value(newest, &throttled_for/1) do
+          nil ->
+            if length(newest) == @refusals_before_stopping and Enum.all?(newest, &refusal?/1),
+              do: raise(Refused, newest)
 
-      _fewer ->
-        :ok
+          seconds ->
+            raise Paused, "the site is throttling the mirror (429) and asked for #{seconds}s"
+        end
     end
   end
+
+  # The number the site asked to be left alone for, wherever the answer nested
+  # it: a page's restrictions, comments and files all read the same client.
+  defp throttled_for(%{reason: reason}), do: throttle_in(reason)
+
+  defp throttle_in({:throttled, seconds}) when is_integer(seconds), do: seconds
+  defp throttle_in({_scope, reason}), do: throttle_in(reason)
+  defp throttle_in(_other), do: nil
 
   defp refusal?(%{reason: {:forbidden, _detail}}), do: true
   defp refusal?(%{reason: {:unauthorized, _detail}}), do: true
@@ -1372,7 +1390,15 @@ defmodule ConfluencePhxMirror.Sync do
   defp detail_backlog, do: Settings.sync_detail_backlog()
 
   defp raise_source_error(scope, id, reason) do
-    raise "Confluence #{scope} fetch failed#{if id, do: " for #{inspect(id)}"}: #{inspect(reason)}"
+    # A site that throttled the client past every retry did not break the run:
+    # it told it to come back. The run ends paused, keeping what it wrote.
+    case throttle_in(reason) do
+      nil ->
+        raise "Confluence #{scope} fetch failed#{if id, do: " for #{inspect(id)}"}: #{inspect(reason)}"
+
+      seconds ->
+        raise Paused, "the site is throttling the mirror (429) and asked for #{seconds}s"
+    end
   end
 
   # A snapshot is the only run that sees the whole site, so it is the only run
@@ -1963,7 +1989,9 @@ defmodule ConfluencePhxMirror.Sync do
              absent + flagged}
 
           {:error, reason} ->
-            {entries, counts, [error("space", space.key, reason) | errors], absent}
+            errors = [error("space", space.key, reason) | errors]
+            stop_when_the_site_refuses!(errors)
+            {entries, counts, errors, absent}
         end
       end)
 
@@ -2069,7 +2097,7 @@ defmodule ConfluencePhxMirror.Sync do
       # Both of these read memory, so they can run on every page: a pause must
       # stop a four-page space as promptly as a four-hundred-thousand-page one.
       check_paused!()
-      stop_if_refused!(errors)
+      stop_when_the_site_refuses!(errors)
 
       if rem(counts.changed + counts.unchanged, @cancel_check_every) == 0 do
         check_cancelled!(opts)
@@ -2370,51 +2398,84 @@ defmodule ConfluencePhxMirror.Sync do
       ordered: true
     )
     |> Enum.zip(entries)
+    # Counted as they are read, not as they are started: the number a phase writes
+    # to its row is pages whose details are on disk.
+    |> Enum.zip_with(Enum.with_index(entries, 1), fn {answer, entry}, {_entry, done} ->
+      {answer, entry, done}
+    end)
     |> Enum.reduce(initial, fn
-      {{:ok, {:ok, page_stats, entry_errors}}, _entry}, {stats, errors} ->
+      {{:ok, {:ok, page_stats, entry_errors}}, _entry, done}, {stats, errors} ->
         errors = errors ++ entry_errors
-        stop_if_refused!(errors)
-        {merge_stats(stats, page_stats), errors}
-
-      {{:ok, {:error, reason, dto}}, _entry}, {stats, errors} ->
-        Log.add(:warn, "page failed: #{dto.title}", page: dto.id, reason: format_error(reason))
-        errors = [error("page", dto.id, reason) | errors]
-        stop_if_refused!(errors)
+        stop_when_the_site_refuses!(errors)
+        stats = merge_stats(stats, page_stats)
+        record_details_progress(done, stats, errors, opts)
         {stats, errors}
 
-      {{:ok, {:crashed, exception, stacktrace, dto}}, _entry}, {stats, errors} ->
+      {{:ok, {:error, reason, dto}}, _entry, done}, {stats, errors} ->
+        Log.add(:warn, "page failed: #{dto.title}", page: dto.id, reason: format_error(reason))
+        errors = [error("page", dto.id, reason) | errors]
+        stop_when_the_site_refuses!(errors)
+        record_details_progress(done, stats, errors, opts)
+        {stats, errors}
+
+      {{:ok, {:crashed, exception, stacktrace, dto}}, _entry, done}, {stats, errors} ->
         Log.add(:warn, "page failed: #{dto.title}",
           page: dto.id,
           reason: Exception.message(exception)
         )
 
-        {stats,
-         [
-           error(
-             "page",
-             dto.id,
-             "the page crashed: #{Exception.message(exception)}",
-             Exception.format_stacktrace(stacktrace)
-           )
-           | errors
-         ]}
+        errors = [
+          error(
+            "page",
+            dto.id,
+            "the page crashed: #{Exception.message(exception)}",
+            Exception.format_stacktrace(stacktrace)
+          )
+          | errors
+        ]
+
+        record_details_progress(done, stats, errors, opts)
+        {stats, errors}
 
       # A stop or a pause is not a failure of the page it landed in: it is the
       # run ending.
-      {{:exit, {%Cancelled{}, _stacktrace}}, _entry}, _work ->
+      {{:exit, {%Cancelled{}, _stacktrace}}, _entry, _done}, _work ->
         raise Cancelled
 
-      {{:exit, {%Paused{}, _stacktrace}}, _entry}, _work ->
+      {{:exit, {%Paused{}, _stacktrace}}, _entry, _done}, _work ->
         raise Paused
 
-      {{:exit, reason}, entry}, {stats, errors} ->
+      {{:exit, reason}, entry, done}, {stats, errors} ->
         Log.add(:warn, "page failed: #{entry.dto.title}",
           page: entry.dto.id,
           reason: format_error(reason)
         )
 
-        {stats, [error("page", entry.dto.id, {:exit, format_error(reason)}) | errors]}
+        errors = [error("page", entry.dto.id, {:exit, format_error(reason)}) | errors]
+        record_details_progress(done, stats, errors, opts)
+        {stats, errors}
     end)
+  end
+
+  # The run row is the screen's state, so a phase that takes minutes says how far
+  # it has got while it is still running: every tenth page, the same counters the
+  # phase will write at its end go to the row, and the announcement on the sync
+  # topic carries them to every open page. The final write is unchanged.
+  defp record_details_progress(done, stats, errors, opts) do
+    if rem(done, @cancel_check_every) == 0 do
+      record_stats(
+        opts,
+        %{
+          "phase" => "details",
+          "details_relisted" => done,
+          "attachments" => stats["attachments"],
+          "attachments_downloaded" => stats["attachments_downloaded"],
+          "comments" => stats["comments"],
+          "links" => stats["links"],
+          "errors_so_far" => length(errors)
+        }
+      )
+    end
   end
 
   # One page's crash is one page's error, because the next page has nothing to

@@ -41,7 +41,15 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   @behaviour ConfluencePhxMirror.Confluence.Source
 
-  alias ConfluencePhxMirror.Confluence.{HttpSource, RateLimiter, SafeURL, Traffic, WebAddress}
+  alias ConfluencePhxMirror.Confluence.{
+    HttpSource,
+    RateLimiter,
+    RetryAfter,
+    SafeURL,
+    Traffic,
+    WebAddress
+  }
+
   alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync.Log
   alias ConfluencePhxMirror.Sync.SpaceScope
@@ -55,6 +63,14 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   defp page_limit, do: Settings.confluence_page_size()
   defp max_attempts, do: config()[:retries] || 3
   defp retry_backoff_ms, do: config()[:retry_backoff_ms] || 250
+
+  # A `429` is not a slow server: the site is telling the client to stop, and a
+  # client that comes back in a quarter of a second is asking the same question
+  # again. So a throttle waits in seconds rather than milliseconds, is tried more
+  # times than a `5xx`, and is never waited out for longer than one request may
+  # sit still — past that the run is told, and it comes back later.
+  defp throttle_attempts, do: config()[:throttle_retries] || max(max_attempts(), 5)
+  defp throttle_backoff_ms, do: config()[:throttle_backoff_ms] || max(retry_backoff_ms(), 2_000)
 
   # ---------------------------------------------------------------------------
   # Source behaviour
@@ -635,9 +651,12 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
         decode_json(response.body)
 
-      (status == 429 or status >= 500) and attempt < max_attempts() ->
+      status == 429 ->
+        throttle(url, response, attempt, &attempt(url, &1))
+
+      status >= 500 and attempt < max_attempts() ->
         Traffic.retry()
-        Process.sleep(hold_off(attempt, response))
+        Process.sleep(backoff(attempt))
         attempt(url, attempt + 1)
 
       status == 401 ->
@@ -658,40 +677,71 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
     end
   end
 
-  # How long this call waits before trying again — and, for a throttle, how long
-  # the whole client waits: a `429` was the site answering the client, so the
-  # workers that have not been refused yet are held too rather than spending the
-  # same refusal one by one.
-  defp hold_off(attempt, response) do
-    wait_ms = retry_wait(attempt, response)
-
-    if response.status == 429, do: RateLimiter.pause(wait_ms)
-
-    wait_ms
+  # How long this call waits before trying again — and, for a throttle, who
+  # waits. Every wait is jittered: workers that were refused together sleep the
+  # same number of milliseconds and come back together, which is the burst that
+  # was refused in the first place.
+  defp backoff(attempt) do
+    jitter(retry_backoff_ms() * Integer.pow(2, attempt - 1))
   end
 
-  defp retry_wait(attempt, response) do
-    asked = retry_after_ms(Req.Response.get_header(response, "retry-after"))
+  # One `429`, answered once so that both request paths answer it the same way.
+  # `again` is how this path retries with a later attempt number.
+  defp throttle(url, response, attempt, again) do
+    ask = RetryAfter.wait(response.headers)
 
-    if asked > @max_retry_after_ms do
-      # Too long for a request to sit still: report it and let the run reschedule,
-      # exactly as the Cloud client does.
-      retry_backoff_ms() * Integer.pow(2, attempt - 1)
-    else
-      max(retry_backoff_ms() * Integer.pow(2, attempt - 1), asked)
+    case throttle_plan(attempt, ask) do
+      {:wait, wait_ms} ->
+        Traffic.retry()
+        # The refusal was addressed to the client, not to this call: the workers
+        # that have not been refused yet wait too, rather than spending the same
+        # refusal one by one.
+        RateLimiter.pause(wait_ms)
+
+        Log.add(
+          :warn,
+          "GET #{url} 429#{RetryAfter.note(ask)}: the client waits #{wait_ms} ms and asks again",
+          %{kind: :http, url: url, status: 429}
+        )
+
+        Process.sleep(wait_ms)
+        again.(attempt + 1)
+
+      {:come_back, seconds} ->
+        # Longer than a request may sit still: sleeping through it is what turned
+        # a throttle into a run that read nothing for an hour. The run is told
+        # the number, ends as paused, and the schedule brings it back.
+        Traffic.failed(:throttled)
+        RateLimiter.pause(seconds * 1000)
+
+        Log.add(
+          :warn,
+          "GET #{url} 429#{RetryAfter.note(ask)}: the site is throttling the client; " <>
+            "this run stops and comes back in #{seconds}s",
+          %{kind: :http, url: url, status: 429}
+        )
+
+        {:error, {:throttled, seconds}}
     end
   end
 
-  defp retry_after_ms([value | _rest]), do: retry_after_ms(value)
+  defp throttle_plan(attempt, ask) do
+    asked_ms = named_wait(ask)
+    wait_ms = max(throttle_backoff_ms() * Integer.pow(2, attempt - 1), asked_ms)
 
-  defp retry_after_ms(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {seconds, _} when seconds > 0 -> seconds * 1000
-      _not_a_number -> 0
+    cond do
+      # The site named a number, and it is more than a request may wait.
+      asked_ms > @max_retry_after_ms -> {:come_back, div(asked_ms, 1000)}
+      attempt >= throttle_attempts() -> {:come_back, div(wait_ms, 1000)}
+      true -> {:wait, jitter(wait_ms)}
     end
   end
 
-  defp retry_after_ms(_absent), do: 0
+  defp named_wait({:ok, wait_ms, _header}), do: wait_ms
+  defp named_wait(:none), do: 0
+
+  defp jitter(wait_ms) when wait_ms <= 0, do: 0
+  defp jitter(wait_ms), do: wait_ms + :rand.uniform(div(wait_ms, 4) + 1) - 1
 
   # An attachment is walked one redirect at a time and answered like any other
   # call: paced, counted, retried when the site is throttling.
@@ -716,13 +766,16 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
           _ -> {:error, {:redirect_not_allowed, location}}
         end
 
-      {{:ok, %Req.Response{status: status} = response}, elapsed, _waited}
-      when status == 429 or status >= 500 ->
+      {{:ok, %Req.Response{status: 429} = response}, elapsed, _waited} ->
+        Traffic.request(429, elapsed, 0)
+        throttle(url, response, attempt, &fetch_bytes(url, shape, &1))
+
+      {{:ok, %Req.Response{status: status}}, elapsed, _waited} when status >= 500 ->
         Traffic.request(status, elapsed, 0)
 
         if attempt < max_attempts() do
           Traffic.retry()
-          Process.sleep(hold_off(attempt, response))
+          Process.sleep(backoff(attempt))
           fetch_bytes(url, shape, attempt + 1)
         else
           Traffic.failed(status)

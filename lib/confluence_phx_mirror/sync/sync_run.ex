@@ -176,12 +176,22 @@ defmodule ConfluencePhxMirror.Sync.SyncRun do
       details: details_read(stats),
       in_mirror: stats["total"] || 0,
       attachments: stats["attachments"] || 0,
-      errors: length(stats["errors"] || []),
+      errors: errors_count(stats),
       # One press is one run however many times Oban had to try it: an attempt
       # that failed and was retried leaves this above 1, and the failures it
       # survived are kept under `failed_attempts`.
       attempts: stats["attempts"] || 1
     }
+  end
+
+  # A finished run keeps the errors themselves; a run still going has only the
+  # number it has reached so far, written as `errors_so_far` by each phase. Both
+  # answer the same question, so both say how many.
+  defp errors_count(stats) do
+    case stats["errors"] do
+      errors when is_list(errors) -> length(errors)
+      _unwritten -> stats["errors_so_far"] || 0
+    end
   end
 
   # The pages whose comments, files and restrictions the run read: re-read

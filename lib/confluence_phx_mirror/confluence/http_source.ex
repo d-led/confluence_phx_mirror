@@ -25,7 +25,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
   @behaviour ConfluencePhxMirror.Confluence.Source
 
-  alias ConfluencePhxMirror.Confluence.{RateLimiter, SafeURL, Traffic, WebAddress}
+  alias ConfluencePhxMirror.Confluence.{RateLimiter, RetryAfter, SafeURL, Traffic, WebAddress}
   alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync.Log
   alias ConfluencePhxMirror.Sync.SpaceScope
@@ -1344,7 +1344,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
         options,
         attempt,
         facts,
-        Req.Response.get_header(response, "retry-after"),
+        RetryAfter.wait(response.headers),
         response.status
       )
     else
@@ -1379,8 +1379,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     end
   end
 
-  defp retry(method, url, options, attempt, facts, retry_after, status) do
-    case retry_plan(attempt, retry_after) do
+  defp retry(method, url, options, attempt, facts, ask, status) do
+    case retry_plan(attempt, ask) do
       {:wait, wait_ms} ->
         Traffic.retry()
 
@@ -1391,7 +1391,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
         note =
           "retrying in #{wait_ms} ms (attempt #{attempt + 1} of #{max_attempts()})" <>
-            retry_after_note(retry_after)
+            throttle_note(status, ask)
 
         log_call(:warn, method, url, facts, note)
 
@@ -1551,29 +1551,24 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   # the sync still for that long — no page progress, no error, nothing for an
   # operator to see. That wait belongs to the run, which reschedules itself,
   # not to a call that has nowhere to put the time.
-  defp retry_plan(attempt, retry_after) do
-    seconds = retry_after_seconds(retry_after)
+  defp retry_plan(attempt, ask) do
+    case ask do
+      # The site named a number, and it is longer than a request may sit still.
+      {:ok, asked_ms, _header} when asked_ms > @max_retry_after_ms ->
+        {:throttled, div(asked_ms, 1000)}
 
-    if seconds * 1000 > @max_retry_after_ms do
-      {:throttled, seconds}
-    else
-      {:wait, max(retry_wait_ms(attempt), seconds * 1000)}
+      {:ok, asked_ms, _header} ->
+        {:wait, max(retry_wait_ms(attempt), asked_ms)}
+
+      :none ->
+        {:wait, retry_wait_ms(attempt)}
     end
   end
 
-  defp retry_after_seconds([value | _rest]), do: retry_after_seconds(value)
-
-  defp retry_after_seconds(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {seconds, _rest} when seconds > 0 -> seconds
-      _not_a_number -> 0
-    end
-  end
-
-  defp retry_after_seconds(_absent), do: 0
-
-  defp retry_after_note([]), do: ""
-  defp retry_after_note([value | _rest]), do: ", the server asked for #{value}s"
+  # Only a throttle is answered with a number; a `5xx` is the site's own trouble
+  # and says nothing about when it will be over.
+  defp throttle_note(429, ask), do: RetryAfter.note(ask)
+  defp throttle_note(_status, _ask), do: ""
 
   defp decode_json(body) do
     case JSON.decode(body) do

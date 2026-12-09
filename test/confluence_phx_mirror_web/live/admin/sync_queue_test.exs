@@ -153,6 +153,30 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncQueueTest do
     assert render(view) =~ "9"
   end
 
+  test "a run's own row moves with it, not on the next timer", %{conn: conn} do
+    hold_gate()
+    run = start_running_run(%{"pages" => 3, "changed" => 3, "phase" => "details"})
+
+    {:ok, view, _html} = live(conn, ~p"/admin")
+
+    # A run that is still going is measured to now, not to an end it has not
+    # got: the question the column answers is "how long has this been going".
+    duration = view |> element("#sync-run-#{run.id} td:nth-of-type(6)") |> render()
+    refute duration =~ "—"
+
+    # The details phase announces what it has read, ten pages at a time. The row
+    # is the state, so the table says it without waiting for the slow tick.
+    Repo.update_all(from(r in ConfluencePhxMirror.Sync.SyncRun, where: r.id == ^run.id),
+      set: [
+        stats: %{"pages" => 3, "changed" => 3, "phase" => "details", "details_relisted" => 41}
+      ]
+    )
+
+    Sync.announce(run.id)
+
+    assert view |> element("#sync-run-#{run.id} td:nth-of-type(10)") |> render() =~ "41"
+  end
+
   test "an identities run in flight counts members, not pages", %{conn: conn} do
     hold_gate()
     run = start_running_run(%{"group_members" => 41, "phase" => "people"}, mode: "people")

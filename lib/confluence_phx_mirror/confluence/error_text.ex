@@ -64,6 +64,21 @@ defmodule ConfluencePhxMirror.Confluence.ErrorText do
     "the site answered HTTP #{status} (#{reason_phrase(status)}). " <> advice(status)
   end
 
+  # The client asked too much of the site for a while, and the site said so with
+  # a number. Not the page's failure: the run stops as paused, keeps what it
+  # wrote, and comes back to the rest.
+  def describe({:throttled, seconds}) do
+    "the site is rate-limiting this machine (HTTP 429 Too Many Requests) and asked " <>
+      "to be left alone for #{seconds}s. The sync stopped and keeps what it wrote; " <>
+      "the next run reads the rest, and a lower pace on the connection is what stops it " <>
+      "happening again."
+  end
+
+  # A page's details are three reads — restrictions, comments, files — and the
+  # sentence is about the read that failed, not about the page.
+  def describe({scope, reason}) when scope in [:restrictions, :comments, :attachments],
+    do: describe(reason)
+
   # A run records `{:exit, reason}` for a page that died rather than answered and
   # `{:error, reason}` for one that refused; the reason is the news.
   def describe({tag, reason}) when tag in [:error, :exit], do: describe(reason)
@@ -102,7 +117,7 @@ defmodule ConfluencePhxMirror.Confluence.ErrorText do
     do: "That is the site's own trouble — trying again later is all there is to do."
 
   defp advice(429),
-    do: "The site is rate-limiting this machine; a run waits and retries on its own."
+    do: "The site is rate-limiting this machine; the sync pauses and comes back to the rest."
 
   defp advice(_status),
     do: "The connection form names the edition and the address; check both against the site."
