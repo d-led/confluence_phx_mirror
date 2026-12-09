@@ -12,6 +12,8 @@ defmodule ConfluencePhxMirrorWeb.MirrorIdentityTest do
   import ConfluencePhxMirror.Fixtures
 
   alias ConfluencePhxMirror.Confluence.HttpSource
+  alias ConfluencePhxMirror.Mirror.Page
+  alias ConfluencePhxMirror.Repo
   alias ConfluencePhxMirror.TestConfig
 
   setup do
@@ -32,6 +34,29 @@ defmodule ConfluencePhxMirrorWeb.MirrorIdentityTest do
 
     assert html =~ "mirror of acme.atlassian.net"
     refute html =~ "mirror of the demo snapshot"
+  end
+
+  # The rows here were read at the demo site, and the workspace now mirrors
+  # acme: a backlink that leaves for a site nobody mirrors is wrong, and the
+  # reader is sent to the same page — same space key, same id — at acme.
+  test "a row read at another site is linked at this one", %{conn: conn} do
+    html = conn |> get("/spaces/ENG/pages/1002/Architecture+Overview") |> html_response(200)
+
+    assert html =~ ~s{href="https://acme.atlassian.net/wiki/spaces/ENG/pages/1002"}
+    refute html =~ "demo.atlassian.net"
+  end
+
+  test "with no site, a row's own address is the original", %{conn: conn} do
+    row = Repo.get_by!(Page, confluence_id: "1002")
+
+    TestConfig.put(
+      HttpSource,
+      Keyword.delete(Application.get_env(:confluence_phx_mirror, HttpSource), :base_url)
+    )
+
+    html = conn |> get("/spaces/ENG/pages/1002/Architecture+Overview") |> html_response(200)
+
+    assert html =~ ~s{href="#{row.external_url}"}
   end
 
   # A configured site and a database full of demo rows: identity comes from

@@ -6,8 +6,10 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
 
   use ConfluencePhxMirrorWeb, :html
 
+  alias ConfluencePhxMirror.Confluence.WebAddress
   alias ConfluencePhxMirror.Mirror.URLs
   alias ConfluencePhxMirror.Publishing
+  alias ConfluencePhxMirror.Sites
   alias ConfluencePhxMirrorWeb.Time
 
   @doc """
@@ -272,8 +274,38 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
 
   defp author_path(_page), do: nil
 
+  # Where "View original" goes. A row's own address is written when the page is
+  # read, so a workspace pointed at another address of the same wiki keeps the
+  # old one until that page is read again — and a backlink that leaves for a site
+  # this mirror does not mirror is wrong however fresh the row is. In that case
+  # the site we do mirror plus the piece of identity both addresses share
+  # (`/spaces/KEY/pages/ID`, which Confluence redirects to its canonical address)
+  # is the answer, not a guess. A row that names this site is used as it stands,
+  # since it may carry the site's own slug.
+  defp original_url(page, space) do
+    site = Sites.url()
+
+    case WebAddress.origin(site) do
+      "" ->
+        page.external_url
+
+      origin ->
+        case WebAddress.origin(page.external_url) do
+          ^origin -> page.external_url
+          _other -> site_page_url(site, space, page)
+        end
+    end
+  end
+
+  defp site_page_url(site, space, page),
+    do: "#{WebAddress.web_url(site)}/spaces/#{space.key}/pages/#{page.confluence_id}"
+
   @doc "Author, timestamps, version, labels and the backlink to Confluence."
   attr :page, :map, required: true
+
+  attr :space, :map,
+    required: true,
+    doc: "the page's space: its key is the one piece of identity both addresses of a wiki share"
 
   attr :admin?, :boolean,
     default: false,
@@ -301,6 +333,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
       assigns
       |> assign(:byline, Publishing.byline(assigns.page.author_name, assigns.identities?))
       |> assign(:author_path, author_path(assigns.page))
+      |> assign(:original_url, original_url(assigns.page, assigns.space))
 
     ~H"""
     <div
@@ -327,8 +360,8 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
       {render_slot(@presence)}
       {render_slot(@downloads)}
       <a
-        :if={@page.external_url}
-        href={@page.external_url}
+        :if={@original_url}
+        href={@original_url}
         target="_blank"
         rel="noopener noreferrer"
         class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
