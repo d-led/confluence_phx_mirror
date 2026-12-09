@@ -43,11 +43,16 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.WidgetConnectorTest do
   test "a host nobody named leaves the address and no frame" do
     TestConfig.put(:embed_hosts, [])
 
-    html = expand()
+    html =
+      expand(
+        ~s(<div class="mirror-macro" data-macro="widget" data-url="https://maps.google.com/maps?q=Atlassian"></div>)
+      )
 
     assert iframe(html) == %{}
-    assert hrefs(html) == [@address]
+    assert hrefs(html) == ["https://maps.google.com/maps?q=Atlassian"]
     assert html =~ "mirror-embed-address"
+    # The line says which of the reasons this is, so the operator can act on it.
+    assert html =~ "no administrator allowed its host"
   end
 
   # One copy of a body is served to every reader, and a page a stranger may open
@@ -59,6 +64,7 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.WidgetConnectorTest do
 
     assert iframe(html) == %{}
     assert hrefs(html) == [@address]
+    assert html =~ "left out of a page anyone may read"
   end
 
   test "a public deployment embeds nowhere" do
@@ -122,13 +128,24 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.WidgetConnectorTest do
       assert hrefs(html) == ["https://youtu.be/ii1waoqualY"]
     end
 
-    test "is a frame only where the host it loads was named" do
+    # A template that names a vendor this mirror knows needs no host named: the
+    # frame loads the vendor's own documented player address, derived from the
+    # pasted one, which is not "whatever somebody typed".
+    test "is a frame without the host being named, when the vendor is a known one" do
       TestConfig.put(:embed_hosts, [])
 
       html = expand(templated(@watch, @youtube))
 
-      assert iframe(html) == %{}
+      assert iframe(html)["src"] == "https://www.youtube.com/embed/ii1waoqualY"
       assert hrefs(html) == [@watch]
+    end
+
+    # A pasted YouTube address with no template still names a player: the
+    # address itself says what it is, and the vendor row is what checks it.
+    test "is a frame from a pasted link alone, with no template to name the vendor" do
+      TestConfig.put(:embed_hosts, [])
+
+      assert iframe(expand())["src"] == "https://www.youtube.com/embed/abc"
     end
 
     # A template says what the address is, it never makes an address frameable:
@@ -138,6 +155,7 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.WidgetConnectorTest do
 
       assert iframe(html) == %{}
       assert hrefs(html) == ["https://www.youtube.com/feed/subscriptions"]
+      assert html =~ "Embedded content: "
     end
 
     # Nobody has seen this vendor's template, so nothing is known about how its

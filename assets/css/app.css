@@ -138,6 +138,16 @@
     landed on the mirror's dark theme. Defining the handful the content uses to
     the theme's own colours is what Confluence itself does, and it leaves colours
     a page states outright (`#c0392b` on a highlight) alone.
+
+    The accent and gray tokens Confluence writes for *coloured* text and chart
+    chrome are the same story with a louder fallback: `#50253f` (a light-theme
+    magenta) on this theme read as dim brown-pink. Each one keeps its hue and is
+    mixed with the theme's own text colour, so the same stored body is legible in
+    both schemes — `color-mix` rather than a second palette, because a body
+    cannot know which scheme it will be read in. A token a stored body carries
+    and this list does not falls back to Confluence's light-theme value: the day
+    one appears, the line goes here and a captured body pins it
+    (`sync/page_tokens_test.exs`).
   */
   --ds-text: var(--color-base-content);
   --ds-text-subtle: color-mix(
@@ -150,6 +160,34 @@
   --ds-heading: var(--color-base-content);
   --ds-border: var(--color-base-300);
   --ds-surface: var(--color-base-100);
+  /* The accent families Confluence's editor writes for coloured text. */
+  --ds-text-accent-magenta-bolder: color-mix(
+    in oklab,
+    #b5379a 55%,
+    var(--color-base-content)
+  );
+  --ds-text-accent-blue-bolder: color-mix(
+    in oklab,
+    #2f6fed 55%,
+    var(--color-base-content)
+  );
+  --ds-text-accent-blue: color-mix(
+    in oklab,
+    #2f6fed 35%,
+    var(--color-base-content)
+  );
+  /* Named for a background, written by the site as a text colour. Mixed from the
+     theme's own two surfaces, so it stays a quiet grey in either scheme. */
+  --ds-background-accent-gray-bolder: color-mix(
+    in oklab,
+    var(--color-base-content) 65%,
+    var(--color-base-300)
+  );
+  --ds-chart-gray-bold: color-mix(
+    in oklab,
+    var(--color-base-content) 60%,
+    var(--color-base-300)
+  );
 
   color: var(--color-base-content);
   font-size: 0.95rem;

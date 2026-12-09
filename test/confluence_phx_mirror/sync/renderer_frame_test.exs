@@ -33,13 +33,29 @@ defmodule ConfluencePhxMirror.Sync.RendererFrameTest do
     refute html =~ "cannot be shown"
   end
 
-  test "is not kept where nobody named the host" do
+  test "a player this mirror knows is kept without an administrator naming its host" do
     TestConfig.put(:embed_hosts, [])
 
     html = render(@player)
 
+    # The address the site writes when a page author pastes a YouTube link: the
+    # vendor's own player, derived and checked by `Sync.Embeds.Vendors`, so it is
+    # not "whatever somebody typed" and needs nobody's permission.
+    assert frame(html)["src"] == "https://www.youtube.com/embed/ii1waoqualY"
+    refute html =~ "not shown"
+  end
+
+  test "is not kept where nobody named the host, and the notice says why" do
+    TestConfig.put(:embed_hosts, [])
+
+    html =
+      render(
+        ~s(<iframe class="iframe-widget" src="https://maps.google.com/maps?q=Atlassian"></iframe>)
+      )
+
     assert frame(html) == %{}
-    assert html =~ "This embedded content is rendered live by Confluence."
+    assert html =~ "a host an administrator has allowed"
+    refute html =~ "rendered live by Confluence"
   end
 
   # One copy of a body is served to every reader: a frame in a body a stranger
@@ -51,15 +67,26 @@ defmodule ConfluencePhxMirror.Sync.RendererFrameTest do
     html = render(@player)
 
     assert frame(html) == %{}
-    assert html =~ "cannot be shown"
+    assert html =~ "loads no third-party content for a stranger"
   end
 
-  test "is not kept when the address is not https" do
-    TestConfig.put(:embed_hosts, ["youtube.com"])
+  test "is not kept when the address a host was named for is not https" do
+    TestConfig.put(:embed_hosts, ["www.example.com"])
 
-    html = render(~s(<iframe src="http://www.youtube.com/embed/ii1waoqualY"></iframe>))
+    html = render(~s(<iframe src="http://www.example.com/embed/x"></iframe>))
 
     assert frame(html) == %{}
+  end
+
+  # The site writes a pasted YouTube link as `http://youtube.com/watch?…` and the
+  # player is served over https only: a known vendor's address is always framed
+  # over https, because that address is the vendor's, not the site's.
+  test "a player is framed over https however the site wrote the address" do
+    TestConfig.put(:embed_hosts, [])
+
+    html = render(~s(<iframe src="http://youtube.com/watch?v=ii1waoqualY"></iframe>))
+
+    assert frame(html)["src"] == "https://www.youtube.com/embed/ii1waoqualY"
   end
 
   # The address Confluence actually writes: no scheme, and the player's own

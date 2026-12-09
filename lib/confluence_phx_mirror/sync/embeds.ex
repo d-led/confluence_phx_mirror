@@ -18,6 +18,15 @@ defmodule ConfluencePhxMirror.Sync.Embeds do
   renderer and the policy cannot disagree: a host nobody named is not framed,
   and a frame the renderer wrote is not blocked.
 
+  **One address needs nobody's permission**: a player `Sync.Embeds.Vendors`
+  knows, because it is not "whatever somebody typed" but the vendor's own
+  documented player address, derived and checked by that module. The site writes
+  exactly such a frame into `export_view` when a page author pastes a YouTube
+  link, and refusing it left a notice where the original showed a video. A
+  *public* body is the exception, as below — the question there is not the host
+  but the reader. `frame_source/1` is what the renderer asks; `embeddable?/1` is
+  the operator's list alone.
+
   A body is drawn once, at sync time, so a host named *after* a page was
   mirrored reaches that page at its next sync — the address a reader sees until
   then is the honest one for the body that was stored.
@@ -34,6 +43,8 @@ defmodule ConfluencePhxMirror.Sync.Embeds do
   here is checked against *that* address — so the host the frame loads is the host
   an operator has to name.
   """
+
+  alias ConfluencePhxMirror.Sync.Embeds.Vendors
 
   @doc """
   The hosts an operator allowed, normalised: lower case, no scheme, no `*.`
@@ -57,11 +68,54 @@ defmodule ConfluencePhxMirror.Sync.Embeds do
 
   `'self'` is the caller's to add: this is only what an operator allowed. Each
   host is named twice, once on its own and once for its subdomains, which is the
-  same breadth `embeddable?/1` has. Empty when nothing is allowed.
+  same breadth `embeddable?/1` has. A known vendor's player host is always here
+  (`Vendors.frame_hosts/0`): the renderer frames that address without asking
+  anybody, so the policy has to allow it or every video would be blocked by the
+  reader's browser.
   """
   @spec frame_src() :: [String.t()]
   def frame_src do
-    Enum.flat_map(hosts(), &["https://#{&1}", "https://*.#{&1}"])
+    (hosts() ++ Vendors.frame_hosts())
+    |> Enum.uniq()
+    |> Enum.flat_map(&["https://#{&1}", "https://*.#{&1}"])
+  end
+
+  @doc """
+  The address to put in a frame for an embed the site itself wrote.
+
+  Two doors, and the second is the narrow one. An operator's list is the answer
+  for *whatever somebody typed into Confluence* — `embeddable?/1`, unchanged. A
+  known vendor's own **player** address needs nobody's permission, because it is
+  not an arbitrary address: `Vendors` derives it from the vendor's documented
+  player form, with the id checked character by character. That is what the site
+  renders into `export_view` when a page author pastes a YouTube link, and a
+  mirror that refused it showed a notice where the original showed a video.
+
+  With nothing named at all, a player is framed and nothing else is:
+
+      iex> frame_source("//www.youtube.com/embed/abc")
+      {:ok, "https://www.youtube.com/embed/abc"}
+
+      iex> frame_source("https://maps.google.com/maps?q=Atlassian")
+      :error
+  """
+  @spec frame_source(String.t()) :: {:ok, String.t()} | :error
+  def frame_source(address) when is_binary(address) do
+    case embeddable?(address) do
+      {:ok, src} -> {:ok, src}
+      :error -> player(address)
+    end
+  end
+
+  def frame_source(_address), do: :error
+
+  defp player(address) do
+    Enum.find_value(Vendors.vendors(), :error, fn vendor ->
+      case Vendors.frame_source(vendor, absolute(address)) do
+        {:ok, src} -> {:ok, src}
+        :error -> nil
+      end
+    end)
   end
 
   @doc """

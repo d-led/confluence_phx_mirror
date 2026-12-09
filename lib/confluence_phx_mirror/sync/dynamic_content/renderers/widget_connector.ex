@@ -60,22 +60,46 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.Renderers.WidgetConnector do
 
       {:ok, href} ->
         case frame(address, attrs, context) do
-          nil -> [address_line(["Embedded content: ", link(href)])]
-          src -> [Frame.node(src, height: Map.get(attrs, "height")), address_line([link(href)])]
+          {:ok, src} ->
+            [Frame.node(src, height: Map.get(attrs, "height")), address_line([link(href)])]
+
+          refusal ->
+            [address_line([refused_embed(refusal), link(href)])]
         end
     end
   end
 
+  # Why there is no frame, in the line that stays where one would have been.
+  # Three reasons, and a reader told the wrong one cannot tell the operator what
+  # to change: the space is one a stranger may read, the host is nobody's to
+  # allow, or the vendor itself cannot play this address.
+  defp refused_embed(:public_body),
+    do: "Embedded content, left out of a page anyone may read: "
+
+  defp refused_embed(:host_not_allowed),
+    do: "Embedded content, not framed here — no administrator allowed its host: "
+
+  defp refused_embed(:unplayable), do: "Embedded content: "
+
   # The frame is for an address this deployment allows *and* a space no stranger
   # can reach: a public deployment serves one stored body to everybody, so the
-  # body a stranger opens must not load a third party for anyone.
+  # body a stranger opens must not load a third party for anyone. "Allows" is
+  # `Embeds.frame_source/1`: an operator's host, or a player the mirror knows —
+  # the site's own rendering of a pasted link is the second kind.
   defp frame(address, attrs, context) do
-    with false <- stranger_reachable?(context),
-         {:ok, src} <- frame_address(address, attrs),
-         {:ok, allowed} <- Embeds.embeddable?(src) do
-      allowed
-    else
-      _refused -> nil
+    if stranger_reachable?(context), do: :public_body, else: frame_for(address, attrs)
+  end
+
+  defp frame_for(address, attrs) do
+    case frame_address(address, attrs) do
+      {:ok, src} ->
+        case Embeds.frame_source(src) do
+          {:ok, allowed} -> {:ok, allowed}
+          :error -> :host_not_allowed
+        end
+
+      :error ->
+        :unplayable
     end
   end
 

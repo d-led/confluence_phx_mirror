@@ -561,12 +561,14 @@ defmodule ConfluencePhxMirror.Sync.RendererTest do
   end
 
   describe "content the mirror cannot render" do
-    test "an app iframe becomes a placeholder that says so" do
+    test "an app iframe becomes a placeholder that says why" do
       html = ~s(<p>before</p><iframe src="https://apps.example/embed"></iframe><p>after</p>)
 
       result = Renderer.render(html, context())
 
-      assert result.html =~ "This embedded content is rendered live by Confluence."
+      # Not "rendered live by Confluence": this one is a host nobody allowed, and
+      # a reader who is told the wrong reason cannot tell the operator what to do.
+      assert result.html =~ "the mirror loads a third-party page only from a host"
       assert result.html =~ "before"
       assert result.html =~ "after"
     end

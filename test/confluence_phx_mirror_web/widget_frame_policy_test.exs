@@ -13,18 +13,23 @@ defmodule ConfluencePhxMirrorWeb.WidgetFramePolicyTest do
 
   alias ConfluencePhxMirror.TestConfig
 
-  test "a reader page frames nothing by default", %{conn: conn} do
+  test "a reader page frames nothing but a known player's host by default", %{conn: conn} do
     [policy] = conn |> get(~p"/") |> get_resp_header("content-security-policy")
 
-    assert policy =~ "frame-src 'self';"
+    # `www.youtube.com` is there because the renderer frames a YouTube player
+    # without asking anybody: the policy has to allow the frame it writes, or the
+    # browser blocks it and the mirror looks broken.
+    assert policy =~ "frame-src 'self' https://www.youtube.com https://*.www.youtube.com;"
     assert policy =~ "frame-ancestors 'none'"
   end
 
   test "the host an operator named is the host the page may frame", %{conn: conn} do
-    TestConfig.put(:embed_hosts, ["youtube.com"])
+    TestConfig.put(:embed_hosts, ["vimeo.com"])
 
     [policy] = conn |> get(~p"/") |> get_resp_header("content-security-policy")
 
-    assert policy =~ "frame-src 'self' https://youtube.com https://*.youtube.com;"
+    assert policy =~
+             "frame-src 'self' https://vimeo.com https://*.vimeo.com " <>
+               "https://www.youtube.com https://*.www.youtube.com;"
   end
 end

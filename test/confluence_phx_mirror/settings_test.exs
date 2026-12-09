@@ -371,11 +371,15 @@ defmodule ConfluencePhxMirror.SettingsTest do
       assert Settings.embed_hosts() == ["YouTube.com", "vimeo.com"]
       assert ConfluencePhxMirror.Sync.Embeds.hosts() == ["youtube.com", "vimeo.com"]
 
+      # The operator's names, then the player host the renderer frames without
+      # asking (see `Sync.Embeds.frame_src/0`).
       assert ConfluencePhxMirror.Sync.Embeds.frame_src() == [
                "https://youtube.com",
                "https://*.youtube.com",
                "https://vimeo.com",
-               "https://*.vimeo.com"
+               "https://*.vimeo.com",
+               "https://www.youtube.com",
+               "https://*.www.youtube.com"
              ]
     end
 

@@ -11,9 +11,29 @@ defmodule ConfluencePhxMirror.Sync.EmbedsTest do
   alias ConfluencePhxMirror.Sync.Embeds
   alias ConfluencePhxMirror.TestConfig
 
-  test "nothing is embedded until a host is named" do
+  test "nothing but a player the mirror knows is embedded until a host is named" do
     assert Embeds.embeddable?("https://www.youtube.com/watch?v=abc") == :error
-    assert Embeds.frame_src() == []
+    assert Embeds.frame_source("https://maps.google.com/maps?q=Atlassian") == :error
+
+    # A player's own address is the one exception, and the policy allows it so
+    # the frame the renderer writes is not blocked by the reader's browser.
+    assert Embeds.frame_source("//www.youtube.com/embed/abc") ==
+             {:ok, "https://www.youtube.com/embed/abc"}
+
+    assert Embeds.frame_src() == ["https://www.youtube.com", "https://*.www.youtube.com"]
+  end
+
+  # A known vendor's player address is *derived* from the vendor's documented
+  # form with the id checked, not taken from the page, which is why it needs no
+  # host named — unlike "whatever somebody typed".
+  test "a player this mirror knows is framed wherever its host is written" do
+    assert {:ok, "https://www.youtube.com/embed/abc"} =
+             Embeds.frame_source("https://youtu.be/abc")
+
+    assert {:ok, "https://www.youtube.com/embed/abc"} =
+             Embeds.frame_source("http://youtube.com/watch?v=abc")
+
+    assert Embeds.frame_source("https://www.youtube.com/feed/subscriptions") == :error
   end
 
   test "a named host covers its subdomains, and its own address" do
@@ -58,7 +78,12 @@ defmodule ConfluencePhxMirror.Sync.EmbedsTest do
   test "the policy names the same hosts, so the two cannot disagree" do
     TestConfig.put(:embed_hosts, ["youtube.com"])
 
-    assert Embeds.frame_src() == ["https://youtube.com", "https://*.youtube.com"]
+    assert Embeds.frame_src() == [
+             "https://youtube.com",
+             "https://*.youtube.com",
+             "https://www.youtube.com",
+             "https://*.www.youtube.com"
+           ]
   end
 
   test "an address a reader may follow is a web address" do

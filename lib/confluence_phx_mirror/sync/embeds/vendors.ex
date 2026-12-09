@@ -38,6 +38,33 @@ defmodule ConfluencePhxMirror.Sync.Embeds.Vendors do
 
   @vendors ~w(youtube)
 
+  # The origin a player is served from. One value, so the address this module
+  # writes and the hosts the content policy allows cannot drift apart — a frame
+  # written against a host the policy does not name is blocked by the reader's
+  # browser, which reads as "the mirror is broken".
+  @youtube_frame "https://www.youtube.com"
+
+  @frame_origins [@youtube_frame]
+
+  @doc """
+  The vendors this mirror draws a player for.
+
+      iex> vendors()
+      ["youtube"]
+  """
+  @spec vendors() :: [String.t()]
+  def vendors, do: @vendors
+
+  @doc """
+  The hosts those players are served from — what the content policy has to allow
+  for a frame this module writes to load at all.
+
+      iex> frame_hosts()
+      ["www.youtube.com"]
+  """
+  @spec frame_hosts() :: [String.t()]
+  def frame_hosts, do: Enum.map(@frame_origins, &URI.parse(&1).host)
+
   @doc """
   The vendor a widget connector names, or `nil` for one nobody here knows.
 
@@ -91,14 +118,14 @@ defmodule ConfluencePhxMirror.Sync.Embeds.Vendors do
   end
 
   defp video(id) when is_binary(id) do
-    if Regex.match?(@id, id), do: {:ok, "https://www.youtube.com/embed/" <> id}, else: :error
+    if Regex.match?(@id, id), do: {:ok, @youtube_frame <> "/embed/" <> id}, else: :error
   end
 
   defp video(_id), do: :error
 
   defp playlist(id) when is_binary(id) do
     if Regex.match?(@id, id),
-      do: {:ok, "https://www.youtube.com/embed/videoseries?list=" <> id},
+      do: {:ok, @youtube_frame <> "/embed/videoseries?list=" <> id},
       else: :error
   end
 

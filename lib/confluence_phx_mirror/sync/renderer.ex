@@ -163,7 +163,12 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   # 53: a file a Data Center body names by its page's title
   #     (`/download/attachments/embedded-page/…`) is the mirror's own file, so a
   #     DC mirror's pictures are served here instead of from the site.
-  def revision, do: 53
+  # 54: a player this mirror knows (`Sync.Embeds.Vendors`) is framed without an
+  #     administrator naming its host — the site writes exactly that frame when a
+  #     page author pastes a YouTube link — and a frame that is still refused
+  #     says which reason it is, instead of "rendered live by Confluence" for
+  #     all of them.
+  def revision, do: 54
 
   @type context :: %{
           optional(:page) => ConfluencePhxMirror.Mirror.Page.t(),
@@ -704,13 +709,13 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
     end)
   end
 
-  # A frame is content only where this deployment allowed the host it loads and no
-  # stranger may read the body; anything else is replaced below like every other
-  # live-only element.
+  # A frame is content only where this deployment allowed the host it loads (or
+  # the host is a player the mirror knows), and no stranger may reach the body;
+  # anything else is replaced with the notice below.
   defp replace_node({"iframe", attrs, _children}, declarations, context) do
-    case embedded_frame(attrs, context) do
-      nil -> {List.wrap(unavailable("this embedded content", context)), declarations}
-      frame -> {[frame], declarations}
+    case frame(attrs, context) do
+      {:ok, frame} -> {[frame], declarations}
+      {:refused, reason} -> {List.wrap(refused_frame(reason, context)), declarations}
     end
   end
 
@@ -789,16 +794,44 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   defp replace_node(other, declarations, _context), do: {[other], declarations}
 
   # Two questions, the same two `Renderers.WidgetConnector` asks before it writes a
-  # frame: may this host be framed, and may a stranger read this body?
-  defp embedded_frame(attrs, context) do
+  # frame: may this address be framed, and may a stranger read this body? The
+  # *why* is kept because the notice a reader gets has to name the reason —
+  # "rendered live by Confluence" is true of a script and false of a player the
+  # mirror could frame the day somebody names its host.
+  defp frame(attrs, context) do
     with address when is_binary(address) <- attribute(attrs, "src"),
-         {:ok, src} <- Embeds.embeddable?(address),
-         false <- Publishing.stranger_reachable?(Map.get(context, :space_key)) do
-      Embeds.Frame.node(src, height: declared_height(attrs))
+         {:ok, src} <- Embeds.frame_source(address) do
+      if Publishing.stranger_reachable?(Map.get(context, :space_key)) do
+        {:refused, :public_body}
+      else
+        {:ok, Embeds.Frame.node(src, height: declared_height(attrs))}
+      end
     else
-      _refused -> nil
+      nil -> {:refused, :no_address}
+      :error -> {:refused, :host_not_allowed}
     end
   end
+
+  defp refused_frame(:host_not_allowed, context) do
+    notice(
+      "This embed is left out: the mirror loads a third-party page only from a host an " <>
+        "administrator has allowed.",
+      context
+    )
+  end
+
+  # One copy of a body is served to everybody, so a frame where a stranger may
+  # read it would load the third party for every reader — the host is not the
+  # question here, the audience is.
+  defp refused_frame(:public_body, context) do
+    notice(
+      "This embed is left out of a page anyone may read: the mirror loads no third-party " <>
+        "content for a stranger.",
+      context
+    )
+  end
+
+  defp refused_frame(:no_address, context), do: unavailable("this embedded content", context)
 
   # The site writes the frame's size into a `style`; a macro records it as a
   # `height`. The width is the reading column's either way.
@@ -1013,15 +1046,20 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   # The link is written as a plain Confluence URL so the usual anchor rewriting
   # turns it into an absolute link back to the original page.
   defp unavailable(what, context) do
+    notice("#{what |> String.capitalize()} is rendered live by Confluence.", context,
+      headline: "Sorry, this content cannot be shown in the static mirror."
+    )
+  end
+
+  # The notice a reader gets wherever the mirror draws nothing: what is missing,
+  # why, and the way to the page that has it. One shape, so a reason the mirror
+  # learned later cannot arrive looking like a different kind of message.
+  defp notice(reason, context, opts \\ []) do
+    headline = Keyword.get(opts, :headline, "This content is not shown in the mirror.")
+
     {"div", [{"class", "mirror-unavailable"}],
      [
-       {"p", [],
-        [
-          {"strong", [], ["Sorry, this content cannot be shown in the static mirror."]},
-          " ",
-          what |> String.capitalize(),
-          " is rendered live by Confluence."
-        ]},
+       {"p", [], [{"strong", [], [headline]}, " ", reason]},
        {"p", [], ["Open the ", original_link(context), " to see it there."]}
      ]}
   end
