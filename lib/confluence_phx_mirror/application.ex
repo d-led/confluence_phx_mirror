@@ -6,7 +6,7 @@ defmodule ConfluencePhxMirror.Application do
   require Logger
 
   alias ConfluencePhxMirror.BuildInfo
-  alias ConfluencePhxMirror.Confluence.{HttpSource, RateLimiter}
+  alias ConfluencePhxMirror.Confluence.RateLimiter
 
   @impl true
   def start(_type, _args) do
@@ -169,7 +169,7 @@ defmodule ConfluencePhxMirror.Application do
     do: Logger.warning("could not queue the bootstrap sync: #{inspect(reason)}")
 
   defp rate_limiter_spec do
-    config = Application.get_env(:confluence_phx_mirror, HttpSource, [])
+    config = ConfluencePhxMirror.Sites.source_config()
     rate = Keyword.get(config, :requests_per_second, 5)
     burst = Keyword.get(config, :burst, max(trunc(rate), 1))
 

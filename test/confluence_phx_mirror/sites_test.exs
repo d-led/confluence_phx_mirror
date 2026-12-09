@@ -30,6 +30,28 @@ defmodule ConfluencePhxMirror.SitesTest do
     end
   end
 
+  describe "the settings of the client in use" do
+    # The two HTTP clients are configured separately and exactly one of them is
+    # the site this mirror shows. Everything that asks "what does the site say"
+    # — the pace, `CM_SPACES`, the row `/admin` prints — has to ask the one this
+    # instance reads through: reading the Cloud client's settings while a Data
+    # Center install was the source is how a Data Center mirror came to name a
+    # site it was not reading.
+    test "are the configured source's own, not the other client's" do
+      TestConfig.put(:edition, :data_center)
+
+      TestConfig.put(HttpSource, spaces: ["FROM-THE-CLOUD"])
+
+      TestConfig.put(ConfluencePhxMirror.Confluence.DcHttpSource,
+        spaces: ["FROM-THE-INSTALL"],
+        requests_per_second: 3
+      )
+
+      assert Sites.source_config()[:spaces] == ["FROM-THE-INSTALL"]
+      assert Sites.source_config()[:requests_per_second] == 3
+    end
+  end
+
   describe "site identity of a database" do
     test "the first boot records the site" do
       assert Sites.verify!() == :ok

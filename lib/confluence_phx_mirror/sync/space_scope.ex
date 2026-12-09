@@ -22,7 +22,6 @@ defmodule ConfluencePhxMirror.Sync.SpaceScope do
   """
 
   alias ConfluencePhxMirror.Audit
-  alias ConfluencePhxMirror.Confluence.HttpSource
   alias ConfluencePhxMirror.Mirror.Space
   alias ConfluencePhxMirror.Settings
 
@@ -116,11 +115,11 @@ defmodule ConfluencePhxMirror.Sync.SpaceScope do
     Settings.update(%{"sync.spaces" => added() -- [Space.normalise_key(key)]}, actor)
   end
 
-  # `CM_SPACES` lives in the HTTP source's own configuration, where the
+  # `CM_SPACES` lives in the configured client's own configuration, where the
   # environment writes it and where `/admin/settings` reports it. The demo and
   # synthetic sources have no site spaces to name, so they hold everything.
   defp configured do
-    case Application.get_env(:confluence_phx_mirror, HttpSource, [])[:spaces] do
+    case ConfluencePhxMirror.Sites.source_config()[:spaces] do
       nil -> :all
       :all -> :all
       [] -> :all

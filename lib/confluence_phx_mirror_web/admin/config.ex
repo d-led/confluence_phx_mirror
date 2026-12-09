@@ -12,7 +12,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.Config do
   whether a webhook secret is configured, not what it is.
   """
 
-  alias ConfluencePhxMirror.Confluence.{HttpSource, Source}
+  alias ConfluencePhxMirror.Confluence.Source
   alias ConfluencePhxMirror.Sites
 
   @type row :: %{label: String.t(), value: String.t(), env: String.t() | nil}
@@ -29,7 +29,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.Config do
   end
 
   defp source do
-    http = Application.get_env(:confluence_phx_mirror, HttpSource, [])
+    http = ConfluencePhxMirror.Sites.source_config()
 
     %{
       title: "Source & sync",

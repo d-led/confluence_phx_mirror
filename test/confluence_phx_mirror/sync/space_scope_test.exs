@@ -131,6 +131,8 @@ defmodule ConfluencePhxMirror.Sync.SpaceScopeTest do
     end
   end
 
+  # `CM_SPACES` is the deployment's client's own setting (`Sites.source_config/0`),
+  # and this suite's deployment is the Cloud one: an unset edition names it.
   defp configured_spaces(spaces) do
     TestConfig.put(HttpSource, spaces: spaces)
   end

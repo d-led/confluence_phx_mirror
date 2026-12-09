@@ -107,6 +107,48 @@ defmodule ConfluencePhxMirror.Sites do
   end
 
   @doc """
+  The settings of the client this instance reads through.
+
+  The two HTTP clients are configured separately, and exactly one of them is the
+  site this mirror shows. Anything that asks "what does the site say" — the pace
+  the limiter starts at, `CM_SPACES`, the row `/admin` prints — has to ask *this*
+  one: reading `HttpSource`'s configuration while a Data Center install is the
+  source answered with the Cloud client's defaults, which is how a Data Center
+  mirror came to name a site it was not reading.
+
+  The configured source decides, except when it is a fixture (the bundled
+  snapshot, generated content): a fixture has no site settings, and the
+  deployment's own client is the edition's.
+  """
+  @spec source_config() :: keyword()
+  def source_config do
+    :confluence_phx_mirror
+    |> Application.get_env(http_client(), [])
+  end
+
+  # The HTTP client this instance reads through: the configured source when it *is*
+  # one of the two clients. A fixture (the bundled snapshot, generated content) or
+  # a test double has no site settings at all, and then the deployment's edition
+  # names the client.
+  defp http_client do
+    case Source.source() do
+      ConfluencePhxMirror.Confluence.HttpSource = client -> client
+      ConfluencePhxMirror.Confluence.DcHttpSource = client -> client
+      _fixture_or_double -> edition_client()
+    end
+  end
+
+  # The client the deployment's edition names (`CM_CONFLUENCE_EDITION`). A
+  # deployment that says nothing is a Cloud one, which is `config.exs`'s default
+  # and the client a test configuring `HttpSource` means.
+  defp edition_client do
+    case Application.get_env(:confluence_phx_mirror, :edition) do
+      :data_center -> ConfluencePhxMirror.Confluence.DcHttpSource
+      _cloud_or_unset -> ConfluencePhxMirror.Confluence.HttpSource
+    end
+  end
+
+  @doc """
   A stable, filesystem- and database-safe key for a site URL.
 
       iex> key_for("https://dled.atlassian.net/wiki")
