@@ -16,6 +16,8 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
   import Plug.Conn, only: [get_resp_header: 2, put_req_header: 3]
   import Plug.Test
 
+  alias ConfluencePhxMirror.Audit
+  alias ConfluencePhxMirror.Confluence.Source
   alias ConfluencePhxMirror.Desktop
   alias ConfluencePhxMirror.Desktop.Web.Dispatch
   alias ConfluencePhxMirror.Repo
@@ -50,7 +52,11 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
 
     # The bundled sample, said out loud: another case in this suite leaves a live
     # source in the environment, and this one is about the press, not the site.
-    Application.put_env(:confluence_phx_mirror, :source, ConfluencePhxMirror.Confluence.DemoSource)
+    Application.put_env(
+      :confluence_phx_mirror,
+      :source,
+      ConfluencePhxMirror.Confluence.DemoSource
+    )
 
     on_exit(fn ->
       Application.stop(:confluence_phx_mirror)
@@ -62,7 +68,12 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
 
     # The sample's spaces, and the list fetched from it: the tool's own boot reads
     # whatever source the connection named, and this case is about the press.
-    Application.put_env(:confluence_phx_mirror, :source, ConfluencePhxMirror.Confluence.DemoSource)
+    Application.put_env(
+      :confluence_phx_mirror,
+      :source,
+      ConfluencePhxMirror.Confluence.DemoSource
+    )
+
     ConfluencePhxMirror.Desktop.Spaces.refresh()
     wait_for_list()
 
@@ -101,6 +112,14 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
     spaces
   end
 
+  # What the site answered, as the cache holds it. A Data Center install keeps
+  # the case a space was created with — `ds` — and its routes are case-sensitive,
+  # so the tool cannot upper-case it away.
+  defp site_lists(spaces) do
+    send(ConfluencePhxMirror.Desktop.Spaces, {:loaded, Source.source(), {:ok, spaces}})
+    _ = :sys.get_state(ConfluencePhxMirror.Desktop.Spaces)
+  end
+
   defp post(path, params) do
     Dispatch.call(
       conn(:post, path, URI.encode_query(params))
@@ -133,12 +152,16 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
 
   test "the whole-list press queues every space the screen listed" do
     spaces = listed()
-    assert length(spaces) > 1, "the sample has to have more than one space for this to mean anything"
+
+    assert length(spaces) > 1,
+           "the sample has to have more than one space for this to mean anything"
 
     conn = post("/__tool/mirror", [{"q", ""}])
 
     assert conn.status in [302, 303]
-    assert Enum.map(queued(), & &1["space_key"]) |> Enum.sort() == Enum.map(spaces, & &1.key) |> Enum.sort()
+
+    assert Enum.map(queued(), & &1["space_key"]) |> Enum.sort() ==
+             Enum.map(spaces, & &1.key) |> Enum.sort()
   end
 
   test "a press queues the spaces that are not already in the queue" do
@@ -175,5 +198,17 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
 
     assert queued() |> Enum.map(& &1["space_key"]) == [key]
     assert key in SpaceScope.added()
+  end
+
+  # The button counts what the site lists and the run takes what the workspace
+  # chose, so the two spellings of one key have to be the same space. Comparing
+  # them as strings queued three of the four a person had chosen, and said four.
+  test "the whole-list press queues a space the site spells in its own case" do
+    {:ok, _cycle} = SpaceScope.add("ds", Audit.system_actor())
+    site_lists([%{key: "ds", name: "Design System", type: "global"}])
+
+    post("/__tool/mirror", [{"q", ""}])
+
+    assert queued() |> Enum.map(& &1["space_key"]) == ["ds"]
   end
 end

@@ -366,8 +366,16 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   # the button is "copy what I asked for", not "copy everything and rewrite what
   # I asked for", which is how a workspace configured for one space came to hold a
   # hundred it was never meant to.
+  #
+  # The comparison is the scope's, not a string match: the listing carries the
+  # key as *the site spells it* (`ds` on an install that created it lower-case,
+  # whose routes are case-sensitive) while the set holds the mirror's own
+  # spelling (`DS`). Matching the strings dropped exactly those spaces from a
+  # bulk press — the button counted four and the queue held three.
   defp configured_only(keys, []), do: keys
-  defp configured_only(keys, configured), do: Enum.filter(keys, &(&1 in configured))
+
+  defp configured_only(keys, configured),
+    do: Enum.filter(keys, &ConfluencePhxMirror.Sync.SpaceScope.import?(configured, &1))
 
   defp bulk_label(keys, query, configured) do
     count = length(keys)
