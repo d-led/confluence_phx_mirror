@@ -37,29 +37,100 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
   end
 
   @doc """
-  A caret beside a press, opening the press that costs more, with one line saying
-  what it costs.
+  One question about a press, asked in the page rather than by the browser.
 
-  Every "do it now" in this tool comes in two readings: copy what changed, or
-  re-read everything even where the site did not move a version. The second costs
-  what the first sync cost, so it is never a button of equal weight beside the
-  first: it sits under a caret, named, with its price under it.
+  `data-confirm` is drawn by the browser, in the operating system's own colours
+  and its own frame — a warning about the machine, not a question about the
+  mirror. This is the tool's own box: daisyUI's modal, the mirror's type, and
+  the confirm button named after the action rather than "OK".
 
-  The panel is a plain box rather than the theme's `menu` component on purpose: a
-  menu row is one word on one line, and the sentence under this one is the point
-  of the panel. A paragraph laid out as a menu item is a paragraph nobody can
-  read.
+  The box is a state, not a script: the LiveView holds what is being asked and
+  clears it when the question is answered or dismissed, so nothing here needs a
+  hook, and the answer is the action's own event with the values it needs.
+  """
+  attr :id, :string, default: "confirm"
+  attr :title, :string, required: true, doc: "the question, in one line"
+  attr :body, :string, default: nil, doc: "what the question cannot say in a line"
+  attr :label, :string, required: true, doc: "the confirm button: the action, not \"OK\""
+  attr :event, :string, required: true, doc: "the event the confirm button sends"
+  attr :params, :map, default: %{}, doc: "the values that event carries"
+  attr :danger?, :boolean, default: false, doc: "an action that stops something"
+
+  def confirm_dialog(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :values,
+        Enum.map(assigns.params, fn {key, value} ->
+          {"phx-value-#{key}", value}
+        end)
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={"#{@id}-title"}
+      class="modal modal-open"
+      phx-window-keydown="dismiss_confirm"
+      phx-key="Escape"
+    >
+      <div class="modal-box max-w-md">
+        <h3 id={"#{@id}-title"} class="text-sm font-semibold leading-snug">{@title}</h3>
+        <p :if={@body} class="mt-2 text-xs leading-snug text-base-content/70">{@body}</p>
+        <div class="modal-action">
+          <button
+            type="button"
+            id={"#{@id}-cancel"}
+            phx-click="dismiss_confirm"
+            class="btn btn-ghost btn-sm"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            id={"#{@id}-accept"}
+            phx-click={@event}
+            {@values}
+            class={["btn btn-sm", if(@danger?, do: "btn-error", else: "btn-primary")]}
+          >
+            {@label}
+          </button>
+        </div>
+      </div>
+      <div class="modal-backdrop" phx-click="dismiss_confirm"></div>
+    </div>
+    """
+  end
+
+  @doc """
+  A caret beside a press, opening the press that costs more.
+
+  Every "do it now" in this tool has two readings: copy what changed, or re-read
+  everything even where the site did not move. The second is never a button of
+  equal weight beside the first, so it sits under a caret with one short line
+  saying what it costs.
+
+  `align` is which edge of the caret the panel hangs from, and it defaults to
+  `:start` — to the right of the caret — because a panel that hangs left of a
+  caret near the left edge of the window is drawn off-screen where nobody can
+  read it. A caret at the right edge of a wide row opens `:end`.
   """
   attr :id, :string, required: true, doc: "the dropdown's own id, e.g. `sync-now-more`"
   attr :label, :string, required: true, doc: "what the caret opens, for a screen reader"
-  attr :note, :string, required: true, doc: "one line: what the expensive press costs"
+  attr :note, :string, required: true, doc: "one short line under the press: what it costs"
+  attr :align, :atom, values: [:start, :end], default: :start
   attr :caret_class, :any, default: nil, doc: "the caret's own button class, `join-item` included"
 
   slot :inner_block, required: true, doc: "the expensive press: a form, or a LiveView button"
 
   def more_menu(assigns) do
     ~H"""
-    <div id={@id} class="dropdown dropdown-end">
+    <div
+      id={@id}
+      class={["dropdown", @align == :start && "dropdown-start", @align == :end && "dropdown-end"]}
+    >
       <div
         tabindex="0"
         role="button"
@@ -72,12 +143,10 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
       </div>
       <div
         tabindex="0"
-        class="dropdown-content z-[999] mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-box border border-base-300 bg-base-100 p-1 shadow-xl"
+        class="dropdown-content z-[999] mt-1 w-64 rounded-box border border-base-300 bg-base-100 p-1 shadow-xl"
       >
         {render_slot(@inner_block)}
-        <p class="mt-1 px-2 pb-1 text-xs leading-snug text-base-content/70">
-          {@note}
-        </p>
+        <p class="mt-1 px-2 pb-1 text-xs leading-snug text-base-content/70">{@note}</p>
       </div>
     </div>
     """

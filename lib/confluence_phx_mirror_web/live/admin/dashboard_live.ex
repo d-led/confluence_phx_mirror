@@ -67,6 +67,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
        open_menu: nil,
        space_query: "",
        queued: nil,
+       confirm: nil,
        download: %{state: :idle}
      )
      |> assign(spaces_like(""))
@@ -149,10 +150,13 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   def handle_event("space_query", params, socket), do: space_query(params, socket)
   def handle_event("snapshot", params, socket), do: snapshot(params, socket)
   def handle_event("toggle_pause", params, socket), do: toggle_pause(params, socket)
+  def handle_event("ask_full_sync", params, socket), do: ask_full_sync(params, socket)
   def handle_event("full_sync", params, socket), do: full_sync(params, socket)
   def handle_event("sync_space", params, socket), do: sync_space(params, socket)
+  def handle_event("ask_cancel_sync", params, socket), do: ask_cancel_sync(params, socket)
   def handle_event("cancel_sync", params, socket), do: cancel_sync(params, socket)
   def handle_event("cancel_queued", params, socket), do: cancel_queued(params, socket)
+  def handle_event("dismiss_confirm", params, socket), do: dismiss_confirm(params, socket)
   def handle_event("prepare_export", params, socket), do: prepare_export(params, socket)
   def handle_event("start_download", params, socket), do: start_download(params, socket)
 
@@ -215,6 +219,32 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
 
   defp paused_message(false), do: "Confluence calls resume at the next run."
 
+  # The presses that cost something ask first, in the page rather than in a
+  # browser dialog. The question carries the action's own event and values, so
+  # the handler that does the work does not know it was asked.
+  defp ask_full_sync(_params, socket) do
+    {:noreply,
+     assign(socket, :confirm, %{
+       title: "Re-sync every page and attachment, changed or not?",
+       label: "Re-sync everything",
+       event: "full_sync"
+     })}
+  end
+
+  defp ask_cancel_sync(%{"run_id" => run_id}, socket) do
+    {:noreply,
+     assign(socket, :confirm, %{
+       title: "Stop this run now?",
+       body: "The page in flight rolls back; the pages already written stay.",
+       label: "Stop the run",
+       event: "cancel_sync",
+       params: %{"run_id" => run_id},
+       danger?: true
+     })}
+  end
+
+  defp dismiss_confirm(_params, socket), do: {:noreply, assign(socket, :confirm, nil)}
+
   defp full_sync(_params, socket) do
     queued =
       Sync.enqueue(SweepWorker, %{
@@ -222,7 +252,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
         "scope" => "every space"
       })
 
-    {:noreply, notice(socket, queued, "A full re-read, one space at a time")}
+    {:noreply,
+     socket |> assign(:confirm, nil) |> notice(queued, "A full re-read, one space at a time")}
   end
 
   defp sync_space(%{"key" => key}, socket) do
@@ -251,6 +282,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   # request for a run elsewhere; either way the table shows the status on the
   # next tick.
   defp cancel_sync(%{"run_id" => run_id}, socket) do
+    socket = assign(socket, :confirm, nil)
+
     case Sync.cancel(run_id, {:user, socket.assigns.current_user}) do
       {:ok, _run} ->
         {:noreply,
@@ -596,25 +629,18 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
             <.more_menu
               id="sync-now-more"
               label="More ways to sync the site"
-              note="Fetches and re-renders every page and attachment, changed or not, at the sync's configured pace: hours on a large site."
+              note="Hours on a large site: every page and attachment is fetched again."
               caret_class="btn btn-primary btn-sm join-item border-l border-primary-content/20"
             >
               <button
                 type="button"
                 id="sync-now-force"
-                phx-click="full_sync"
+                phx-click="ask_full_sync"
                 phx-disable-with="Queueing…"
                 class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
-                data-confirm={
-                  "Re-read every page and attachment, changed or not?\n\n" <>
-                    "This is the slowest sync there is: on a large site it runs for hours " <>
-                    "and keeps Confluence busy the whole time. It goes space by space, " <>
-                    "so a restart costs one space rather than the whole sweep. Nobody " <>
-                    "loses access meanwhile.\n\nQueue it?"
-                }
               >
                 <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
-                Re-read everything
+                Re-sync everything
               </button>
             </.more_menu>
           </div>
@@ -1014,14 +1040,9 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
                 :if={row.status == "running"}
                 type="button"
                 id={"cancel-sync-#{row.run_id}"}
-                phx-click="cancel_sync"
+                phx-click="ask_cancel_sync"
                 phx-value-run_id={row.run_id}
                 phx-disable-with="Stopping…"
-                data-confirm={
-                  "Stop this run now?\n\n" <>
-                    "The page it is on is one transaction and rolls back; the pages already " <>
-                    "written stay. Nothing is deleted, and the next sync starts where this one stopped."
-                }
                 title="Stop this run now: the page in flight rolls back and the pages already written stay"
                 class="btn btn-warning btn-outline btn-xs gap-1"
               >
@@ -1102,6 +1123,16 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
           </ul>
         </.section>
       </div>
+
+      <.confirm_dialog
+        :if={@confirm}
+        title={@confirm.title}
+        body={@confirm[:body]}
+        label={@confirm.label}
+        event={@confirm.event}
+        params={@confirm[:params] || %{}}
+        danger?={@confirm[:danger?] || false}
+      />
     </Layouts.app>
     """
   end

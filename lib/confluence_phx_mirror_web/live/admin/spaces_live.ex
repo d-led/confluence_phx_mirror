@@ -30,7 +30,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, socket |> assign(page_title: "Spaces", q: "", page: 1) |> load()}
+    {:ok, socket |> assign(page_title: "Spaces", q: "", page: 1, confirm: nil) |> load()}
   end
 
   # Which page and which filter are the address, so a colleague can be sent the
@@ -104,12 +104,27 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
   # in its arguments, which is what makes the run re-read a page whose version
   # stood still — and it is behind a caret with its cost on the confirm, because
   # it spends a request per page.
+  def handle_event("ask_sync_forced", %{"key" => key}, socket) do
+    {:noreply,
+     assign(socket, :confirm, %{
+       title: "Read every page of #{key} again, changed or not?",
+       label: "Re-read every page",
+       event: "sync_forced",
+       params: %{"key" => key}
+     })}
+  end
+
+  def handle_event("dismiss_confirm", _params, socket),
+    do: {:noreply, assign(socket, :confirm, nil)}
+
   def handle_event("sync_forced", %{"key" => key}, socket) do
     args = %{
       "space_key" => key,
       "force" => true,
       "trigger" => "#{requested_by(socket)}, re-reading every page of #{key}"
     }
+
+    socket = assign(socket, :confirm, nil)
 
     case Sync.enqueue(SpaceWorker, args) do
       {:ok, _job} ->
@@ -272,22 +287,18 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
                   </button>
                   <.more_menu
                     id={"sync-space-more-#{key}"}
+                    align={:end}
                     label={"More ways to read #{key}"}
-                    note="One request per page: minutes to hours on a large space."
+                    note="Every page again: minutes on a small space, hours on a large one."
                     caret_class="btn btn-ghost btn-xs join-item border-l border-base-content/10"
                   >
                     <button
                       type="button"
                       id={"resync-space-#{key}"}
-                      phx-click="sync_forced"
+                      phx-click="ask_sync_forced"
                       phx-value-key={key}
                       phx-disable-with="Queueing…"
                       class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
-                      data-confirm={
-                        "Read every page of #{key} again, changed or not?\n\n" <>
-                          "One request per page: minutes to hours on a large space, and " <>
-                          "the busiest this mirror will be with Confluence meanwhile."
-                      }
                     >
                       <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
                       Re-read every page
@@ -361,6 +372,16 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
           nothing is removed that way.
         </p>
       </section>
+
+      <.confirm_dialog
+        :if={@confirm}
+        title={@confirm.title}
+        body={@confirm[:body]}
+        label={@confirm.label}
+        event={@confirm.event}
+        params={@confirm[:params] || %{}}
+        danger?={@confirm[:danger?] || false}
+      />
     </Layouts.app>
     """
   end

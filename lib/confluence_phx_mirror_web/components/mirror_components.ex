@@ -399,12 +399,12 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
             class="btn btn-outline btn-xs join-item gap-1"
             title="Administrators only: read this page from Confluence again, copying what changed"
           >
-            <.icon name="hero-arrow-path" class="size-3.5" /> Resync
+            <.icon name="hero-arrow-path" class="size-3.5" /> Sync page
           </button>
           <.more_menu
             id="sync-page-more"
             label="More ways to read this page"
-            note="Reads this page, all of its attachments and its comments again, even where Confluence says nothing changed."
+            note="Also fetches it again when Confluence says nothing changed."
             caret_class="btn btn-outline btn-xs join-item"
           >
             <button
@@ -414,7 +414,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
               class="btn btn-ghost w-full flex-nowrap items-start justify-start gap-2 text-left text-sm whitespace-normal"
             >
               <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
-              Re-read everything
+              Force full page re-sync
             </button>
           </.more_menu>
         </div>
@@ -457,7 +457,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
         <.more_menu
           id="sync-space-more"
           label="More ways to read this space"
-          note="Reads every page of this space again, changed or not: the busiest this mirror will be with Confluence."
+          note="Every page of the space again, changed or not."
           caret_class="btn btn-outline btn-xs join-item"
         >
           <button
@@ -467,7 +467,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
             class="btn btn-ghost w-full flex-nowrap items-start justify-start gap-2 text-left text-sm whitespace-normal"
           >
             <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
-            Re-read every page
+            Force full space re-sync
           </button>
         </.more_menu>
       </div>

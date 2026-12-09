@@ -1,6 +1,6 @@
 defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
   @moduledoc """
-  "Re-read everything" is the heaviest thing an administrator can ask for: every
+  "Re-sync everything" is the heaviest thing an administrator can ask for: every
   page and attachment fetched and rendered again, changed or not. It is the second
   half of one press — "Sync now" and its caret, joined — never a button of equal
   weight beside it, and it asks before it queues.
@@ -40,24 +40,27 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
            |> LazyHTML.to_tree()
            |> length() == 1
 
-    # The sentence the panel carries is where the cost is named, in prose rather
-    # than in a menu row, because it is more than a menu row can hold.
+    # The panel names what it costs in one line, and the confirm is the only
+    # question asked: a paragraph that repeats the note is read by nobody.
     panel = LazyHTML.text(LazyHTML.query(document, "#sync-now-more .dropdown-content"))
-    assert panel =~ "Re-read everything"
-    assert panel =~ "every page and attachment, changed or not"
-    assert panel =~ "hours on a large site"
+    assert panel =~ "Re-sync everything"
+    assert panel =~ "Hours on a large site"
 
-    # The native confirm is what stops the finger: it has to name the cost, not
-    # ask "are you sure?".
-    button = view |> element("#sync-now-force") |> render()
-    assert button =~ "data-confirm"
-    assert button =~ "runs for hours"
+    # The native confirm is what stops the finger: it has to name what it does,
+    # not ask "are you sure?" — and it is the tool's own box, not the browser's.
+    # What it asks is a question, so pressing the press queues nothing by itself.
+    view |> element("#sync-now-force") |> render_click()
+
+    assert has_element?(view, "#confirm")
+    assert view |> element("#confirm-title") |> render() =~ "Re-sync every page and attachment"
+    assert all_enqueued(worker: SweepWorker) == []
   end
 
   test "once confirmed, it queues a sweep that re-reads rather than a diff", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin")
 
     view |> element("#sync-now-force") |> render_click()
+    view |> element("#confirm-accept") |> render_click()
 
     assert has_element?(view, "#dashboard-job-queued")
     assert has_element?(view, ~s(#dashboard-job-queued-link[href^="/admin/jobs#job-"]))

@@ -45,14 +45,18 @@ defmodule ConfluencePhxMirrorWeb.AdminSpaceRowSyncTest do
   # The caret beside the row's press is the same shape the overview uses: the
   # everyday press copies what changed, and the one behind the caret re-reads
   # every page of this space whether or not the site moved it. It is per row
-  # because it is about *which* space, and it asks first.
+  # because it is about *which* space, and it asks first — in the page, not in a
+  # browser dialog.
   test "the row's caret queues a re-read of that space, and says what it costs", %{conn: conn} do
     configured_spaces(["ENG"])
     {:ok, view, _html} = live(sign_in(conn, admin_user()), ~p"/admin/spaces")
 
-    assert view |> element("#resync-space-ENG") |> render() =~ "data-confirm"
-
     view |> element("#resync-space-ENG") |> render_click()
+
+    assert has_element?(view, "#confirm")
+    assert view |> element("#confirm-title") |> render() =~ "Read every page of ENG again"
+
+    view |> element("#confirm-accept") |> render_click()
 
     assert [args] = queued_space_args()
     assert args["space_key"] == "ENG"

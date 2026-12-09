@@ -206,6 +206,13 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncQueueTest do
 
     view |> element("#cancel-sync-#{run.id}") |> render_click()
 
+    # Stopping a run is asked in the page, so the row's press asks and the box
+    # answers; nothing is stopped until the second press.
+    assert has_element?(view, "#confirm")
+    refute Repo.get!(ConfluencePhxMirror.Sync.SyncRun, run.id).cancel_requested_at
+
+    view |> element("#confirm-accept") |> render_click()
+
     assert Repo.get!(ConfluencePhxMirror.Sync.SyncRun, run.id).cancel_requested_at
     assert render(view) =~ "the run is being stopped now"
   end

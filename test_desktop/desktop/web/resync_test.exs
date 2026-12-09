@@ -88,6 +88,6 @@ defmodule ConfluencePhxMirror.Desktop.Web.ResyncTest do
     assert body =~ ~s(action="/spaces/ENG/sync")
     assert body =~ "Sync space"
     assert body =~ ~s(formaction="/spaces/ENG/resync")
-    assert body =~ "Re-read every page"
+    assert body =~ "Force full space re-sync"
   end
 end
