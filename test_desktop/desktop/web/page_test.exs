@@ -138,29 +138,25 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     refute Page.script() =~ "location.reload"
   end
 
-  # A forced re-read exists on this screen, and it is a second reading of the
-  # press that is already there — never a button of its own in a cell of its own.
-  # Two presses side by side on every row asks a person which they meant; a caret
-  # the width of a glyph does not, and costs no layout.
-  test "each press carries its heavier reading behind a caret, at no extra width" do
+  # One press per row, and one meaning per press. A forced re-read is not a
+  # question about which spaces to mirror: it belongs where its cost can be said
+  # before it is queued, which is the admin screens.
+  test "a row carries one press, and the picker offers no second reading" do
     html = Page.spaces(spaces(), %{}, %{matching: 2})
 
     rows = html |> String.split(~s(<li data-search=)) |> Enum.drop(1)
     assert length(rows) == 2
 
     assert Enum.all?(rows, fn row ->
-             # One split per row: the press, and the caret sharing its cell.
-             length(String.split(row, ~s(<span class="split">))) == 2 and
-               String.contains?(row, ~s(<details class="more">)) and
-               String.contains?(row, ~s(<input type="hidden" name="force" value="1">))
+             length(String.split(row, ~s(action="/__tool/mirror"))) == 2 and
+               not String.contains?(row, ~s(name="force"))
            end)
 
-    # The list's own press is the same control, so the two cannot drift.
+    refute html =~ ~s(<span class="split">)
+    refute html =~ "Re-read all 2 spaces"
     assert html =~ "Mirror all 2 spaces"
-    assert html =~ "Re-read all 2 spaces"
 
-    # And the width the rows are laid out on is untouched: the caret lives inside
-    # the press's cell rather than in a column of its own.
+    # The width the rows are laid out on is untouched.
     assert html =~ "grid-template-columns: minmax(0, 1fr) 6.5rem 4.5rem 5rem 5.5rem"
   end
 

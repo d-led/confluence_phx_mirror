@@ -99,6 +99,27 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
     end
   end
 
+  # The caret beside it: every page of this space, changed or not. The job says so
+  # in its arguments, which is what makes the run re-read a page whose version
+  # stood still — and it is behind a caret with its cost on the confirm, because
+  # it spends a request per page.
+  def handle_event("sync_forced", %{"key" => key}, socket) do
+    args = %{
+      "space_key" => key,
+      "force" => true,
+      "trigger" => "#{requested_by(socket)}, re-reading every page of #{key}"
+    }
+
+    case Sync.enqueue(SpaceWorker, args) do
+      {:ok, _job} ->
+        {:noreply, put_flash(socket, :info, "A full re-read of #{key} is queued.")}
+
+      {:error, reason} ->
+        {:noreply,
+         put_flash(socket, :error, "Could not queue a re-read of #{key}: #{inspect(reason)}")}
+    end
+  end
+
   # One line, because the decision it makes is the site's and not this screen's:
   # `handle_event/3` is already the widest function in the module, and every
   # condition written inside a clause is counted against it.
@@ -237,16 +258,52 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
               <td class="py-1.5 pr-3 text-right tabular-nums">{pages}</td>
               <td class="py-1.5 pr-3 text-right text-base-content/70">{Time.ago(synced_at)}</td>
               <td class="py-1.5 text-right">
-                <button
-                  type="button"
-                  id={"sync-space-#{key}"}
-                  phx-click="sync"
-                  phx-value-key={key}
-                  class="btn btn-ghost btn-xs gap-1"
-                  title={"Read #{key} from Confluence again"}
-                >
-                  <.icon name="hero-arrow-path" class="size-3.5" /> Sync
-                </button>
+                <div class="join">
+                  <button
+                    type="button"
+                    id={"sync-space-#{key}"}
+                    phx-click="sync"
+                    phx-value-key={key}
+                    class="btn btn-ghost btn-xs join-item gap-1"
+                    title={"Read #{key} from Confluence again, what changed"}
+                  >
+                    <.icon name="hero-arrow-path" class="size-3.5" /> Sync
+                  </button>
+                  <div class="dropdown dropdown-end">
+                    <div
+                      tabindex="0"
+                      role="button"
+                      id={"sync-space-more-#{key}"}
+                      class="btn btn-ghost btn-xs join-item border-l border-base-content/10 px-1.5"
+                      aria-haspopup="true"
+                      aria-label={"More ways to read #{key}"}
+                    >
+                      <.icon name="hero-chevron-down" class="size-3" />
+                    </div>
+                    <ul
+                      tabindex="0"
+                      class="dropdown-content menu z-50 mt-1 w-72 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg"
+                    >
+                      <li>
+                        <button
+                          type="button"
+                          id={"resync-space-#{key}"}
+                          phx-click="sync_forced"
+                          phx-value-key={key}
+                          phx-disable-with="Queueing…"
+                          data-confirm={
+                            "Read every page of #{key} again, changed or not?\n\n" <>
+                              "One request per page: minutes to hours on a large space, and " <>
+                              "the busiest this mirror will be with Confluence meanwhile."
+                          }
+                        >
+                          <.icon name="hero-arrow-path-rounded-square" class="size-4" />
+                          Re-read every page
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
               </td>
             </tr>
           </tbody>

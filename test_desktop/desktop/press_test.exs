@@ -202,37 +202,35 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
     assert key in SpaceScope.added()
   end
 
-  # The caret beside a press. Same spaces, same queue — and a job that says it
-  # was read on request, which is what makes `Sync` re-read a page whose version
-  # stands still (`SyncTest`).
-  test "the caret beside a press queues the same space, read on request" do
-    key = listed() |> hd() |> Map.fetch!(:key)
-
-    post("/__tool/mirror", [{"space", key}, {"force", "1"}])
-
-    assert [args] = queued()
-    assert args == %{"space_key" => key, "trigger" => "the desktop tool", "force" => true}
-  end
-
-  test "an ordinary press says nothing about force" do
+  # Every press on this screen means one thing: copy what changed. Reading a
+  # space again whether or not it moved is an admin decision with a cost to say
+  # first, so it is not offered beside the question "which spaces?".
+  test "a press carries nothing but the space it names" do
     key = listed() |> hd() |> Map.fetch!(:key)
 
     post("/__tool/mirror", [{"space", key}])
 
     assert [args] = queued()
+    assert args == %{"space_key" => key, "trigger" => "the desktop tool"}
+  end
+
+  test "a force flag in the form is not read as a second kind of press" do
+    key = listed() |> hd() |> Map.fetch!(:key)
+
+    post("/__tool/mirror", [{"space", key}, {"force", "1"}])
+
+    assert [args] = queued()
     refute Map.has_key?(args, "force")
   end
 
-  # The whole-list caret: every space the screen listed, read again.
-  test "the caret beside the whole-list press forces every space it counts" do
+  # The whole-list press, and nothing beside it.
+  test "the whole-list press queues every space it counts" do
     spaces = listed()
 
-    post("/__tool/mirror", [{"q", ""}, {"force", "1"}])
+    post("/__tool/mirror", [{"q", ""}])
 
     assert queued() |> Enum.map(& &1["space_key"]) |> Enum.sort() ==
              spaces |> Enum.map(& &1.key) |> Enum.sort()
-
-    assert Enum.all?(queued(), &(&1["force"] == true))
   end
 
   # The button counts what the site lists and the run takes what the workspace

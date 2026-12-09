@@ -107,7 +107,7 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
         {:error, {:unknown_space, unknown}}
 
       true ->
-        enqueue_fresh(keys, Keyword.get(opts, :remember, true), Keyword.get(opts, :force, false))
+        enqueue_fresh(keys, Keyword.get(opts, :remember, true))
     end
   end
 
@@ -118,10 +118,10 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
   # the screen's own words say it means. The gate this replaces refused the whole
   # press while anything was going, which made "Queue all 4 spaces" queue none of
   # them — with no word about it.
-  defp enqueue_fresh(keys, remember?, force?) do
+  defp enqueue_fresh(keys, remember?) do
     case Enum.reject(keys, &queued?/1) do
       [] -> {:error, :already_queued}
-      fresh -> enqueue(fresh, remember?, force?)
+      fresh -> enqueue(fresh, remember?)
     end
   end
 
@@ -209,11 +209,10 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
     end
   end
 
-  defp enqueue(keys, remember?, force?) do
+  defp enqueue(keys, remember?) do
     if remember?, do: Enum.each(keys, &Sync.SpaceScope.add(&1, Audit.system_actor()))
 
-    args =
-      if force?, do: %{"force" => true, "trigger" => @trigger}, else: %{"trigger" => @trigger}
+    args = %{"trigger" => @trigger}
 
     results =
       Enum.map(keys, fn key ->

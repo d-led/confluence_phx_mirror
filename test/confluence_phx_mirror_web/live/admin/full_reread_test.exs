@@ -1,9 +1,9 @@
 defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
   @moduledoc """
   "Re-read everything" is the heaviest thing an administrator can ask for: every
-  page and attachment fetched and rendered again, changed or not. So it is not
-  one of the everyday actions in the header, it says what it costs where it
-  stands, and it asks before it queues.
+  page and attachment fetched and rendered again, changed or not. It is the second
+  half of one press — "Sync now" and its caret, joined — never a button of equal
+  weight beside it, and it asks before it queues.
 
   What it queues is a sweep — one sync per space — rather than a single
   site-sized run, because that run is what a 1 GB node cannot hold in memory.
@@ -22,14 +22,17 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
     {:ok, conn: Plug.Test.init_test_session(conn, %{"user_id" => ops.id})}
   end
 
-  test "it stands apart from the everyday actions, in a sentence that says what it spends",
+  test "it is the caret beside Sync now, and the sentence says what it spends",
        %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin")
 
     document = view |> render() |> LazyHTML.from_fragment()
 
-    assert Enum.empty?(LazyHTML.query(document, "header #full-sync")),
-           "a re-read does not belong in the row that holds Sync now"
+    # One press, two readings: the join holds both halves, and the heavy one is
+    # behind the caret rather than beside the everyday press.
+    assert LazyHTML.query(document, "#sync-now") |> LazyHTML.to_tree() |> length() == 1
+    assert LazyHTML.query(document, "#sync-now-more") |> LazyHTML.to_tree() |> length() == 1
+    assert LazyHTML.text(LazyHTML.query(document, ".join")) =~ "Sync now"
 
     note = LazyHTML.query(document, "#full-reread")
     assert LazyHTML.text(note) =~ "every page and attachment, changed or not"
@@ -37,7 +40,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
 
     # The native confirm is what stops the finger: it has to name the cost, not
     # ask "are you sure?".
-    button = view |> element("#full-sync") |> render()
+    button = view |> element("#sync-now-force") |> render()
     assert button =~ "data-confirm"
     assert button =~ "runs for hours"
   end
@@ -45,7 +48,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
   test "once confirmed, it queues a sweep that re-reads rather than a diff", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin")
 
-    view |> element("#full-sync") |> render_click()
+    view |> element("#sync-now-force") |> render_click()
 
     assert has_element?(view, "#dashboard-job-queued")
     assert has_element?(view, ~s(#dashboard-job-queued-link[href^="/admin/jobs#job-"]))

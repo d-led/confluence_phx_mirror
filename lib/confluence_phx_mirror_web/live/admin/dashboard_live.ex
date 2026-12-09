@@ -571,15 +571,61 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
         subtitle="Freshness, sync runs and recent activity. The sync and audit logs keep the detail."
       >
         <:actions>
-          <button
-            type="button"
-            id="sync-now"
-            phx-click="snapshot"
-            phx-disable-with="Queueing…"
-            class="btn btn-primary btn-sm gap-1.5"
-          >
-            <.icon name="hero-arrow-path" class="size-4" /> Sync now
-          </button>
+          <%!-- Two readings of one press, as a `join`: the left half is what
+          "sync" means (copy what changed), and the caret holds the one that
+          costs what the first sync cost. A forced re-read is never the default
+          and never a second button of equal weight beside it. --%>
+          <div class="join">
+            <button
+              type="button"
+              id="sync-now"
+              phx-click="snapshot"
+              phx-disable-with="Queueing…"
+              class="btn btn-primary btn-sm join-item gap-1.5"
+            >
+              <.icon name="hero-arrow-path" class="size-4" /> Sync now
+            </button>
+            <div id="sync-now-more" class="dropdown dropdown-end">
+              <div
+                tabindex="0"
+                role="button"
+                class="btn btn-primary btn-sm join-item border-l border-primary-content/20 px-2"
+                aria-haspopup="true"
+                aria-label="More ways to sync the site"
+              >
+                <.icon name="hero-chevron-down" class="size-3" />
+              </div>
+              <ul
+                tabindex="0"
+                class="dropdown-content menu z-50 mt-1 w-80 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg"
+              >
+                <li>
+                  <button
+                    type="button"
+                    id="sync-now-force"
+                    phx-click="full_sync"
+                    phx-disable-with="Queueing…"
+                    data-confirm={
+                      "Re-read every page and attachment, changed or not?\n\n" <>
+                        "This is the slowest sync there is: on a large site it runs for hours " <>
+                        "and keeps Confluence busy the whole time. It goes space by space, " <>
+                        "so a restart costs one space rather than the whole sweep. Nobody " <>
+                        "loses access meanwhile.\n\nQueue it?"
+                    }
+                  >
+                    <.icon name="hero-arrow-path-rounded-square" class="size-4" /> Re-read everything
+                  </button>
+                </li>
+                <li>
+                  <p class="px-2 py-1 text-xs text-base-content/60">
+                    Fetches and re-renders every page and attachment, changed or
+                    not, at the sync's configured pace: hours on a large site, and
+                    the busiest this mirror will ever be with Confluence.
+                  </p>
+                </li>
+              </ul>
+            </div>
+          </div>
           <%!-- Stopping the site calls is the other half of "Sync now", and the
           one an operator reaches for first when something upstream is wrong:
           it belongs beside it, not on a preferences screen. --%>
@@ -1017,30 +1063,16 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
       that says what it spends, and it asks before it queues. --%>
       <div
         id="full-reread"
-        class="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1.5 rounded-lg border border-base-300/60 px-3 py-2"
+        class="mt-3 rounded-lg border border-base-300/60 px-3 py-2"
       >
         <p class="max-w-2xl text-xs text-base-content/70">
           <span class="font-medium text-base-content/80">Re-reading everything</span>
+          — the caret beside <span class="font-medium text-base-content/80">Sync now</span>
+          —
           fetches and re-renders every page and attachment, changed or not, at the
           sync's configured pace: hours on a large site, and the busiest this mirror
           will ever be with Confluence. Readers keep the pages they already have.
         </p>
-        <button
-          type="button"
-          id="full-sync"
-          phx-click="full_sync"
-          phx-disable-with="Queueing…"
-          class="btn btn-ghost btn-xs gap-1.5"
-          data-confirm={
-            "Re-read every page and attachment, changed or not?\n\n" <>
-              "This is the slowest sync there is: on a large site it runs for hours " <>
-              "and keeps Confluence busy the whole time. It goes space by space, " <>
-              "so a restart costs one space rather than the whole sweep. Nobody " <>
-              "loses access meanwhile.\n\nQueue it?"
-          }
-        >
-          <.icon name="hero-arrow-path-rounded-square" class="size-4" /> Re-read everything
-        </button>
       </div>
 
       <div class="mt-8 grid gap-6 xl:grid-cols-2">
