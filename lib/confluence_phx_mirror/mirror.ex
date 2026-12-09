@@ -3078,23 +3078,54 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   @doc """
-  Live pages whose body names a Confluence download path.
+  Live pages whose body still names something upstream.
 
-  A page that links a file it does not own can be rendered before the owner's
-  attachments are stored, so the link is left pointing at the source and the page
-  gets a second chance once the run has everything (`Sync` asks for these after a
-  whole-site or whole-space read). The window is the pages that could have such a
-  link at all, which is a small share of a mirror.
+  Two kinds of body are worth a second look: one that links a file
+  (`/download/attachments/…`) whose owner the mirror did not hold when the page
+  was rendered, and one that links a page it could not resolve — which the first
+  pass wrote as the site's own `viewpage.action` address. Both are working links
+  to the site, and both become internal ones once the target is mirrored.
+
+  The window is bounded and recent-first, because this is a second chance rather
+  than a promise: a body whose target nobody ever mirrored stays a link to the
+  site, which is what it was.
   """
-  @spec pages_with_attachment_links(pos_integer()) :: [Page.t()]
-  def pages_with_attachment_links(limit \\ 2_000) do
+  @spec pages_with_links(pos_integer()) :: [Page.t()]
+  def pages_with_links(limit \\ 2_000) do
     from(p in Page,
-      where: is_nil(p.deleted_at) and like(p.body_export, "%/download/attachments/%"),
+      where:
+        is_nil(p.deleted_at) and
+          (like(p.body_export, "%/download/attachments/%") or
+             like(p.body_export, "%/pages/viewpage.action?pageId=%")),
       order_by: [desc: p.external_updated_at],
       limit: ^limit,
       preload: [:space]
     )
     |> Repo.all()
+  end
+
+  @doc """
+  One page's identity for a link into it, or `nil` when the mirror has none.
+
+  The same shape `page_index/0` hands a render, asked one id at a time: a repair
+  pass over an already-rendered body holds no index and must not build one — it
+  is one indexed lookup per link that needs answering.
+  """
+  @spec page_ref(integer() | String.t()) :: map() | nil
+  def page_ref(confluence_id) when is_binary(confluence_id) do
+    case Integer.parse(confluence_id) do
+      {id, ""} -> page_ref(id)
+      _not_an_id -> nil
+    end
+  end
+
+  def page_ref(confluence_id) when is_integer(confluence_id) do
+    from(p in Page,
+      join: s in assoc(p, :space),
+      where: p.confluence_id == ^confluence_id and is_nil(p.deleted_at),
+      select: %{db_id: p.id, space_key: s.key, confluence_id: p.confluence_id, slug: p.slug}
+    )
+    |> Repo.one()
   end
 
   @doc "Replaces a page's rendered body, leaving its text and search vector alone."

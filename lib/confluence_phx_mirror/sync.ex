@@ -44,6 +44,7 @@ defmodule ConfluencePhxMirror.Sync do
     PageProperties,
     Paused,
     Refused,
+    Relink,
     Renderer,
     Runs,
     SpaceScope,
@@ -999,7 +1000,8 @@ defmodule ConfluencePhxMirror.Sync do
         {new_people, newcomer_errors, _} = sync_groups(source, opts, newcomers(refreshed))
         record_phase(opts, "details")
         {stats, detail_errors} = sync_details(source, entries, index, opts)
-        relink_attachment_links()
+        record_phase(opts, "links")
+        relink_links()
 
         # Restrictions and permissions are in by now, so the groups the content
         # depends on can finally be asked about.
@@ -1052,6 +1054,8 @@ defmodule ConfluencePhxMirror.Sync do
       {new_people, newcomer_errors, _} = sync_groups(source, opts, newcomers(refreshed))
       record_phase(opts, "details")
       {stats, detail_errors} = sync_details(source, entries, index, opts)
+      record_phase(opts, "links")
+      relink_links()
       record_phase(opts, "groups")
       {group_rows, group_errors} = refresh_groups(source, opts)
       record_phase(opts, "people")
@@ -1156,6 +1160,8 @@ defmodule ConfluencePhxMirror.Sync do
         {stats, detail_errors} = sync_details(source, entries, index, opts)
         record_phase(opts, "backlog")
         {caught_up, catch_up_errors} = catch_up_details(source, opts)
+        record_phase(opts, "links")
+        relink_links()
         record_phase(opts, "groups")
         {group_rows, group_errors} = refresh_groups(source, opts)
         record_phase(opts, "people")
@@ -2634,29 +2640,15 @@ defmodule ConfluencePhxMirror.Sync do
     end)
   end
 
-  # A page that links a file it does not own can be rendered before the owner's
-  # attachments are stored, so a whole-site or whole-space read ends by offering
-  # those links a second chance. Only pages whose body names a download path are
-  # looked at — a small share of a mirror — and a page whose links all resolved
-  # the first time is not written again.
-  defp relink_attachment_links do
-    Enum.each(Mirror.pages_with_attachment_links(), fn page ->
-      base_url = site_origin(page.external_url)
-
-      if base_url do
-        context = %{
-          page: page,
-          space_key: page.space.key,
-          base_url: base_url,
-          attachments: %{},
-          attachment_lookup: &Mirror.attachment_ref/2,
-          attachment_title_lookup: &Mirror.attachment_ref_on_page/3
-        }
-
-        html = Renderer.relink_attachments(page.body_export, context)
-        if html != page.body_export, do: Mirror.relink_body_export(page, html)
-      end
-    end)
+  # A page that links a file it does not own, or a page in a space read later,
+  # is rendered before its target is in the mirror, and the first pass leaves
+  # that link pointing at the source. Once the run has everything it is going to
+  # have, every body that still names something upstream is offered the question
+  # again — page links, space links and files alike. `Sync.Relink` holds the
+  # why; this is the run asking it.
+  defp relink_links do
+    Relink.run()
+    :ok
   end
 
   defp notify(:unchanged, _page, _space), do: {0, []}

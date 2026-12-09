@@ -1209,16 +1209,19 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   end
 
   @doc """
-  Rewrites the attachment links of an already rendered body it can now answer.
+  Rewrites the links of an already rendered body that it can now answer.
 
-  A page may be rendered before the file it links exists in the mirror — the
-  owner arrives later in the same run — and the first pass leaves that link
-  pointing at the source. This is the second chance: only `href` and `src` on
-  anchors and images are touched, and only when the answer is now a mirrored
-  attachment, so everything else about the body stays exactly as it was.
+  A page may be rendered before what it names exists in the mirror: a file whose
+  owner arrives later in the same run, a page another space holds, a page that is
+  simply not read yet. The first pass leaves each of those pointing at the
+  source — a working link, not a broken one — and this is the second chance, run
+  at the end of a sync. Only `href` and `src` on anchors and images are touched,
+  and only when the answer is now a mirrored target, so everything else about
+  the body stays exactly as it was and a link that was already right is not
+  rewritten into something else.
   """
-  @spec relink_attachments(String.t(), map()) :: String.t()
-  def relink_attachments(html, context) when is_binary(html) do
+  @spec relink_links(String.t(), map()) :: String.t()
+  def relink_links(html, context) when is_binary(html) do
     html
     |> Floki.parse_fragment!()
     |> Floki.traverse_and_update(fn
@@ -1235,7 +1238,8 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
       {_, value} ->
         case classify_href(value, context) do
           {:attachment, path} -> put_attribute(attrs, attribute, path)
-          _other -> attrs
+          {:internal, path} -> put_attribute(attrs, attribute, path)
+          _still_external -> attrs
         end
 
       nil ->
@@ -1408,7 +1412,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   end
 
   defp page_link(confluence_id, fragment, context) do
-    case get_in(context, [:pages, confluence_id]) do
+    case page_of(confluence_id, context) do
       %{space_key: space_key, confluence_id: id, slug: slug} ->
         {:internal, with_fragment(URLs.page_path(space_key, id, slug), fragment)}
 
@@ -1416,6 +1420,23 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
         {:external,
          absolutise("/pages/viewpage.action?pageId=#{confluence_id}", context)
          |> with_fragment(fragment)}
+    end
+  end
+
+  # A render of a whole listing knows every page it is about, so the map is the
+  # answer. A repair of one already-rendered body knows none of them: it asks the
+  # mirror about the one id in the link.
+  defp page_of(confluence_id, context) do
+    case get_in(context, [:pages, confluence_id]) do
+      nil -> lookup(context, :page_lookup, confluence_id)
+      page -> page
+    end
+  end
+
+  defp lookup(context, key, value) do
+    case Map.get(context, key) do
+      fun when is_function(fun, 1) -> fun.(value)
+      _no_lookup -> nil
     end
   end
 
