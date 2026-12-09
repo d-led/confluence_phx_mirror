@@ -205,17 +205,20 @@
 .confluence-content h4,
 .confluence-content h5,
 .confluence-content h6 {
-  margin: 1.6em 0 0.5em;
-  font-weight: 600;
-  line-height: 1.3;
+  margin: 1.1em 0 0.4em;
+  /* Atlassian's own heading weight is medium, not bold: a page whose intro
+     sits in a heading (as the demo space's does) was a wall of bold, which is
+     not what the same page looks like on the site. */
+  font-weight: 500;
+  line-height: 1.25;
   scroll-margin-top: 5.5rem;
 }
 
 .confluence-content h1 {
-  font-size: 1.65rem;
+  font-size: 1.75rem;
 }
 .confluence-content h2 {
-  font-size: 1.35rem;
+  font-size: 1.5rem;
   border-bottom: 1px solid var(--color-base-300);
   padding-bottom: 0.25rem;
 }
@@ -226,21 +229,39 @@
   font-size: 1rem;
 }
 
+/* A heading holding nothing but a line break: Confluence's editor leaves one
+   behind when a heading's text is deleted and its break is not. The site draws
+   an empty line; here it drew a stray rule and a gap nobody could explain. The
+   renderer drops such a heading when it draws the page (`Sync.Renderer`), and
+   these two shapes are for the copies already stored — a page re-read loses the
+   heading for good. */
+.confluence-content :is(h1, h2, h3, h4, h5, h6):has(> br:only-child),
+.confluence-content
+  :is(h1, h2, h3, h4, h5, h6):has(> span:only-child > br:only-child) {
+  display: none;
+}
+
 /* A heading a reader can link to. The id is Confluence's own, so an anchor
-   copied here works there, and the page-loading script only adds the link. */
+   copied here works there, and the page-loading script only adds the link.
+
+   The glyph is `display: none` until the heading is pointed at, not merely
+   transparent: an anchored # that is only transparent still occupies a line of
+   its own, and on a heading whose text ends in a line break that line is the
+   only thing anyone saw. Hidden outright, an empty heading shows nothing at all
+   — and the renderer drops those headings anyway (`Sync.Renderer`). */
 .confluence-content :is(h1, h2, h3, h4, h5, h6) > .heading-anchor {
+  display: none;
   margin-left: 0.4rem;
   color: var(--color-base-content);
   font-weight: 400;
   text-decoration: none;
-  opacity: 0;
-  transition: opacity 120ms ease-in-out;
 }
 
 .confluence-content :is(h1, h2, h3, h4, h5, h6):hover > .heading-anchor,
 .confluence-content
   :is(h1, h2, h3, h4, h5, h6)
   > .heading-anchor:focus-visible {
+  display: inline;
   opacity: 0.55;
 }
 
@@ -275,7 +296,7 @@
   padding-left: 1.4rem;
 }
 .confluence-content li {
-  margin: 0.2rem 0;
+  margin: 0.1rem 0;
 }
 .confluence-content li > ul,
 .confluence-content li > ol {

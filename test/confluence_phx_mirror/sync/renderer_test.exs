@@ -39,6 +39,35 @@ defmodule ConfluencePhxMirror.Sync.RendererTest do
     |> List.first()
   end
 
+  describe "a heading with nothing in it" do
+    # A demo space's own front page: the intro sits in a heading with a banner
+    # in it, and the heading after it was emptied in the editor — a break left
+    # inside a span, nothing else. Drawn as it stands it is a rule across the
+    # page and a gap before the list, with a permalink "#" alone on a line.
+    test "is dropped when the site left a line break in it" do
+      body =
+        ~s(<h2 id="intro"><span><img src="/attachments/ENG/100/banner.png"/></span></h2>) <>
+          ~s(<h3 id="empty"><span><br/></span></h3><ol><li>one</li></ol>)
+
+      rendered = Renderer.render(body, context())
+
+      assert rendered.html =~ "intro"
+      refute rendered.html =~ "empty"
+      assert rendered.html =~ "<ol>"
+    end
+
+    test "keeps the heading when all it holds is a picture" do
+      rendered =
+        Renderer.render(
+          ~s(<h2 id="banner"><img src="/attachments/ENG/100/banner.png"/></h2>),
+          context()
+        )
+
+      assert rendered.html =~ "banner"
+      assert rendered.html =~ "banner.png"
+    end
+  end
+
   describe "page cross-linking" do
     test "rewrites links to mirrored pages into mirror paths" do
       html =
