@@ -477,6 +477,22 @@ defmodule ConfluencePhxMirror.SyncTest do
   # Without the flag the version test answers "nothing to do" and the copy stays
   # wrong for ever.
   describe "a space read on request" do
+    # The window and the admin screens ask for the mirror's own key (`ENG`), and
+    # a Data Center install answers its own spelling (`eng`). The run has to find
+    # the space it already holds rather than make a placeholder out of the key it
+    # was asked for — which renamed the space and lost its icon and labels.
+    test "finds the space however the site spells its key" do
+      demo_snapshot!()
+      before = Repo.get_by!(Space, key: "ENG")
+
+      assert {:ok, _run} = Sync.run(:space, space_key: "eng", force: true)
+
+      after_read = Repo.get_by!(Space, key: "ENG")
+      assert after_read.name == before.name
+      assert after_read.source_key == before.source_key
+      assert Repo.get_by!(Page, confluence_id: 1002).body_export
+    end
+
     test "re-reads pages the site did not move" do
       demo_snapshot!()
       page = Repo.get_by!(Page, confluence_id: 1002)

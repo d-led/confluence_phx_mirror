@@ -1573,14 +1573,21 @@ defmodule ConfluencePhxMirror.Sync do
   defp blob_present?(nil), do: false
   defp blob_present?(key), do: Store.exists?(key)
 
+  # The run is asked for the mirror's own key (`DS`), and the site lists its own
+  # spelling (`ds` on a Data Center install, whose routes are case-sensitive).
+  # Comparing the two as strings found nothing, so a resync of such a space made
+  # a placeholder named after the key it was asked for — overwriting the space's
+  # name, icon and labels — and then asked the site for a key it does not have.
   defp ensure_space(source, space_key, opts) do
+    requested = Space.normalise_key(space_key)
+
     case source.spaces(opts) do
       {:ok, space_dtos} ->
-        case Enum.find(space_dtos, &(&1.key == space_key)) do
+        case Enum.find(space_dtos, &(Space.normalise_key(&1.key) == requested)) do
           nil ->
             with {:ok, space} <-
                    Mirror.upsert_space(%{
-                     key: space_key,
+                     key: requested,
                      source_key: space_key,
                      name: space_key,
                      type: "global"

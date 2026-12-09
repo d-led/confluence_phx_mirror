@@ -217,7 +217,11 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
 
     results =
       Enum.map(keys, fn key ->
-        Sync.enqueue(SpaceWorker, Map.put(args, "space_key", key))
+        # The mirror's own spelling, not the site's: a job identifies the space,
+        # and one space queued as `ds` and again as `DS` would be two jobs for it
+        # (the worker's `unique` reads the arguments as written). The site's
+        # spelling is read off the row when the run asks it for pages.
+        Sync.enqueue(SpaceWorker, Map.put(args, "space_key", Space.normalise_key(key)))
       end)
 
     # One job that would not go is no reason to keep the others out of the

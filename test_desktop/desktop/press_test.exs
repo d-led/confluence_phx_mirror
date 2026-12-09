@@ -236,12 +236,16 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
   # The button counts what the site lists and the run takes what the workspace
   # chose, so the two spellings of one key have to be the same space. Comparing
   # them as strings queued three of the four a person had chosen, and said four.
+  #
+  # The job carries the mirror's spelling (`DS`), not the site's (`ds`): one
+  # space queued under two spellings would be two jobs for it, and the site's
+  # spelling is read off the row when the run asks it for pages.
   test "the whole-list press queues a space the site spells in its own case" do
     {:ok, _cycle} = SpaceScope.add("ds", Audit.system_actor())
     site_lists([%{key: "ds", name: "Design System", type: "global"}])
 
     post("/__tool/mirror", [{"q", ""}])
 
-    assert queued() |> Enum.map(& &1["space_key"]) == ["ds"]
+    assert queued() |> Enum.map(& &1["space_key"]) == ["DS"]
   end
 end
