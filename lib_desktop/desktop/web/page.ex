@@ -534,16 +534,56 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         <strong>#{escape(space.name)}</strong>
         <small>#{escape(space.key)} · #{state_words(space, mirrored, Map.get(meta, :run))}</small>
       </span>
-      <form method="post" action="/__tool/mirror" class="inline">
-        <input type="hidden" name="space" value="#{escape(space.key)}">
-        <button type="submit"#{blocked}>Mirror</button>
-      </form>
+      #{space_press(space, blocked)}
       #{read_link(key, mirrored)}
       #{stop_form(key, space, meta, blocked)}
       #{forget_form(key, space, meta, blocked)}
     </li>
     """
   end
+
+  defp space_press(space, blocked) do
+    split(
+      "/__tool/mirror",
+      [{"space", space.key}],
+      "Mirror",
+      "Re-read every page of #{escape(space.name)} from the site, even where it did not change",
+      [{"space", space.key}],
+      blocked
+    )
+  end
+
+  # A press with a second, heavier reading behind it: the ordinary one is what a
+  # press means (copy what changed), and the one under the caret is "read it all
+  # again" — which costs a request per page and is therefore never the default.
+  #
+  # Two parts, one width: the caret shares the row with the press it belongs to
+  # rather than taking a cell of its own, so every button on the screen stays
+  # where it was and nothing is added to the width of the layout. `<details>` is
+  # the whole mechanism — no script, and a window with JavaScript off still has
+  # the second reading.
+  defp split(action, fields, label, heavier, heavier_fields, blocked) do
+    hidden = Enum.map_join(fields, "", &field/1)
+
+    """
+    <span class="split">
+      <form method="post" action="#{action}" class="inline">
+        #{hidden}
+        <button type="submit"#{blocked}>#{label}</button>
+      </form>
+      <details class="more">
+        <summary title="Read it all again">▾</summary>
+        <form method="post" action="#{action}" class="inline">
+          #{Enum.map_join(heavier_fields, "", &field/1)}
+          <input type="hidden" name="force" value="1">
+          <button type="submit" class="secondary"#{blocked}>#{heavier}</button>
+        </form>
+      </details>
+    </span>
+    """
+  end
+
+  defp field({name, value}), do: ~s(<input type="hidden" name="#{name}" value="#{escape(value)}">)
 
   # The same three cells on every row, empty or not: a row that gains a button
   # must not push the button on the next row somewhere else. Aiming at a control
@@ -620,12 +660,22 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # same list. The same control whether or not a run is going: behind a run it
   # queues, which is what the queue is for — the banner says what is running and
   # how many are waiting, so the button does not have to.
+  #
+  # The caret is the same second reading the rows carry: every page of every
+  # space in the list, read again whether or not the site moved it.
   defp bulk(matching, blocked, query) do
+    press =
+      split(
+        "/__tool/mirror",
+        [{"q", query}],
+        "Mirror all #{matching} #{noun(matching)}",
+        "Re-read all #{matching} #{noun(matching)}",
+        [{"q", query}],
+        blocked
+      )
+
     """
-    <form method="post" action="/__tool/mirror" id="all" class="everything">
-      <input type="hidden" name="q" value="#{escape(query)}">
-      <button type="submit"#{blocked}>Mirror all #{matching} #{noun(matching)}</button>
-    </form>
+    <div id="all">#{press}</div>
     """
   end
 
@@ -1244,11 +1294,13 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
         }
         button.secondary:hover { background: var(--accent-soft); }
-        form.everything { margin: 0 0 .5rem; display: flex; align-items: center; gap: .75rem; }
-        form.everything button { flex: 1; }
-        /* While a run is going this button is the quiet one, so it does not
-           stretch across the screen like the lead does. */
-        form.everything button.secondary { flex: 0 0 auto; }
+        /* The lead press: the mirror's own button, with the caret sharing its
+           corner. `flex: 1` on the form keeps it as wide as the screen's lead,
+           and the caret costs the width of one glyph. */
+        #all { margin: 0 0 .5rem; }
+        #all .split { display: flex; align-items: stretch; }
+        #all .split > form { flex: 1 1 auto; }
+        #all .split > form button { width: 100%; }
         form.inline { margin: 1.25rem 0 0; }
         form.inline button { min-height: 2.25rem; font-size: .9375rem; }
         a.next { font-size: .9375rem; white-space: nowrap; }
@@ -1280,6 +1332,29 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         ul.spaces li[hidden] { display: none; }
         ul.spaces form { margin: 0; }
         ul.spaces form button { width: 100%; min-height: 2.25rem; font-size: .9375rem; }
+        /* A press and its heavier reading share one cell: the caret is the width
+           of a glyph, so no column grows and no button moves. The second form
+           hangs under the caret, out of the layout, until it is asked for. */
+        .split { display: flex; align-items: stretch; min-width: 0; }
+        .split > form { flex: 1 1 auto; min-width: 0; }
+        .split > details { position: relative; flex: 0 0 auto; }
+        .split > details > summary {
+          display: flex; align-items: center; justify-content: center;
+          list-style: none; cursor: pointer; user-select: none;
+          width: 1.35rem; min-height: 2.25rem; margin-left: -1px;
+          border: 1px solid var(--line); border-left: 0;
+          border-radius: 0 var(--radius) var(--radius) 0;
+          color: var(--muted); font-size: .8125rem;
+        }
+        .split > details > summary::-webkit-details-marker { display: none; }
+        .split > details > summary:hover { color: var(--accent); background: var(--hover); }
+        .split > details > form {
+          position: absolute; right: 0; top: calc(100% + .3rem); z-index: 30;
+          width: 13rem; padding: .35rem;
+          background: var(--panel, var(--bg)); border: 1px solid var(--line);
+          border-radius: var(--radius); box-shadow: 0 .4rem 1rem #0002;
+        }
+        .split > details > form button { text-align: left; }
         ul.spaces .name { display: block; min-width: 0; }
         ul.spaces .name strong { font-weight: 600; }
         ul.spaces .name small {

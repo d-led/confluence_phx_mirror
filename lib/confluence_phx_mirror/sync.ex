@@ -672,6 +672,13 @@ defmodule ConfluencePhxMirror.Sync do
   @listed_by_name 20
 
   @cancel_check_every 10
+
+  # How many listed pages a run looks up in the mirror at a time. A space can
+  # hold hundreds of thousands of pages, and one query per listed page would be
+  # one round trip each, so the chunks are large but far below either database's
+  # limit on bind parameters (Postgres 65535, SQLite 32766).
+  @pages_per_probe 500
+
   defp check_cancelled!(opts) do
     case opts[:run_id] do
       nil -> :ok
@@ -1164,17 +1171,31 @@ defmodule ConfluencePhxMirror.Sync do
   # Pages a changed comment or file pointed at: read so the detail pass can run
   # against them. A page deleted between the two queries is not an error here —
   # the page listing owns deletion.
+  # A comment or a file moved under these pages, so each one is read in full.
+  # They are read the way the detail pass reads: a handful at once, paced by the
+  # source's own rate limiter — one at a time made a busy comment window a queue
+  # of round trips with the site's latency multiplied into it.
   defp fetch_pages(source, ids, opts) do
-    {dtos, errors} =
-      Enum.map_reduce(ids, [], fn id, errors ->
-        case source.page(id, opts) do
-          {:ok, dto} -> {dto, errors}
-          {:error, :not_found} -> {nil, errors}
-          {:error, reason} -> {nil, [error("page", id, reason) | errors]}
-        end
-      end)
+    ids
+    |> Task.async_stream(fn id -> {id, source.page(id, opts)} end,
+      max_concurrency: concurrency(),
+      timeout: :infinity,
+      ordered: true
+    )
+    |> Enum.reduce({[], []}, fn
+      {:ok, {_id, {:ok, dto}}}, {dtos, errors} ->
+        {[dto | dtos], errors}
 
-    {Enum.reject(dtos, &is_nil/1), errors}
+      {:ok, {_id, {:error, :not_found}}}, acc ->
+        acc
+
+      {:ok, {id, {:error, reason}}}, {dtos, errors} ->
+        {dtos, [error("page", id, reason) | errors]}
+
+      {:exit, reason}, {dtos, errors} ->
+        {dtos, [error("page", :unknown, reason) | errors]}
+    end)
+    |> then(fn {dtos, errors} -> {Enum.reverse(dtos), errors} end)
   end
 
   # A run that says "1 listed, 1 unchanged" and stops leaves the reader asking
@@ -1222,9 +1243,18 @@ defmodule ConfluencePhxMirror.Sync do
     end
   end
 
+  # The question is asked inside a window, never over the whole site: with no
+  # bound it returns every comment and every file version the site has ever
+  # held — a million attachments on a large site — and resolving them costs one
+  # call per comment that names another comment. The point of asking is to
+  # *prefer* the pages that moved lately when choosing what to catch up, not to
+  # enumerate the corpus; a page outside the window waits for its own turn in
+  # the mirror's backlog, which is what the fallback reads anyway.
   defp backlog_of(source, limit, opts) do
+    since = Keyword.get(opts, :since) || default_since()
+
     if function_exported?(source, :touched_since, 2) do
-      case source.touched_since(nil, opts) do
+      case source.touched_since(since, opts) do
         {:ok, touched} ->
           case Mirror.pages_awaiting_details_among(touched.pages, limit) do
             [] -> {Mirror.pages_awaiting_details(limit), []}
@@ -1930,40 +1960,54 @@ defmodule ConfluencePhxMirror.Sync do
   # counted as unchanged — its content did not move, only the copy did.
   defp upsert_entries(dtos, spaces, opts) do
     by_key = Map.new(spaces, &{&1.key, &1})
-    existing = existing_pages(dtos)
     forced = Keyword.get(opts, :force, MapSet.new())
 
     {entries, counts, errors} =
-      Enum.reduce(dtos, {[], %{changed: 0, unchanged: 0}, []}, fn dto,
-                                                                  {entries, counts, errors} ->
-        if rem(counts.changed + counts.unchanged, @cancel_check_every) == 0 do
-          check_cancelled!(opts)
-          record_progress(opts, counts)
-        end
-
-        # The DTO carries the key as the site spells it (`ds` on Data Center);
-        # the mirror's spaces are keyed by their normalised identity (`DS`).
-        case Map.fetch(by_key, Space.normalise_key(dto.space_key)) do
-          {:ok, space} ->
-            case upsert_page_record(space, dto, Map.get(existing, dto.id),
-                   force: forced?(forced, dto.id)
-                 ) do
-              {:ok, :unchanged} ->
-                {entries, Map.update!(counts, :unchanged, &(&1 + 1)), errors}
-
-              {:ok, entry} ->
-                {[entry | entries], count_entry(counts, entry), errors}
-
-              {:error, reason} ->
-                {entries, counts, [error("page", dto.id, reason) | errors]}
-            end
-
-          :error ->
-            {entries, counts, [error("page", dto.id, {:unknown_space, dto.space_key}) | errors]}
-        end
+      dtos
+      |> Enum.chunk_every(@pages_per_probe)
+      |> Enum.reduce({[], %{changed: 0, unchanged: 0}, []}, fn chunk, acc ->
+        upsert_chunk(chunk, by_key, forced, opts, acc)
       end)
 
     {Enum.reverse(entries), counts, errors}
+  end
+
+  # One chunk of the listing, with the mirror's rows for exactly those pages.
+  #
+  # The chunk is what keeps a large space readable: a single `where
+  # confluence_id in ^ids` over a space of 300k pages is 300k bind parameters,
+  # which Postgres refuses at 65535 and SQLite at 32766, and a query that large
+  # is a scan of the mirror whether it answers or not.
+  defp upsert_chunk(chunk, by_key, forced, opts, acc) do
+    existing = existing_pages(chunk)
+
+    Enum.reduce(chunk, acc, fn dto, {entries, counts, errors} ->
+      if rem(counts.changed + counts.unchanged, @cancel_check_every) == 0 do
+        check_cancelled!(opts)
+        record_progress(opts, counts)
+      end
+
+      # The DTO carries the key as the site spells it (`ds` on Data Center);
+      # the mirror's spaces are keyed by their normalised identity (`DS`).
+      case Map.fetch(by_key, Space.normalise_key(dto.space_key)) do
+        {:ok, space} ->
+          case upsert_page_record(space, dto, Map.get(existing, dto.id),
+                 force: forced?(forced, dto.id)
+               ) do
+            {:ok, :unchanged} ->
+              {entries, Map.update!(counts, :unchanged, &(&1 + 1)), errors}
+
+            {:ok, entry} ->
+              {[entry | entries], count_entry(counts, entry), errors}
+
+            {:error, reason} ->
+              {entries, counts, [error("page", dto.id, reason) | errors]}
+          end
+
+        :error ->
+          {entries, counts, [error("page", dto.id, {:unknown_space, dto.space_key}) | errors]}
+      end
+    end)
   end
 
   # A page re-read only because a comment or a file moved is not a changed page:

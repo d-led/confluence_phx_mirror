@@ -76,6 +76,10 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
   Every key given becomes part of the configuration (`remember: true`), which is
   what a press on a screen means. A whole-site sync reads that set
   (`Sync.SpaceScope`), so what a person pressed is what the next run holds.
+
+  `force: true` is the caret beside a press: the same spaces, read again whether
+  or not the site moved them. It costs a page read each, so it is never the
+  default — an ordinary press copies what changed and says so.
   """
   @spec start_mirror([String.t() | nil], String.t(), keyword()) ::
           {:ok, :started}
@@ -90,11 +94,20 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
     keys = space_keys |> Enum.reject(&blank?/1) |> Enum.uniq()
 
     cond do
-      keys == [] -> {:error, :nothing_to_do}
-      spaces() == :loading -> {:error, :list_loading}
-      personal = Enum.find(keys, &refused_personal?/1) -> {:error, {:personal_space, personal}}
-      unknown = Enum.find(keys, &(not known?(&1))) -> {:error, {:unknown_space, unknown}}
-      true -> enqueue_fresh(keys, Keyword.get(opts, :remember, true))
+      keys == [] ->
+        {:error, :nothing_to_do}
+
+      spaces() == :loading ->
+        {:error, :list_loading}
+
+      personal = Enum.find(keys, &refused_personal?/1) ->
+        {:error, {:personal_space, personal}}
+
+      unknown = Enum.find(keys, &(not known?(&1))) ->
+        {:error, {:unknown_space, unknown}}
+
+      true ->
+        enqueue_fresh(keys, Keyword.get(opts, :remember, true), Keyword.get(opts, :force, false))
     end
   end
 
@@ -105,10 +118,10 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
   # the screen's own words say it means. The gate this replaces refused the whole
   # press while anything was going, which made "Queue all 4 spaces" queue none of
   # them — with no word about it.
-  defp enqueue_fresh(keys, remember?) do
+  defp enqueue_fresh(keys, remember?, force?) do
     case Enum.reject(keys, &queued?/1) do
       [] -> {:error, :already_queued}
-      fresh -> enqueue(fresh, remember?)
+      fresh -> enqueue(fresh, remember?, force?)
     end
   end
 
@@ -196,12 +209,15 @@ defmodule ConfluencePhxMirror.Desktop.Jobs do
     end
   end
 
-  defp enqueue(keys, remember?) do
+  defp enqueue(keys, remember?, force?) do
     if remember?, do: Enum.each(keys, &Sync.SpaceScope.add(&1, Audit.system_actor()))
+
+    args =
+      if force?, do: %{"force" => true, "trigger" => @trigger}, else: %{"trigger" => @trigger}
 
     results =
       Enum.map(keys, fn key ->
-        Sync.enqueue(SpaceWorker, %{"space_key" => key, "trigger" => @trigger})
+        Sync.enqueue(SpaceWorker, Map.put(args, "space_key", key))
       end)
 
     # One job that would not go is no reason to keep the others out of the

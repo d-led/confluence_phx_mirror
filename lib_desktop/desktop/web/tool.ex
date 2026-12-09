@@ -302,12 +302,20 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
         bulk_start(conn, String.trim(conn.params["q"] || ""))
 
       keys ->
-        started(conn, Jobs.start_mirror(keys, label_for(keys), remember: true))
+        started(
+          conn,
+          Jobs.start_mirror(keys, label_for(keys), remember: true, force: forced?(conn))
+        )
     end
   end
 
   defp label_for([key]), do: key
   defp label_for(keys), do: "#{length(keys)} spaces"
+
+  # The caret beside a press: the same set of spaces, read again whether or not
+  # the site moved them. Only a person asking for it reaches this — nothing
+  # scheduled and no ordinary press carries the flag.
+  defp forced?(conn), do: conn.params["force"] in ["1", "true", "on"]
 
   # `space` arrives once per ticked box: one value, a list, or absent.
   defp selected_spaces(conn) do
@@ -351,7 +359,10 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
 
         started(
           conn,
-          Jobs.start_mirror(keys, bulk_label(keys, query, configured), remember: false)
+          Jobs.start_mirror(keys, bulk_label(keys, query, configured),
+            remember: false,
+            force: forced?(conn)
+          )
         )
 
       # Still being fetched: send them back to the screen that shows it, rather

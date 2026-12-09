@@ -120,22 +120,30 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     refute Page.script() =~ "location.reload"
   end
 
-  # A forced re-read exists, and it is the space's own press — the mirror's
-  # screens draw it (`SpaceResyncTest`, `Desktop.Web.ResyncTest`). This list is
-  # about *which* spaces a run covers, so a second, differently-worded press on
-  # every row would be a row asking a person which of the two buttons they meant.
-  test "the list carries one press per row and one for the list, and no third kind" do
+  # A forced re-read exists on this screen, and it is a second reading of the
+  # press that is already there — never a button of its own in a cell of its own.
+  # Two presses side by side on every row asks a person which they meant; a caret
+  # the width of a glyph does not, and costs no layout.
+  test "each press carries its heavier reading behind a caret, at no extra width" do
     html = Page.spaces(spaces(), %{}, %{matching: 2})
 
     rows = html |> String.split(~s(<li data-search=)) |> Enum.drop(1)
+    assert length(rows) == 2
 
     assert Enum.all?(rows, fn row ->
-             # One separator plus the rest: a row holds exactly one form.
-             length(String.split(row, "<form method=\"post\"")) == 2
+             # One split per row: the press, and the caret sharing its cell.
+             length(String.split(row, ~s(<span class="split">))) == 2 and
+               String.contains?(row, ~s(<details class="more">)) and
+               String.contains?(row, ~s(<input type="hidden" name="force" value="1">))
            end)
 
-    refute html =~ "Resync"
-    refute html =~ "resync"
+    # The list's own press is the same control, so the two cannot drift.
+    assert html =~ "Mirror all 2 spaces"
+    assert html =~ "Re-read all 2 spaces"
+
+    # And the width the rows are laid out on is untouched: the caret lives inside
+    # the press's cell rather than in a column of its own.
+    assert html =~ "grid-template-columns: minmax(0, 1fr) 6.5rem 4.5rem 5rem 5.5rem"
   end
 
   test "a space with something in the queue can be stopped on its own row" do
@@ -178,7 +186,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     # screen keeps one shape, so a press never moves what is under the hand.
     # One word on that button in both states: a button whose label changes
     # between "Mirror" and "Queue" is a button a person has to re-read.
-    assert html =~ ~s(action="/__tool/mirror" id="all")
+    assert html =~ ~s(<div id="all">)
     assert html =~ "Mirror all 2 spaces"
   end
 

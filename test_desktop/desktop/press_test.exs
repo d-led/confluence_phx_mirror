@@ -200,6 +200,39 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
     assert key in SpaceScope.added()
   end
 
+  # The caret beside a press. Same spaces, same queue — and a job that says it
+  # was read on request, which is what makes `Sync` re-read a page whose version
+  # stands still (`SyncTest`).
+  test "the caret beside a press queues the same space, read on request" do
+    key = listed() |> hd() |> Map.fetch!(:key)
+
+    post("/__tool/mirror", [{"space", key}, {"force", "1"}])
+
+    assert [args] = queued()
+    assert args == %{"space_key" => key, "trigger" => "the desktop tool", "force" => true}
+  end
+
+  test "an ordinary press says nothing about force" do
+    key = listed() |> hd() |> Map.fetch!(:key)
+
+    post("/__tool/mirror", [{"space", key}])
+
+    assert [args] = queued()
+    refute Map.has_key?(args, "force")
+  end
+
+  # The whole-list caret: every space the screen listed, read again.
+  test "the caret beside the whole-list press forces every space it counts" do
+    spaces = listed()
+
+    post("/__tool/mirror", [{"q", ""}, {"force", "1"}])
+
+    assert queued() |> Enum.map(& &1["space_key"]) |> Enum.sort() ==
+             spaces |> Enum.map(& &1.key) |> Enum.sort()
+
+    assert Enum.all?(queued(), &(&1["force"] == true))
+  end
+
   # The button counts what the site lists and the run takes what the workspace
   # chose, so the two spellings of one key have to be the same space. Comparing
   # them as strings queued three of the four a person had chosen, and said four.

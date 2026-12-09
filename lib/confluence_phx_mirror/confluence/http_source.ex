@@ -886,14 +886,18 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
   defp paginate_json(path, params), do: paginate(path, params, [])
 
-  defp paginate(path, params, acc) do
+  # Chunks are kept whole and joined once at the end. `acc ++ results` per page
+  # copies every result collected so far, which is quadratic in the number of
+  # chunks: a space of 300k pages is three thousand pages of results, and the
+  # copying alone dominated the read.
+  defp paginate(path, params, chunks) do
     with {:ok, body} <- request_json(path, params) do
       results = body["results"] || []
-      acc = acc ++ results
+      chunks = [results | chunks]
 
       case get_in(body, ["_links", "next"]) do
-        next when is_binary(next) -> paginate(next, %{}, acc)
-        _ -> {:ok, acc}
+        next when is_binary(next) -> paginate(next, %{}, chunks)
+        _ -> {:ok, chunks |> Enum.reverse() |> Enum.concat()}
       end
     end
   end
