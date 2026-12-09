@@ -593,46 +593,30 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
             >
               <.icon name="hero-arrow-path" class="size-4" /> Sync now
             </button>
-            <div id="sync-now-more" class="dropdown dropdown-end">
-              <div
-                tabindex="0"
-                role="button"
-                class="btn btn-primary btn-sm join-item border-l border-primary-content/20 px-2"
-                aria-haspopup="true"
-                aria-label="More ways to sync the site"
+            <.more_menu
+              id="sync-now-more"
+              label="More ways to sync the site"
+              note="Fetches and re-renders every page and attachment, changed or not, at the sync's configured pace: hours on a large site."
+              caret_class="btn btn-primary btn-sm join-item border-l border-primary-content/20"
+            >
+              <button
+                type="button"
+                id="sync-now-force"
+                phx-click="full_sync"
+                phx-disable-with="Queueing…"
+                class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
+                data-confirm={
+                  "Re-read every page and attachment, changed or not?\n\n" <>
+                    "This is the slowest sync there is: on a large site it runs for hours " <>
+                    "and keeps Confluence busy the whole time. It goes space by space, " <>
+                    "so a restart costs one space rather than the whole sweep. Nobody " <>
+                    "loses access meanwhile.\n\nQueue it?"
+                }
               >
-                <.icon name="hero-chevron-down" class="size-3" />
-              </div>
-              <ul
-                tabindex="0"
-                class="dropdown-content menu z-50 mt-1 w-80 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg"
-              >
-                <li>
-                  <button
-                    type="button"
-                    id="sync-now-force"
-                    phx-click="full_sync"
-                    phx-disable-with="Queueing…"
-                    data-confirm={
-                      "Re-read every page and attachment, changed or not?\n\n" <>
-                        "This is the slowest sync there is: on a large site it runs for hours " <>
-                        "and keeps Confluence busy the whole time. It goes space by space, " <>
-                        "so a restart costs one space rather than the whole sweep. Nobody " <>
-                        "loses access meanwhile.\n\nQueue it?"
-                    }
-                  >
-                    <.icon name="hero-arrow-path-rounded-square" class="size-4" /> Re-read everything
-                  </button>
-                </li>
-                <li>
-                  <p class="px-2 py-1 text-xs text-base-content/60">
-                    Fetches and re-renders every page and attachment, changed or
-                    not, at the sync's configured pace: hours on a large site, and
-                    the busiest this mirror will ever be with Confluence.
-                  </p>
-                </li>
-              </ul>
-            </div>
+                <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
+                Re-read everything
+              </button>
+            </.more_menu>
           </div>
           <%!-- Stopping the site calls is the other half of "Sync now", and the
           one an operator reaches for first when something upstream is wrong:
@@ -1063,25 +1047,6 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
           <:empty>No sync runs yet.</:empty>
         </.data_table>
       </.section>
-
-      <%!-- A re-read is the one button on this page that costs what the first
-      sync cost: every page and attachment fetched and rendered again, changed
-      or not. So it is not in the row of everyday actions, where "Sync now"
-      fetches only what changed — it sits under the runs table, in a sentence
-      that says what it spends, and it asks before it queues. --%>
-      <div
-        id="full-reread"
-        class="mt-3 rounded-lg border border-base-300/60 px-3 py-2"
-      >
-        <p class="max-w-2xl text-xs text-base-content/70">
-          <span class="font-medium text-base-content/80">Re-reading everything</span>
-          — the caret beside <span class="font-medium text-base-content/80">Sync now</span>
-          —
-          fetches and re-renders every page and attachment, changed or not, at the
-          sync's configured pace: hours on a large site, and the busiest this mirror
-          will ever be with Confluence. Readers keep the pages they already have.
-        </p>
-      </div>
 
       <div class="mt-8 grid gap-6 xl:grid-cols-2">
         <.section title="Latest activity" class="mt-0">

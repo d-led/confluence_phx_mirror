@@ -6,6 +6,8 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
 
   use ConfluencePhxMirrorWeb, :html
 
+  import ConfluencePhxMirrorWeb.UIComponents
+
   alias ConfluencePhxMirror.Confluence.WebAddress
   alias ConfluencePhxMirror.Mirror.URLs
   alias ConfluencePhxMirror.Publishing
@@ -317,6 +319,10 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
 
   attr :resync_path, :string, default: nil
 
+  attr :sync_path, :string,
+    default: nil,
+    doc: "the plain press: read the page again, copying what changed"
+
   slot :presence,
     doc: "drawn after the sync stamp; the page's readers, on screens too narrow for the rail"
 
@@ -369,24 +375,49 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
         <.icon name="hero-arrow-top-right-on-square" class="size-3.5" /> View original
       </a>
       <%!-- An administrator can ask for a fresh read; a reader never sees the
-      action, and the controller refuses it as well. It asks no confirmation: a
-      re-read replaces nothing a reader can lose, the worst it can do is queue
-      the same page twice, and a dialog that warns about a safe action teaches
-      people to dismiss dialogs that are not safe. --%>
+      action, and the controller refuses it as well. The press is the plain one —
+      copy what changed — and the forced re-read sits behind the caret, because it
+      costs what the first sync cost. Neither asks a confirmation: a re-read
+      replaces nothing a reader can lose, the worst it can do is queue the same
+      page twice, and a dialog that warns about a safe action teaches people to
+      dismiss dialogs that are not safe.
+
+      One form, two submit addresses: the panel's button carries `formaction`, so
+      the pair is two `btn`s in a `join` — which is what makes them read as one
+      press — without nesting a form inside a form. --%>
       <form
-        :if={@admin? and @resync_path}
-        action={@resync_path}
+        :if={@admin? and is_binary(@sync_path) and is_binary(@resync_path)}
+        action={@sync_path}
         method="post"
         class="inline-flex"
       >
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
-        <button
-          type="submit"
-          class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-base-content/60 transition hover:bg-base-200 hover:text-primary"
-          title="Administrators only: re-read this page, all of its attachments and its comments from Confluence"
-        >
-          <.icon name="hero-arrow-path-rounded-square" class="size-3.5" /> Resync
-        </button>
+        <div class="join">
+          <button
+            type="submit"
+            id="sync-page"
+            class="btn btn-outline btn-xs join-item gap-1"
+            title="Administrators only: read this page from Confluence again, copying what changed"
+          >
+            <.icon name="hero-arrow-path" class="size-3.5" /> Resync
+          </button>
+          <.more_menu
+            id="sync-page-more"
+            label="More ways to read this page"
+            note="Reads this page, all of its attachments and its comments again, even where Confluence says nothing changed."
+            caret_class="btn btn-outline btn-xs join-item"
+          >
+            <button
+              type="submit"
+              id="resync-page"
+              formaction={@resync_path}
+              class="btn btn-ghost w-full flex-nowrap items-start justify-start gap-2 text-left text-sm whitespace-normal"
+            >
+              <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
+              Re-read everything
+            </button>
+          </.more_menu>
+        </div>
       </form>
       {render_slot(@actions)}
     </div>
@@ -410,18 +441,36 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
     <form
       :if={@admin?}
       id="sync-space-form"
-      action={URLs.space_resync_path(@space.key)}
+      action={URLs.space_sync_path(@space.key)}
       method="post"
       class="inline-flex"
     >
       <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
-      <button
-        type="submit"
-        class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-base-content/60 transition hover:bg-base-200 hover:text-primary"
-        title="Administrators only: read this space's pages, attachments and permissions from Confluence again"
-      >
-        <.icon name="hero-arrow-path-rounded-square" class="size-3.5" /> Resync space
-      </button>
+      <div class="join">
+        <button
+          type="submit"
+          class="btn btn-outline btn-xs join-item gap-1"
+          title="Administrators only: read this space's pages, attachments and permissions from Confluence again, copying what changed"
+        >
+          <.icon name="hero-arrow-path" class="size-3.5" /> Sync space
+        </button>
+        <.more_menu
+          id="sync-space-more"
+          label="More ways to read this space"
+          note="Reads every page of this space again, changed or not: the busiest this mirror will be with Confluence."
+          caret_class="btn btn-outline btn-xs join-item"
+        >
+          <button
+            type="submit"
+            id="resync-space-form"
+            formaction={URLs.space_resync_path(@space.key)}
+            class="btn btn-ghost w-full flex-nowrap items-start justify-start gap-2 text-left text-sm whitespace-normal"
+          >
+            <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
+            Re-read every page
+          </button>
+        </.more_menu>
+      </div>
     </form>
     """
   end

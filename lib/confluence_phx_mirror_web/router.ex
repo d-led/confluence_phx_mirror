@@ -129,6 +129,9 @@ defmodule ConfluencePhxMirrorWeb.Router do
     get "/spaces/:key", SpaceController, :show
     get "/spaces/:key/overview", SpaceController, :overview
     # An administrator re-reads one whole space; see SpaceController.resync/2.
+    # `sync` is the same press without the force: the listing is landed again and
+    # only what the site moved is copied.
+    post "/spaces/:key/sync", SpaceController, :sync
     post "/spaces/:key/resync", SpaceController, :resync
     # A sidebar branch opens on demand; see `SpaceController.tree/2`.
     get "/spaces/:key/tree/:page_id", SpaceController, :tree
@@ -136,6 +139,9 @@ defmodule ConfluencePhxMirrorWeb.Router do
     get "/spaces/:key/blog/:id", PageController, :blog_post
     get "/spaces/:space_key/pages/:id", PageController, :show
     # An administrator re-reads one page from Confluence; see PageController.resync/2.
+    # `sync` is the same press without the force: a page whose copy is fresh and
+    # whose version did not move is left alone.
+    post "/spaces/:space_key/pages/:id/sync", PageController, :sync
     post "/spaces/:space_key/pages/:id/resync", PageController, :resync
     get "/spaces/:space_key/pages/:id/export.md", ExportController, :page
     # The same page as a ZIP: the Markdown and the files it links to, side by

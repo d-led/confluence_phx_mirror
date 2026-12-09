@@ -37,6 +37,53 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
   end
 
   @doc """
+  A caret beside a press, opening the press that costs more, with one line saying
+  what it costs.
+
+  Every "do it now" in this tool comes in two readings: copy what changed, or
+  re-read everything even where the site did not move a version. The second costs
+  what the first sync cost, so it is never a button of equal weight beside the
+  first: it sits under a caret, named, with its price under it.
+
+  The panel is a plain box rather than the theme's `menu` component on purpose: a
+  menu row is one word on one line, and the sentence under this one is the point
+  of the panel. A paragraph laid out as a menu item is a paragraph nobody can
+  read.
+  """
+  attr :id, :string, required: true, doc: "the dropdown's own id, e.g. `sync-now-more`"
+  attr :label, :string, required: true, doc: "what the caret opens, for a screen reader"
+  attr :note, :string, required: true, doc: "one line: what the expensive press costs"
+  attr :caret_class, :any, default: nil, doc: "the caret's own button class, `join-item` included"
+
+  slot :inner_block, required: true, doc: "the expensive press: a form, or a LiveView button"
+
+  def more_menu(assigns) do
+    ~H"""
+    <div id={@id} class="dropdown dropdown-end">
+      <div
+        tabindex="0"
+        role="button"
+        class={[@caret_class, "px-1.5"]}
+        aria-haspopup="true"
+        aria-label={@label}
+        title={@label}
+      >
+        <.icon name="hero-chevron-down" class="size-3" />
+      </div>
+      <div
+        tabindex="0"
+        class="dropdown-content z-[999] mt-1 w-80 max-w-[calc(100vw-2rem)] rounded-box border border-base-300 bg-base-100 p-1 shadow-xl"
+      >
+        {render_slot(@inner_block)}
+        <p class="mt-1 px-2 pb-1 text-xs leading-snug text-base-content/70">
+          {@note}
+        </p>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
   One metric in a strip: icon, label, value.
 
   Metrics belong on one line, not in four boxes: an operator reads them

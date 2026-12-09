@@ -34,9 +34,18 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
     assert LazyHTML.query(document, "#sync-now-more") |> LazyHTML.to_tree() |> length() == 1
     assert LazyHTML.text(LazyHTML.query(document, ".join")) =~ "Sync now"
 
-    note = LazyHTML.query(document, "#full-reread")
-    assert LazyHTML.text(note) =~ "every page and attachment, changed or not"
-    assert LazyHTML.text(note) =~ "hours on a large site"
+    # Inside the panel, not merely somewhere on the page: a press outside the
+    # popup is a press nobody sees when the popup opens.
+    assert LazyHTML.query(document, "#sync-now-more .dropdown-content #sync-now-force")
+           |> LazyHTML.to_tree()
+           |> length() == 1
+
+    # The sentence the panel carries is where the cost is named, in prose rather
+    # than in a menu row, because it is more than a menu row can hold.
+    panel = LazyHTML.text(LazyHTML.query(document, "#sync-now-more .dropdown-content"))
+    assert panel =~ "Re-read everything"
+    assert panel =~ "every page and attachment, changed or not"
+    assert panel =~ "hours on a large site"
 
     # The native confirm is what stops the finger: it has to name the cost, not
     # ask "are you sure?".

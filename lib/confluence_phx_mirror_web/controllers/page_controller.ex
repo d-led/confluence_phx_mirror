@@ -89,42 +89,57 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   end
 
   @doc """
-  Re-reads one mirrored page from Confluence, on an administrator's request.
+  Reads one mirrored page from Confluence now, on an administrator's request.
 
   Everything that hangs off a page — its attachments, its comments, its labels
   and its permissions — is fetched while the page itself is read, so one page
-  sync refreshes all of it. The read happens in the background: the reader gets
-  the page back immediately and the sync queue reports the outcome.
+  sync refreshes all of it. This is the plain press: a page whose copy is fresh
+  and whose version did not move is left alone, exactly as the schedule leaves
+  it. `resync/2` is the same press with `force`. Either way the read happens in
+  the background: the reader gets the page back immediately and the sync queue
+  reports the outcome.
   """
-  def resync(conn, %{"space_key" => space_key, "id" => id}) do
+  def sync(conn, %{"space_key" => space_key, "id" => id}), do: enqueue(conn, space_key, id, false)
+
+  @doc """
+  Re-reads one mirrored page from Confluence, its attachments and its comments,
+  even where the site says nothing moved.
+  """
+  def resync(conn, %{"space_key" => space_key, "id" => id}),
+    do: enqueue(conn, space_key, id, true)
+
+  defp enqueue(conn, space_key, id, force?) do
     with {id, ""} <- Integer.parse(id),
          {:ok, page} <- Mirror.find_page_by_path(space_key, id),
-         true <- may_resync?(conn, page) do
-      enqueue_resync(conn, page)
+         true <- may_ask?(conn, page) do
+      enqueue_page(conn, page, force?)
     else
-      # A reader who may not resync learns nothing a stranger would not: the
-      # answer is the one an unknown page gets.
+      # A reader who may not ask learns nothing a stranger would not: the answer
+      # is the one an unknown page gets.
       _ -> NotFound.call(conn, "That page is not mirrored.")
     end
   end
 
-  defp may_resync?(conn, page) do
+  defp may_ask?(conn, page) do
     Scope.admin?(scope(conn)) and readable?(conn, page)
   end
 
-  defp enqueue_resync(conn, page) do
-    # `force` is what a live doc's floor must not swallow: pressing resync is a
-    # person saying the copy in front of them is too old to wait.
+  defp enqueue_page(conn, page, force?) do
+    # `force` is what a live doc's floor must not swallow: pressing the forced
+    # press is a person saying the copy in front of them is too old to wait.
     Sync.enqueue(PageWorker, %{
       "confluence_id" => page.confluence_id,
-      "force" => true,
+      "force" => force?,
       "trigger" => "the page view, by #{conn.assigns[:current_user].email}"
     })
 
     conn
-    |> put_flash(:info, "Re-reading “#{page.title}”, its attachments and its comments.")
+    |> put_flash(:info, "#{pressing(force?)} “#{page.title}”, its attachments and its comments.")
     |> redirect(to: URLs.content_path(page.space.key, page))
   end
+
+  defp pressing(true), do: "Re-reading"
+  defp pressing(false), do: "Reading"
 
   def blog_post(conn, %{"key" => space_key, "id" => id} = params) do
     with {id, ""} <- Integer.parse(id),
@@ -308,6 +323,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
       backlinks: Mirror.backlinks(page, filter: filter),
       outgoing_links: Mirror.outgoing_links(page, filter: filter),
       admin?: Scope.admin?(scope(conn)),
+      sync_path: URLs.page_sync_path(space.key, page.confluence_id),
       resync_path: URLs.page_resync_path(space.key, page.confluence_id)
     )
   end

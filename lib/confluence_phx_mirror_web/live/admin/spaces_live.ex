@@ -15,6 +15,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
 
   use ConfluencePhxMirrorWeb, :live_view
 
+  import ConfluencePhxMirrorWeb.UIComponents
   import ConfluencePhxMirrorWeb.AdminComponents
 
   alias ConfluencePhxMirror.{Mirror, Settings, SpaceDirectory, Trash}
@@ -269,40 +270,29 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
                   >
                     <.icon name="hero-arrow-path" class="size-3.5" /> Sync
                   </button>
-                  <div class="dropdown dropdown-end">
-                    <div
-                      tabindex="0"
-                      role="button"
-                      id={"sync-space-more-#{key}"}
-                      class="btn btn-ghost btn-xs join-item border-l border-base-content/10 px-1.5"
-                      aria-haspopup="true"
-                      aria-label={"More ways to read #{key}"}
+                  <.more_menu
+                    id={"sync-space-more-#{key}"}
+                    label={"More ways to read #{key}"}
+                    note="One request per page: minutes to hours on a large space."
+                    caret_class="btn btn-ghost btn-xs join-item border-l border-base-content/10"
+                  >
+                    <button
+                      type="button"
+                      id={"resync-space-#{key}"}
+                      phx-click="sync_forced"
+                      phx-value-key={key}
+                      phx-disable-with="Queueing…"
+                      class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
+                      data-confirm={
+                        "Read every page of #{key} again, changed or not?\n\n" <>
+                          "One request per page: minutes to hours on a large space, and " <>
+                          "the busiest this mirror will be with Confluence meanwhile."
+                      }
                     >
-                      <.icon name="hero-chevron-down" class="size-3" />
-                    </div>
-                    <ul
-                      tabindex="0"
-                      class="dropdown-content menu z-50 mt-1 w-72 rounded-box border border-base-300 bg-base-100 p-2 shadow-lg"
-                    >
-                      <li>
-                        <button
-                          type="button"
-                          id={"resync-space-#{key}"}
-                          phx-click="sync_forced"
-                          phx-value-key={key}
-                          phx-disable-with="Queueing…"
-                          data-confirm={
-                            "Read every page of #{key} again, changed or not?\n\n" <>
-                              "One request per page: minutes to hours on a large space, and " <>
-                              "the busiest this mirror will be with Confluence meanwhile."
-                          }
-                        >
-                          <.icon name="hero-arrow-path-rounded-square" class="size-4" />
-                          Re-read every page
-                        </button>
-                      </li>
-                    </ul>
-                  </div>
+                      <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
+                      Re-read every page
+                    </button>
+                  </.more_menu>
                 </div>
               </td>
             </tr>

@@ -42,6 +42,32 @@ defmodule ConfluencePhxMirrorWeb.SpaceResyncTest do
     )
   end
 
+  # The everyday press is the one on the button: land the listing again and copy
+  # what the site moved. The forced re-read is behind the caret, because it costs
+  # what the first sync cost.
+  test "the plain press reads what changed, and is not forced", %{conn: conn} do
+    document = LazyHTML.from_fragment(html_response(get(conn, space_path()), 200))
+
+    assert LazyHTML.query(document, sync_control()) |> Enum.count() == 1
+
+    # One form, two addresses: the plain press is the form's action and the forced
+    # one is its own submit button, which is what keeps the pair one `join`.
+    assert LazyHTML.query(document, "#{sync_control()} #{resync_control()}") |> Enum.any?()
+
+    assert conn |> post(URLs.space_sync_path("ENG")) |> redirected_to() == space_path()
+
+    assert_enqueued(worker: SpaceWorker, args: %{"space_key" => "ENG", "force" => false})
+  end
+
+  # The expensive press belongs to the panel, not merely to the page: a control
+  # outside the popup is a control nobody sees when the popup opens.
+  test "the forced press is drawn inside the caret's panel", %{conn: conn} do
+    document = LazyHTML.from_fragment(html_response(get(conn, space_path()), 200))
+
+    inside = "#sync-space-more .dropdown-content #{resync_control()}"
+    assert LazyHTML.query(document, inside) |> Enum.count() == 1
+  end
+
   # The space's press belongs to the page's own row of facts and presses, so the
   # two sit beside each other however the row wraps; drawn as a sibling of the
   # row it fell onto a line of its own.
@@ -50,7 +76,8 @@ defmodule ConfluencePhxMirrorWeb.SpaceResyncTest do
     document = LazyHTML.from_fragment(html_response(get(conn, space_path()), 200))
 
     assert in_the_page_row?(document, resync_control())
-    assert in_the_page_row?(document, page_resync_control())
+    assert in_the_page_row?(document, "#resync-page")
+    assert in_the_page_row?(document, "#sync-page")
   end
 
   test "a page of the space that is not its home offers no space-wide press", %{conn: conn} do
@@ -83,13 +110,15 @@ defmodule ConfluencePhxMirrorWeb.SpaceResyncTest do
   defp resync_path, do: URLs.space_resync_path("ENG")
 
   # The action is a plain form: it must work on a page served from the cache, so
-  # it carries a CSRF token and no LiveView wiring.
-  defp resync_control, do: ~s(form[action="#{resync_path()}"][method="post"])
+  # it carries a CSRF token and no LiveView wiring. The forced press is a submit
+  # button of that same form with its own `formaction`.
+  defp resync_control, do: ~s(button[formaction="#{resync_path()}"])
 
-  # The page the space lands on is the space's home page, and its own press names
-  # the page rather than the space.
-  defp page_resync_control, do: ~s(form[action^="/spaces/ENG/pages/"][method="post"])
+  defp sync_control, do: ~s(form[action="#{URLs.space_sync_path("ENG")}"][method="post"])
 
+  # The page the space lands on is the space's home page, and its own presses name
+  # the page rather than the space: they are drawn in its row of facts, one by id
+  # and the forced one by its action.
   defp in_the_page_row?(document, control),
     do: LazyHTML.query(document, "#page-meta #{control}") |> Enum.count() == 1
 end

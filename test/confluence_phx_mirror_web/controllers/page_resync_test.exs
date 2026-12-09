@@ -50,10 +50,41 @@ defmodule ConfluencePhxMirrorWeb.PageResyncTest do
     document = LazyHTML.from_fragment(html_response(served, 200))
 
     assert Enum.empty?(LazyHTML.query(document, resync_control()))
+    assert Enum.empty?(LazyHTML.query(document, sync_control()))
 
     refused = served |> post(resync_path())
     assert html_response(refused, 404)
+
+    refused = build_conn() |> post(URLs.page_sync_path("ENG", Demo.open_page()))
+    assert html_response(refused, 404)
+
     refute_enqueued(worker: PageWorker)
+  end
+
+  # The press on the button is the plain one: read the page again and copy what
+  # changed, exactly as the schedule would. The forced re-read is behind the caret,
+  # because it costs what the first sync of the page cost.
+  test "the plain press reads what changed, and is not forced", %{conn: conn} do
+    document = LazyHTML.from_fragment(html_response(get(conn, page_path()), 200))
+
+    assert LazyHTML.query(document, sync_control()) |> Enum.count() == 1
+
+    taken = conn |> post(URLs.page_sync_path("ENG", Demo.open_page())) |> redirected_to()
+    assert taken == page_path()
+
+    assert_enqueued(
+      worker: PageWorker,
+      args: %{"confluence_id" => Demo.open_page_number(), "force" => false}
+    )
+  end
+
+  # The expensive press belongs to the panel, not merely to the page: a control
+  # outside the popup is a control nobody sees when the popup opens.
+  test "the forced press is drawn inside the caret's panel", %{conn: conn} do
+    document = LazyHTML.from_fragment(html_response(get(conn, page_path()), 200))
+
+    inside = "#sync-page-more .dropdown-content #{resync_control()}"
+    assert LazyHTML.query(document, inside) |> Enum.count() == 1
   end
 
   defp page_path, do: URLs.page_path("ENG", Demo.open_page(), Demo.open_page_slug())
@@ -61,6 +92,11 @@ defmodule ConfluencePhxMirrorWeb.PageResyncTest do
   defp resync_path, do: URLs.page_resync_path("ENG", Demo.open_page())
 
   # The action is a plain form: it must work on a page served from the cache,
-  # so it carries a CSRF token and no LiveView wiring.
-  defp resync_control, do: ~s(form[action="#{resync_path()}"][method="post"])
+  # so it carries a CSRF token and no LiveView wiring. The forced press is a
+  # submit button of that same form with its own `formaction`, which is how the
+  # pair stays one `join` instead of a form inside a form.
+  defp resync_control, do: ~s(button[formaction="#{resync_path()}"])
+
+  defp sync_control,
+    do: ~s(form[action="#{URLs.page_sync_path("ENG", Demo.open_page())}"][method="post"])
 end

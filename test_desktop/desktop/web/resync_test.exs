@@ -83,7 +83,11 @@ defmodule ConfluencePhxMirror.Desktop.Web.ResyncTest do
 
     body = IO.iodata_to_binary(served.resp_body)
 
-    assert body =~ ~s(action="/spaces/ENG/resync")
-    assert body =~ "Resync space"
+    # One press, two readings: the button copies what changed, and the forced
+    # re-read is the panel's own submit address.
+    assert body =~ ~s(action="/spaces/ENG/sync")
+    assert body =~ "Sync space"
+    assert body =~ ~s(formaction="/spaces/ENG/resync")
+    assert body =~ "Re-read every page"
   end
 end

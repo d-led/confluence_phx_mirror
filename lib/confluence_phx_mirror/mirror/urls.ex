@@ -43,6 +43,11 @@ defmodule ConfluencePhxMirror.Mirror.URLs do
     "/spaces/#{encode_segment(space_key)}/pages/#{confluence_id}/resync"
   end
 
+  @doc "Where an administrator asks the mirror to read one page again, copying what changed."
+  def page_sync_path(space_key, confluence_id) do
+    "/spaces/#{encode_segment(space_key)}/pages/#{confluence_id}/sync"
+  end
+
   @doc """
   Where an administrator asks the mirror to re-read one whole space.
 
@@ -50,6 +55,9 @@ defmodule ConfluencePhxMirror.Mirror.URLs do
   back to the space it names.
   """
   def space_resync_path(space_key), do: space_path(space_key) <> "/resync"
+
+  @doc "Where an administrator asks the mirror to read one space again, copying what changed."
+  def space_sync_path(space_key), do: space_path(space_key) <> "/sync"
 
   @doc "A single blog post, mirroring Confluence's blog URL shape."
   def blog_post_path(space_key, confluence_id, slug) do

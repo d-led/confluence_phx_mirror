@@ -70,39 +70,54 @@ defmodule ConfluencePhxMirrorWeb.SpaceController do
   end
 
   @doc """
-  Re-reads one whole space from Confluence, on an administrator's request.
+  Reads one whole space from Confluence now, on an administrator's request.
 
-  A space's refresh is its pages, their attachments and comments, and who may
-  read them — everything the scheduled sync does for the space, done now. The
-  read happens in the background: the administrator gets the space back
+  The listing is landed again and whatever the site moved is copied — the same
+  work the schedule does for the space, done now. `resync/2` is this press with
+  `force`, for the case where the copies themselves are suspected stale. The read
+  happens in the background either way: the administrator gets the space back
   immediately and the sync queue reports the outcome.
   """
-  def resync(conn, %{"key" => key}) do
+  def sync(conn, %{"key" => key}), do: enqueue(conn, key, false)
+
+  @doc """
+  Re-reads one whole space from Confluence, every page of it, changed or not.
+
+  A forced refresh is its pages, their attachments and comments, and who may read
+  them — everything the scheduled sync does for the space, with the version check
+  left out: the copies are read again even when the site says they did not move.
+  """
+  def resync(conn, %{"key" => key}), do: enqueue(conn, key, true)
+
+  defp enqueue(conn, key, force?) do
     with_space(conn, key, fn conn, space ->
-      # A reader who may not resync learns nothing a stranger would not: the
-      # answer is the one an unknown space gets.
+      # A reader who may not ask learns nothing a stranger would not: the answer
+      # is the one an unknown space gets.
       if Scope.admin?(scope(conn)) do
-        enqueue_resync(conn, space)
+        enqueue_space(conn, space, force?)
       else
         NotFound.call(conn, "Space #{key} is not mirrored.")
       end
     end)
   end
 
-  defp enqueue_resync(conn, space) do
+  defp enqueue_space(conn, space, force?) do
     Sync.enqueue(SpaceWorker, %{
       "space_key" => space.key,
       # Landing the listing again is what a plain run does; a resync is a person
       # saying the copies themselves are stale, so every page is read again even
       # when the site did not move its version.
-      "force" => true,
+      "force" => force?,
       "trigger" => "the space view, by #{conn.assigns[:current_user].email}"
     })
 
     conn
-    |> put_flash(:info, "Re-reading #{space.name} from Confluence.")
+    |> put_flash(:info, "#{pressing(force?)} #{space.name} from Confluence.")
     |> redirect(to: URLs.space_path(space.key))
   end
+
+  defp pressing(true), do: "Re-reading"
+  defp pressing(false), do: "Reading"
 
   @doc """
   One sidebar node's children, as the `<li>`s the tree draws.
