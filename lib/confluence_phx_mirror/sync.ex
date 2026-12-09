@@ -1923,6 +1923,11 @@ defmodule ConfluencePhxMirror.Sync do
   # is built around not touching them: existing pages are loaded once as a light
   # index, unchanged pages cost one key lookup, and only pages that changed are
   # rendered and asked for their attachments and comments.
+  #
+  # `force` says the copies themselves are stale, so nothing is spared: `true` is
+  # a whole scope read on request, a set is the pages a comment or a file moved
+  # under. Either way the page is written and rendered again, and it is still
+  # counted as unchanged — its content did not move, only the copy did.
   defp upsert_entries(dtos, spaces, opts) do
     by_key = Map.new(spaces, &{&1.key, &1})
     existing = existing_pages(dtos)
@@ -1941,7 +1946,7 @@ defmodule ConfluencePhxMirror.Sync do
         case Map.fetch(by_key, Space.normalise_key(dto.space_key)) do
           {:ok, space} ->
             case upsert_page_record(space, dto, Map.get(existing, dto.id),
-                   force: MapSet.member?(forced, dto.id)
+                   force: forced?(forced, dto.id)
                  ) do
               {:ok, :unchanged} ->
                 {entries, Map.update!(counts, :unchanged, &(&1 + 1)), errors}
@@ -1966,6 +1971,12 @@ defmodule ConfluencePhxMirror.Sync do
   # ends up looking busy.
   defp count_entry(counts, %{change: :unchanged}), do: Map.update!(counts, :unchanged, &(&1 + 1))
   defp count_entry(counts, _entry), do: Map.update!(counts, :changed, &(&1 + 1))
+
+  # `force` is `true` when the whole scope was read on request, and a set of page
+  # ids when a comment or a file moved under those pages.
+  defp forced?(true, _confluence_id), do: true
+  defp forced?(%MapSet{} = ids, confluence_id), do: MapSet.member?(ids, confluence_id)
+  defp forced?(_no_force, _confluence_id), do: false
 
   # Only the fields change detection needs: a page body can be megabytes, and
   # keeping 400k of them in memory to compare them would defeat the purpose.

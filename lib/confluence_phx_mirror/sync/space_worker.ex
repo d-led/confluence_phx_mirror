@@ -6,6 +6,10 @@ defmodule ConfluencePhxMirror.Sync.SpaceWorker do
   so that Oban retries; a run that returns is a run that finished.
 
   A sync already in flight makes this job wait rather than drop the refresh.
+
+  `"force"` in the job args is a person saying "now": it is what an
+  administrator's resync of a space carries, and it re-reads every page the
+  space lists, including the ones whose version did not move.
   """
 
   use Oban.Worker,
@@ -24,7 +28,8 @@ defmodule ConfluencePhxMirror.Sync.SpaceWorker do
            space_key: space_key,
            job_id: job_id,
            actor: @actor,
-           trigger: trigger(args)
+           trigger: trigger(args),
+           force: force?(args)
          ) do
       {:ok, _run} ->
         :ok
@@ -41,4 +46,7 @@ defmodule ConfluencePhxMirror.Sync.SpaceWorker do
     do: trigger
 
   defp trigger(_args), do: @default_trigger
+
+  defp force?(%{"force" => true}), do: true
+  defp force?(_args), do: false
 end

@@ -32,7 +32,14 @@ defmodule ConfluencePhxMirrorWeb.SpaceResyncTest do
     taken = conn |> post(resync_path()) |> redirected_to()
 
     assert taken == space_path()
-    assert_enqueued(worker: SpaceWorker, args: %{"space_key" => "ENG"})
+
+    # A read on request is not the same job as a read: "re-read this space" is
+    # what the press says, so every page is read again even when its version
+    # stands still (`Sync` is what acts on it).
+    assert_enqueued(
+      worker: SpaceWorker,
+      args: %{"space_key" => "ENG", "force" => true}
+    )
   end
 
   # The space's press belongs to the page's own row of facts and presses, so the

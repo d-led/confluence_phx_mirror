@@ -92,6 +92,10 @@ defmodule ConfluencePhxMirrorWeb.SpaceController do
   defp enqueue_resync(conn, space) do
     Sync.enqueue(SpaceWorker, %{
       "space_key" => space.key,
+      # Landing the listing again is what a plain run does; a resync is a person
+      # saying the copies themselves are stale, so every page is read again even
+      # when the site did not move its version.
+      "force" => true,
       "trigger" => "the space view, by #{conn.assigns[:current_user].email}"
     })
 

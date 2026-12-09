@@ -120,6 +120,24 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     refute Page.script() =~ "location.reload"
   end
 
+  # A forced re-read exists, and it is the space's own press — the mirror's
+  # screens draw it (`SpaceResyncTest`, `Desktop.Web.ResyncTest`). This list is
+  # about *which* spaces a run covers, so a second, differently-worded press on
+  # every row would be a row asking a person which of the two buttons they meant.
+  test "the list carries one press per row and one for the list, and no third kind" do
+    html = Page.spaces(spaces(), %{}, %{matching: 2})
+
+    rows = html |> String.split(~s(<li data-search=)) |> Enum.drop(1)
+
+    assert Enum.all?(rows, fn row ->
+             # One separator plus the rest: a row holds exactly one form.
+             length(String.split(row, "<form method=\"post\"")) == 2
+           end)
+
+    refute html =~ "Resync"
+    refute html =~ "resync"
+  end
+
   test "a space with something in the queue can be stopped on its own row" do
     html = Page.spaces(spaces(), %{}, %{matching: 2, working: MapSet.new(["ENG"])})
 

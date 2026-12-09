@@ -33,6 +33,7 @@ defmodule ConfluencePhxMirror.SyncTest do
   alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.Log
   alias ConfluencePhxMirror.Sync.SpaceScope
+  alias ConfluencePhxMirror.Sync.SpaceWorker
   alias ConfluencePhxMirror.TestConfig
   alias ConfluencePhxMirror.Trash
 
@@ -432,7 +433,7 @@ defmodule ConfluencePhxMirror.SyncTest do
 
     # A space's row is written once, when the site is first listed, so the same
     # move left it pointing at the address the site used to answer at.
-    test "a space's address follows the site too, and its freshness does not" do
+    test "a space's address follows the site too" do
       demo_snapshot!()
       {:ok, _first} = Sync.run(:snapshot)
 
@@ -449,9 +450,80 @@ defmodule ConfluencePhxMirror.SyncTest do
                  "https://demo.atlassian.net",
                  ElsewhereSource.origin()
                )
+    end
 
-      # Only the address: a space's freshness is when its pages were listed.
+    # What a re-address costs the space: nothing. A snapshot reads a space's own
+    # facts and so moves its `synced_at` with the run — which is why the case
+    # above cannot tell a one-column write from a whole-row one — and this is the
+    # write itself, where "only the address" is a fact about a single call.
+    test "re-addressing a space touches its address and nothing else" do
+      demo_snapshot!()
+      space = Repo.get_by!(Space, key: "ENG")
+
+      assert :ok = Mirror.refresh_space_address(space, ElsewhereSource.origin())
+
+      moved = Repo.get_by!(Space, key: "ENG")
+
+      assert moved.external_url == ElsewhereSource.origin()
       assert moved.synced_at == space.synced_at
+      assert moved.pages_listed_at == space.pages_listed_at
+      assert moved.name == space.name
+    end
+  end
+
+  # A mirror spares a copy the site did not move; a person asking for a space to
+  # be read again is saying the copy itself is what is stale — a renderer that
+  # was corrected, an address that moved, a body that arrived half-converted.
+  # Without the flag the version test answers "nothing to do" and the copy stays
+  # wrong for ever.
+  describe "a space read on request" do
+    test "re-reads pages the site did not move" do
+      demo_snapshot!()
+      page = Repo.get_by!(Page, confluence_id: 1002)
+      scribble = "<p>the copy the site never wrote</p>"
+
+      Repo.update_all(from(p in Page, where: p.confluence_id == 1002),
+        set: [body_export: scribble]
+      )
+
+      assert {:ok, run} = Sync.run(:space, space_key: "ENG", force: true)
+
+      assert Repo.get_by!(Page, confluence_id: 1002).body_export != scribble
+      # The content moved nowhere, so the run says so: the copy was re-read, the
+      # site was not found to have changed.
+      assert run.stats["changed"] == 0
+      assert run.stats["unchanged"] > 0
+      assert Repo.get_by!(Page, confluence_id: 1002).version_number == page.version_number
+    end
+
+    test "an ordinary read leaves a copy the site did not move" do
+      demo_snapshot!()
+      scribble = "<p>the copy the site never wrote</p>"
+
+      Repo.update_all(from(p in Page, where: p.confluence_id == 1002),
+        set: [body_export: scribble]
+      )
+
+      assert {:ok, _run} = Sync.run(:space, space_key: "ENG")
+
+      assert Repo.get_by!(Page, confluence_id: 1002).body_export == scribble
+    end
+
+    # The flag reaches a run through a job, so the job is where "the person
+    # pressed re-read" becomes "read every page": a worker that dropped it would
+    # leave every press above doing nothing, and no test of `Sync` would notice.
+    test "a space job marked force lands the flag in the run" do
+      demo_snapshot!()
+      scribble = "<p>the copy the site never wrote</p>"
+
+      Repo.update_all(from(p in Page, where: p.confluence_id == 1002),
+        set: [body_export: scribble]
+      )
+
+      job = %Oban.Job{id: nil, args: %{"space_key" => "ENG", "force" => true}}
+
+      assert :ok = SpaceWorker.perform(job)
+      assert Repo.get_by!(Page, confluence_id: 1002).body_export != scribble
     end
   end
 
