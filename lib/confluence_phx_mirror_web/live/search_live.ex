@@ -214,8 +214,11 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
   defp menu("people_query", %{"people" => value}, socket),
     do: assign(socket, :people_query, clean(value))
 
-  defp menu("set_sort", %{"sort" => value}, socket),
-    do: patch(socket, Map.put(current_filters(socket), "sort", clean(value)))
+  defp menu("set_sort", %{"value" => value}, socket) do
+    socket
+    |> assign(:open_menu, nil)
+    |> patch(Map.put(current_filters(socket), "sort", clean(value)))
+  end
 
   # The single-value picks: the assign is named after the filter it sets, so one
   # rule serves all three.
@@ -915,14 +918,15 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
           {if @advanced?, do: "Hide filters", else: "More filters"}
         </button>
 
-        <form id="sort-form" phx-change="set_sort" class="ml-auto flex items-center gap-2">
-          <label class="label text-xs" for="sort-filter">Sort</label>
-          <select id="sort-filter" name="sort" class="select select-sm">
-            <option :for={{value, label} <- @sort_options} value={value} selected={value == @sort}>
-              {label}
-            </option>
-          </select>
-        </form>
+        <.select_menu
+          id="sort-filter"
+          class="ml-auto"
+          label="Sort"
+          value={@sort}
+          options={@sort_options}
+          event="set_sort"
+          open?={@open_menu == "sort-filter"}
+        />
       </div>
     </div>
     """

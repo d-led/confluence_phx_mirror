@@ -105,6 +105,86 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
   end
 
   @doc """
+  One choice, from a menu this tool draws.
+
+  A `<select>` is drawn by the operating system: its closed box can be styled
+  and its list cannot, so the list arrives with the OS's own type, colours and
+  row height — another program's widget inside this one. This is that list in
+  daisyUI's menu, with the choice marked, and a `phx-click` per row.
+
+  The open state is the server's (`open_menu`), as every other dropdown on these
+  screens is: a browser-opened menu cannot be closed by the LiveView that
+  re-renders it. The screen owns `toggle_menu`/`close_menu`; this draws. A pick
+  sends the screen's own event with `"value"` set to the chosen value.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, required: true, doc: "what is being chosen, e.g. Sort"
+  attr :value, :string, required: true, doc: "the choice in force"
+  attr :options, :list, required: true, doc: "[{value, label}]"
+  attr :event, :string, required: true, doc: "the event a pick sends, with `value`"
+  attr :open?, :boolean, required: true
+  attr :class, :any, default: nil
+
+  def select_menu(assigns) do
+    assigns =
+      assigns
+      |> assign(:current, current_label(assigns.options, assigns.value))
+      |> assign(
+        :choices,
+        Enum.map(assigns.options, fn {value, label} ->
+          %{value: value, label: label, chosen?: value == assigns.value}
+        end)
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      class={["dropdown", if(@open?, do: "dropdown-open", else: "dropdown-close"), @class]}
+      phx-click-away={@open? && "close_menu"}
+      phx-window-keydown={@open? && "close_menu"}
+      phx-key="Escape"
+    >
+      <button
+        type="button"
+        id={@id <> "-button"}
+        phx-click="toggle_menu"
+        phx-value-menu={@id}
+        aria-expanded={@open?}
+        aria-haspopup="listbox"
+        class="btn btn-sm min-h-11 gap-1.5 font-normal sm:min-h-8"
+      >
+        <span class="text-base-content/60">{@label}</span>
+        <span class="max-w-48 truncate">{@current}</span>
+        <.icon name="hero-chevron-down" class="size-3 opacity-40" />
+      </button>
+      <ul
+        :if={@open?}
+        id={@id <> "-menu"}
+        role="listbox"
+        aria-labelledby={@id <> "-button"}
+        class="dropdown-content z-50 mt-1 w-56 rounded-box border border-base-300 bg-base-100 p-1 shadow-lg"
+      >
+        <li :for={choice <- @choices} role="option" aria-selected={to_string(choice.chosen?)}>
+          <button
+            type="button"
+            phx-click={@event}
+            phx-value-value={choice.value}
+            class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition hover:bg-base-200"
+          >
+            <.icon name="hero-check" class={["size-3.5 shrink-0", !choice.chosen? && "invisible"]} />
+            <span class="truncate">{choice.label}</span>
+          </button>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  defp current_label(options, value) do
+    Enum.find_value(options, "", fn {option, label} -> option == value && label end)
+  end
+
+  @doc """
   A caret beside a press, opening the press that costs more.
 
   Every "do it now" in this tool has two readings: copy what changed, or re-read

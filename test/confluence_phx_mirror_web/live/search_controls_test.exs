@@ -125,12 +125,18 @@ defmodule ConfluencePhxMirrorWeb.Live.SearchControlsTest do
   } do
     {:ok, view, _html} = live(conn, ~p"/search")
 
-    view |> element("#sort-form") |> render_change(%{"sort" => "newest"})
+    view
+    |> open_menu("#sort-filter")
+    |> element("button[phx-click='set_sort'][phx-value-value='newest']")
+    |> render_click()
 
     assert_patch(view, ~p"/search?sort=newest")
     assert has_element?(view, "a", "Sort: newest first")
 
-    view |> element("#sort-form") |> render_change(%{"sort" => ""})
+    view
+    |> open_menu("#sort-filter")
+    |> element("button[phx-click='set_sort'][phx-value-value='']")
+    |> render_click()
 
     assert_patch(view, ~p"/search")
     refute has_element?(view, "a", "Sort: newest first")

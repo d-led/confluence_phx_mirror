@@ -26,6 +26,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLive do
   use ConfluencePhxMirrorWeb, :live_view
 
   import ConfluencePhxMirrorWeb.AdminComponents
+  import ConfluencePhxMirrorWeb.UIComponents
 
   alias ConfluencePhxMirror.Confluence.Traffic
   alias ConfluencePhxMirror.Sync.Log
@@ -53,6 +54,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLive do
      |> assign(
        level: "all",
        query: "",
+       open_menu: nil,
        run: run,
        follow?: true,
        level_options: @level_options,
@@ -107,16 +109,25 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLive do
   defp run_from_params(_params), do: nil
 
   @impl true
-  # The level and the words are one filter, so they are one form and one event:
-  # LiveView only reports a change for an input that lives in a form.
-  def handle_event("filter", %{"q" => query, "level" => level}, socket) do
-    socket =
-      assign(socket,
-        level: if(level in Map.keys(@levels) or level == "all", do: level, else: "all"),
-        query: String.trim(query || "")
-      )
+  # The words are the form's; the level is a menu, so a pick is its own event
+  # and leaves what the reader typed alone.
+  def handle_event("filter", %{"q" => query}, socket) do
+    {:noreply, socket |> assign(:query, String.trim(query || "")) |> refilter()}
+  end
 
-    {:noreply, refilter(socket)}
+  def handle_event("set_level", %{"value" => level}, socket) do
+    level = if level in Map.keys(@levels) or level == "all", do: level, else: "all"
+
+    {:noreply, socket |> assign(level: level, open_menu: nil) |> refilter()}
+  end
+
+  def handle_event("toggle_menu", %{"menu" => menu}, socket) do
+    open = if socket.assigns.open_menu == menu, do: nil, else: menu
+    {:noreply, assign(socket, :open_menu, open)}
+  end
+
+  def handle_event("close_menu", _params, socket) do
+    {:noreply, assign(socket, :open_menu, nil)}
   end
 
   # The tail is followed by default. Pressing the button (or scrolling back, which
@@ -365,17 +376,15 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLive do
             />
           </label>
 
-          <select
+          <.select_menu
             id="sync-log-level"
-            name="level"
-            class="select select-sm w-auto shrink-0 rounded-lg border-base-300"
-            aria-label="Which levels to show"
-            title="Which levels this page shows. The counts below follow the filter."
-          >
-            <option :for={{value, label} <- @level_options} value={value} selected={value == @level}>
-              {label}
-            </option>
-          </select>
+            class="shrink-0"
+            label="Levels"
+            value={@level}
+            options={@level_options}
+            event="set_level"
+            open?={@open_menu == "sync-log-level"}
+          />
         </form>
 
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">

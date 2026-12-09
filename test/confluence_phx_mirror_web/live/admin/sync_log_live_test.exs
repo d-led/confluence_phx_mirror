@@ -173,7 +173,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLiveTest do
     {:ok, mine, _html} = live(conn, ~p"/admin/sync-log")
     {:ok, theirs, _html} = live(conn, ~p"/admin/sync-log")
 
-    mine |> element("#sync-log-filter") |> render_change(%{"q" => "", "level" => "warn"})
+    filter(mine, "warn")
 
     refute render(mine) =~ "page created: Budget"
     assert render(theirs) =~ "page created: Budget"
@@ -312,9 +312,15 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLiveTest do
     Log.entries()
   end
 
-  # The reader sets the level and the words in one form, and the page reports it
-  # as one change.
+  # The reader types the words into the form and picks the level from the menu;
+  # together they are the filter the page reports.
   defp filter(view, level, words \\ "") do
-    view |> element("#sync-log-filter") |> render_change(%{"q" => words, "level" => level})
+    view |> element("#sync-log-filter") |> render_change(%{"q" => words})
+
+    view |> element("#sync-log-level > button") |> render_click()
+
+    view
+    |> element("button[phx-click='set_level'][phx-value-value='#{level}']")
+    |> render_click()
   end
 end
