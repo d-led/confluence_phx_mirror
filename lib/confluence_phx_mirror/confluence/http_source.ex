@@ -1344,7 +1344,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
         options,
         attempt,
         facts,
-        Req.Response.get_header(response, "retry-after")
+        Req.Response.get_header(response, "retry-after"),
+        response.status
       )
     else
       # A 404 is how the site says "no such page or group", and the sync handles
@@ -1378,10 +1379,15 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     end
   end
 
-  defp retry(method, url, options, attempt, facts, retry_after) do
+  defp retry(method, url, options, attempt, facts, retry_after, status) do
     case retry_plan(attempt, retry_after) do
       {:wait, wait_ms} ->
         Traffic.retry()
+
+        # A `429` was the site answering the client, so every worker waits, not
+        # just the one that read it. Four workers each retrying their own
+        # throttle is four times the pressure that caused it.
+        if status == 429, do: RateLimiter.pause(wait_ms)
 
         note =
           "retrying in #{wait_ms} ms (attempt #{attempt + 1} of #{max_attempts()})" <>

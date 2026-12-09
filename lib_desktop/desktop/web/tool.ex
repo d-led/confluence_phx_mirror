@@ -519,6 +519,12 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
     do:
       "A token is needed for this site. A token stored for one address is never sent to another."
 
+  defp explain({:secret_required, kind}) do
+    "A #{ConfluencePhxMirror.Desktop.Settings.secret_noun(kind)} is needed for this site: " <>
+      "a secret saved for another way of signing in is not this one, and one " <>
+      "saved for another address is never sent to this one."
+  end
+
   defp explain({:invalid_site, site}), do: "#{site} is not a URL this tool can use."
 
   defp explain({:secret_not_stored, reason}) do

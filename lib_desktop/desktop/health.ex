@@ -19,6 +19,7 @@ defmodule ConfluencePhxMirror.Desktop.Health do
   """
 
   @key {__MODULE__, :refused}
+  @provider_key {__MODULE__, :provider_refused}
 
   @typedoc "The site's refusal: what it answered and what it said."
   @type refusal :: %{status: 401 | 403, detail: String.t() | nil}
@@ -37,15 +38,40 @@ defmodule ConfluencePhxMirror.Desktop.Health do
   @spec auth_refused_status() :: refusal() | nil
   def auth_refused_status, do: :persistent_term.get(@key, nil)
 
-  @doc "Forgets the refusal: the credentials were replaced, or the site answered."
-  @spec clear() :: :ok
-  def clear do
-    case :persistent_term.get(@key, nil) do
+  @doc """
+  Records that the provider would not give the tool a token.
+
+  A different question from the site refusing one: in client-credentials mode
+  the token never leaves the provider, so the site is not asked at all. A
+  workspace in that state looks configured and every read fails, and the reason
+  — a missing scope, a wrong client id — is in the provider's answer. It is kept
+  here, in the provider's words, for the screen to quote.
+  """
+  @spec provider_refused(term()) :: :ok
+  def provider_refused(reason), do: :persistent_term.put(@provider_key, reason)
+
+  @doc "Why the last token exchange failed, or `nil` when one succeeded."
+  @spec provider_refused_status() :: term() | nil
+  def provider_refused_status, do: :persistent_term.get(@provider_key, nil)
+
+  @doc "Forgets a failed exchange: a later one succeeded."
+  @spec provider_answered() :: :ok
+  def provider_answered, do: erase(@provider_key)
+
+  defp erase(key) do
+    case :persistent_term.get(key, nil) do
       nil -> :ok
-      _refusal -> :persistent_term.erase(@key)
+      _value -> :persistent_term.erase(key)
     end
 
     :ok
+  end
+
+  @doc "Forgets the refusal: the credentials were replaced, or the site answered."
+  @spec clear() :: :ok
+  def clear do
+    erase(@key)
+    erase(@provider_key)
   end
 
   @doc """

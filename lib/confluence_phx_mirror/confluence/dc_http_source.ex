@@ -571,6 +571,32 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   # One call, one line in the sync log, one tick in `Traffic` — the same account
   # the Cloud client keeps.
   defp attempt(url, attempt) do
+    case send_get(url) do
+      {{:ok, %Req.Response{} = response}, elapsed, waited_ms} ->
+        settle(response, url, attempt, elapsed, waited_ms)
+
+      # `max_attempts/0` reads configuration, so it cannot sit in a guard.
+      {{:error, reason}, _elapsed, _waited} ->
+        if attempt < max_attempts() do
+          Process.sleep(retry_backoff_ms() * Integer.pow(2, attempt - 1))
+          attempt(url, attempt + 1)
+        else
+          Traffic.failed(:transport)
+
+          Log.add(:error, "GET #{url} transport error #{inspect(reason)}", %{
+            kind: :http,
+            url: url
+          })
+
+          {:error, {:transport, reason}}
+        end
+    end
+  end
+
+  # Every request this client makes goes through here, attachments included: a
+  # page with fifteen images sends fifteen requests, and they are as much a part
+  # of the pace as the page read that found them.
+  defp send_get(url) do
     {:ok, waited_ms} = RateLimiter.acquire()
     Traffic.throttled(waited_ms)
 
@@ -590,28 +616,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
         ] ++ (config()[:req_options] || [])
       )
 
-    elapsed = System.monotonic_time(:millisecond) - started
-
-    case response do
-      {:ok, %Req.Response{} = response} ->
-        settle(response, url, attempt, elapsed, waited_ms)
-
-      # `max_attempts/0` reads configuration, so it cannot sit in a guard.
-      {:error, reason} ->
-        if attempt < max_attempts() do
-          Process.sleep(retry_backoff_ms() * Integer.pow(2, attempt - 1))
-          attempt(url, attempt + 1)
-        else
-          Traffic.failed(:transport)
-
-          Log.add(:error, "GET #{url} transport error #{inspect(reason)}", %{
-            kind: :http,
-            url: url
-          })
-
-          {:error, {:transport, reason}}
-        end
-    end
+    {response, System.monotonic_time(:millisecond) - started, waited_ms}
   end
 
   defp settle(%Req.Response{status: status} = response, url, attempt, elapsed, waited_ms) do
@@ -632,7 +637,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
       (status == 429 or status >= 500) and attempt < max_attempts() ->
         Traffic.retry()
-        Process.sleep(retry_wait(attempt, response))
+        Process.sleep(hold_off(attempt, response))
         attempt(url, attempt + 1)
 
       status == 401 ->
@@ -651,6 +656,18 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
         Traffic.failed(status)
         {:error, {:http, status, body_snippet(response.body)}}
     end
+  end
+
+  # How long this call waits before trying again — and, for a throttle, how long
+  # the whole client waits: a `429` was the site answering the client, so the
+  # workers that have not been refused yet are held too rather than spending the
+  # same refusal one by one.
+  defp hold_off(attempt, response) do
+    wait_ms = retry_wait(attempt, response)
+
+    if response.status == 429, do: RateLimiter.pause(wait_ms)
+
+    wait_ms
   end
 
   defp retry_wait(attempt, response) do
@@ -676,23 +693,19 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   defp retry_after_ms(_absent), do: 0
 
+  # An attachment is walked one redirect at a time and answered like any other
+  # call: paced, counted, retried when the site is throttling.
   defp fetch_bytes(url, shape, attempt \\ 1) do
-    case Req.request(
-           [
-             method: :get,
-             url: url,
-             headers: credential_for(url),
-             receive_timeout: config()[:request_timeout_ms] || 30_000,
-             redirect: false,
-             retry: false,
-             decode_body: false
-           ] ++ (config()[:req_options] || [])
-         ) do
-      {:ok, %Req.Response{status: status} = response} when status in 200..299 ->
+    case send_get(url) do
+      {{:ok, %Req.Response{status: status} = response}, elapsed, _waited}
+      when status in 200..299 ->
+        Traffic.request(status, elapsed, byte_size(response.body))
         {:ok, shape.(response)}
 
-      {:ok, %Req.Response{status: status} = response}
+      {{:ok, %Req.Response{status: status} = response}, elapsed, _waited}
       when status in [301, 302, 303, 307, 308] and attempt < 4 ->
+        Traffic.request(status, elapsed, 0)
+
         location = List.wrap(response.headers["location"]) |> List.first()
 
         with true <- is_binary(location),
@@ -703,10 +716,26 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
           _ -> {:error, {:redirect_not_allowed, location}}
         end
 
-      {:ok, %Req.Response{status: status}} ->
+      {{:ok, %Req.Response{status: status} = response}, elapsed, _waited}
+      when status == 429 or status >= 500 ->
+        Traffic.request(status, elapsed, 0)
+
+        if attempt < max_attempts() do
+          Traffic.retry()
+          Process.sleep(hold_off(attempt, response))
+          fetch_bytes(url, shape, attempt + 1)
+        else
+          Traffic.failed(status)
+          {:error, {:http, status}}
+        end
+
+      {{:ok, %Req.Response{status: status}}, elapsed, _waited} ->
+        Traffic.request(status, elapsed, 0)
+        Traffic.failed(status)
         {:error, {:http, status}}
 
-      {:error, reason} ->
+      {{:error, reason}, _elapsed, _waited} ->
+        Traffic.failed(:transport)
         {:error, {:transport, reason}}
     end
   end

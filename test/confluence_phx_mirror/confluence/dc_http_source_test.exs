@@ -483,6 +483,51 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert {:error, {:http, 500}} = DcHttpSource.attachment_data(attachment, [])
     end
 
+    # A page with fifteen images sends fifteen requests, and they were the one
+    # part of the client that skipped the limiter: the read that found them was
+    # politely paced and the fifteen that followed were not, which is the burst a
+    # site answers with `429`.
+    test "a download is paced like any other request" do
+      limiter = ConfluencePhxMirror.Confluence.RateLimiter
+      ConfluencePhxMirror.Confluence.Traffic.reset()
+
+      on_exit(fn ->
+        ConfluencePhxMirror.Confluence.Traffic.reset()
+        limiter.configure(5, 5)
+      end)
+
+      # One token a go: the second download has to wait for the bucket.
+      limiter.configure(2, 1)
+      stub(fn conn -> Plug.Conn.send_resp(conn, 200, "png-bytes") end)
+
+      attachment = %{download_url: "/download/attachments/1/paced.png"}
+
+      assert {:ok, "png-bytes"} = DcHttpSource.attachment_data(attachment, [])
+      assert {:ok, "png-bytes"} = DcHttpSource.attachment_data(attachment, [])
+
+      assert %{throttled: 1} = ConfluencePhxMirror.Confluence.Traffic.summary()
+    end
+
+    test "a throttled download waits and is tried again" do
+      {:ok, counter} = Agent.start_link(fn -> 0 end)
+
+      stub(fn conn ->
+        case Agent.get_and_update(counter, fn asked -> {asked, asked + 1} end) do
+          0 ->
+            conn
+            |> Plug.Conn.put_resp_header("retry-after", "0")
+            |> Plug.Conn.send_resp(429, "")
+
+          _second ->
+            Plug.Conn.send_resp(conn, 200, "png-bytes")
+        end
+      end)
+
+      attachment = %{download_url: "/download/attachments/1/throttled.png"}
+
+      assert {:ok, "png-bytes"} = DcHttpSource.attachment_data(attachment, [])
+    end
+
     test "a space icon comes with the media type the site served" do
       stub(fn conn ->
         conn

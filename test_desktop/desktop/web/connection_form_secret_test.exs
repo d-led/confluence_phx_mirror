@@ -37,6 +37,12 @@ defmodule ConfluencePhxMirror.Desktop.Web.ConnectionFormSecretTest do
     File.mkdir_p!(Settings.root())
     File.write!(Settings.file(), JSON.encode_to_iodata!(%{"site" => @site}))
 
+    # The field's state is "is a secret stored for this way of signing in", and
+    # this file is about a workspace that has none: the store is shared by the
+    # whole run, so the precondition is stated rather than inherited.
+    Credentials.delete(Settings.account(@site))
+    Credentials.delete(Settings.oauth_account(@site))
+
     :ok
   end
 
@@ -72,5 +78,40 @@ defmodule ConfluencePhxMirror.Desktop.Web.ConnectionFormSecretTest do
     :ok = Credentials.put(Settings.account(@site), @secret)
 
     refute Page.setup(%{}) =~ @secret
+  end
+
+  # The trap: an application's workspace holds a stored client secret, the
+  # person switches to a browser session, the field says "stored for this site —
+  # leave it empty", and the save was refused for a secret the form had said it
+  # had. The field now describes the way of signing in that is chosen.
+  test "switching how it signs in asks for that way's secret" do
+    an_application_with_a_stored_secret()
+
+    html = Page.setup(%{auth_mode: "cookie"})
+
+    assert secret_field(html) =~ "required"
+    refute secret_field(html) =~ "Stored for this site"
+    assert html =~ "session cookie (JSESSIONID)"
+    assert html =~ "belongs to the other way of signing in"
+  end
+
+  test "the way of signing in already stored still offers to keep its secret" do
+    an_application_with_a_stored_secret()
+
+    html = Page.setup(%{auth_mode: "client_credentials"})
+
+    refute secret_field(html) =~ "required"
+    assert secret_field(html) =~ "Stored for this site"
+  end
+
+  defp an_application_with_a_stored_secret do
+    File.write!(
+      Settings.file(),
+      JSON.encode_to_iodata!(%{"site" => @site, "auth" => %{"mode" => "client_credentials"}})
+    )
+
+    :ok = Credentials.put(Settings.oauth_account(@site), @secret)
+
+    on_exit(fn -> Credentials.delete(Settings.oauth_account(@site)) end)
   end
 end

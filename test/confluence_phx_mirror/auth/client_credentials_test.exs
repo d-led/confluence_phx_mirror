@@ -102,6 +102,52 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentialsTest do
     refute body =~ "s3cret"
   end
 
+  # An answer that puts its correlation and trace ids ahead of the sentence used
+  # to lose the sentence to the length limit, so "the required field 'scope' is
+  # missing" arrived as a wall of ids. The description is taken out of the answer
+  # first, and it is what the log and the screen quote.
+  test "the provider's sentence is kept even when its answer leads with ids" do
+    stub(fn conn ->
+      conn
+      |> Plug.Conn.put_status(400)
+      |> Req.Test.json(%{
+        "correlation_id" => String.duplicate("c", 400),
+        "error" => "invalid_request",
+        "error_codes" => [90_014],
+        "error_description" =>
+          "AADSTS90014: The required field 'scope' is missing from the credential."
+      })
+    end)
+
+    assert {:error, {:http, 400, body}} = ClientCredentials.fetch(settings(), "s3cret")
+    assert body =~ "The required field 'scope' is missing"
+    assert body =~ "invalid_request"
+
+    assert ClientCredentials.describe({:http, 400, body}) =~
+             "the provider answered 400: AADSTS90014"
+  end
+
+  # Every way the exchange can fail ends up on a screen, so every one of them has
+  # to be a sentence. This is the table an operator reads instead of a term.
+  test "every way an exchange fails is said in words" do
+    answers = [
+      {{:transport, %Req.TransportError{reason: :timeout}}, "could not be reached"},
+      {{:no_token, "{}"}, "held no access token"},
+      {{:unexpected_body, "<html>"}, "could not be read"},
+      {{:discovery, 500}, "OpenID document was refused (HTTP 500)"},
+      {{:discovery_transport, :econnrefused}, "OpenID document could not be read"},
+      {{:discovery_body, "no"}, "OpenID document could not be read: no"},
+      {:token_endpoint_not_published, "names no token endpoint"},
+      {:token_url_required, "no token endpoint is configured"},
+      {{:http, 401, "unauthorized"}, "the provider answered 401: unauthorized"},
+      {:something_unheard_of, "something_unheard_of"}
+    ]
+
+    for {reason, expected} <- answers do
+      assert ClientCredentials.describe(reason) =~ expected, inspect(reason)
+    end
+  end
+
   test "a success with no token in it is not a token either" do
     stub(fn conn -> Req.Test.json(conn, %{"token_type" => "Bearer"}) end)
 

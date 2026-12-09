@@ -59,16 +59,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     # beside a stored token read as a token that had not been saved — the words
     # were there, but the field looked like nothing was kept. The placeholder is a
     # hint, never the value: the stored token is still not in this page.
-    {secret_required, secret_placeholder, secret_hint} =
-      case Settings.secret() do
-        {:ok, _secret} ->
-          {"", ~s( placeholder="Stored for this site — type to replace it"),
-           "A #{secret_noun()} is stored for this site. Leave this empty to keep it, or type a new one."}
-
-        {:error, _none} ->
-          {" required", "",
-           "Stored in this machine's credential store, never in a file. A #{secret_noun()} belongs to the site named above."}
-      end
+    {secret_required, secret_placeholder, secret_hint} = secret_field_state(auth_mode)
 
     error =
       case assigns[:error] do
@@ -292,6 +283,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           """
           <h1>Ready</h1>
           #{refusal_notice()}
+          #{token_notice()}
           #{site_warning()}
           <p class="lede">This workspace mirrors <strong>#{escape(Settings.site() || "")}</strong>.</p>
           #{workspace_notice()}
@@ -393,6 +385,30 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         else
           refusal("The site refused these credentials (HTTP #{status}): #{escape(detail)}")
         end
+    end
+  end
+
+  # A workspace signing in as an application never reaches the site without a
+  # token, and the provider's answer is the repair. It is quoted here for the
+  # same reason the log quotes it: "the required field 'scope' is missing" is a
+  # sentence somebody can act on, and "Ready" over a workspace that has no token
+  # is not.
+  defp token_notice do
+    case ConfluencePhxMirror.Desktop.Health.provider_refused_status() do
+      nil ->
+        ""
+
+      reason ->
+        answer = ConfluencePhxMirror.Auth.ClientCredentials.describe(reason)
+
+        """
+        <p class="error" role="alert" id="token-not-fetched">
+          No token could be fetched for this workspace: #{escape(answer)}.
+          <a href="/__tool/setup">Open the connection</a> and check what the
+          provider asked for — an issuer, a client id, and a scope when the
+          provider requires one. The tool asks again every 30 seconds.
+        </p>
+        """
     end
   end
 
@@ -713,7 +729,40 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
   # What the secret belongs to: an application's client secret or a person's
   # token. The form asks for one of the two, and calling both a token is how a
   # saved client secret read like a token that had not been kept.
-  defp secret_noun, do: if(Settings.client_credentials?(), do: "client secret", else: "token")
+  # The field describes the secret of the way of signing in that is chosen here,
+  # not the one already stored: switching an application's workspace to a browser
+  # session has no cookie stored, and a form that said "leave this empty to keep
+  # it" sent a save refused for a secret the person believed it had.
+  defp secret_field_state(mode) do
+    case Settings.secret(mode) do
+      {:ok, _secret} ->
+        {"", ~s( placeholder="Stored for this site — type to replace it"),
+         "A #{secret_noun(mode)} is stored for this site. Leave this empty to keep it, or type a new one."}
+
+      {:error, _none} ->
+        {" required", "",
+         "Stored in this machine's credential store, never in a file. A #{secret_noun(mode)} belongs to the site named above." <>
+           other_way_note(mode)}
+    end
+  end
+
+  # The secret already on this machine was saved for the mode recorded beside it,
+  # and it is not used for another one. Saying so is the difference between a form
+  # that asks again and a form that looks like it lost what it had.
+  defp other_way_note(mode) do
+    stored_mode = Settings.auth_mode()
+
+    if mode != stored_mode and Settings.secret() != {:error, :not_found} do
+      " The #{Settings.secret_noun(secret_kind(stored_mode))} stored here belongs to the other " <>
+        "way of signing in, so this one needs its own."
+    else
+      ""
+    end
+  end
+
+  defp secret_noun(mode), do: Settings.secret_noun(secret_kind(mode))
+
+  defp secret_kind(mode), do: Settings.secret_kind(%{auth_mode: mode})
 
   # Where the list came from is the list's own business, not the settings': a
   # screen that named the configured site while showing the bundled sample's two

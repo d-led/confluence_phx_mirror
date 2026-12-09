@@ -52,6 +52,26 @@ defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
   # The workspace's own record, which is what the client's configuration is
   # derived from. Written directly: this is about applying it, not about the
   # screen that saves it.
+  # "I switched to JSESSIONID and it complained about a token": the save asked
+  # for the secret of the mode it was leaving, and refused for the secret the
+  # form had just promised was stored. The refusal names the kind it wanted.
+  test "switching to a browser session needs that session's cookie, not the client secret" do
+    record(@dc, "data_center", %{"auth" => %{"mode" => "client_credentials"}})
+    :ok = Credentials.put(Settings.oauth_account(@dc), "the-client-secret")
+
+    attrs = %{site: @dc, edition: "data_center", auth_mode: "cookie", secret: ""}
+
+    assert Settings.configure(attrs) == {:error, {:secret_required, :session_cookie}}
+  end
+
+  test "the secret stored for one way of signing in is not another's" do
+    record(@dc, "data_center", %{"auth" => %{"mode" => "client_credentials"}})
+    :ok = Credentials.put(Settings.oauth_account(@dc), "the-client-secret")
+
+    assert Settings.secret("client_credentials") == {:ok, "the-client-secret"}
+    assert Settings.secret("cookie") == {:error, :not_found}
+  end
+
   defp record(site, edition, extra \\ %{}) do
     settings =
       Map.merge(%{"site" => site, "edition" => edition, "auth" => %{"mode" => "token"}}, extra)

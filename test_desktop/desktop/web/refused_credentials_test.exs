@@ -66,4 +66,27 @@ defmodule ConfluencePhxMirror.Desktop.Web.RefusedCredentialsTest do
     assert page =~ "HTTP 403"
     assert page =~ ~s(href="/__tool/setup")
   end
+
+  # A workspace signing in as an application was "Ready" while every read
+  # failed, and the provider's sentence — the one that named the missing scope —
+  # was only in the log. The screen quotes it now.
+  test "a token the provider refused to issue is quoted, with where to repair it" do
+    :ok =
+      Health.provider_refused(
+        {:http, 400, "AADSTS90014: The required field scope is missing from the credential"}
+      )
+
+    page = Page.home()
+
+    assert page =~ ~s(id="token-not-fetched")
+    assert page =~ "the provider answered 400"
+    assert page =~ "The required field scope is missing"
+    assert page =~ ~s(href="/__tool/setup")
+  end
+
+  test "a workspace whose token arrived says nothing about the provider" do
+    :ok = Health.provider_answered()
+
+    refute Page.home() =~ "token-not-fetched"
+  end
 end

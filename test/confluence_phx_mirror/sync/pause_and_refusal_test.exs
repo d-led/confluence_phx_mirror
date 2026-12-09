@@ -1,0 +1,161 @@
+defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
+  @moduledoc """
+  Two switches that must reach a run already reading.
+
+  A pause and a stop are things a person flips while watching a run work; both
+  used to be read only at the start, so a forty-minute run ignored them and went
+  on booking thousands of calls. And a site that refuses the reads is answering
+  a question, not being flaky: a run that keeps asking collects the same
+  sentence until somebody notices, which is what 1,472 `403`s in one space look
+  like.
+  """
+
+  use ConfluencePhxMirror.DataCase, async: false
+
+  import ConfluencePhxMirror.Fixtures
+  import Ecto.Query
+
+  alias ConfluencePhxMirror.Confluence.DemoSource
+  alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Settings
+  alias ConfluencePhxMirror.Sync
+  alias ConfluencePhxMirror.Sync.SyncRun
+
+  # The demo site, with one organ that refuses: what a space the account cannot
+  # read looks like from this side.
+  defmodule RefusingSource do
+    @behaviour ConfluencePhxMirror.Confluence.Source
+
+    @impl true
+    defdelegate name(), to: DemoSource
+    @impl true
+    defdelegate kind(), to: DemoSource
+    @impl true
+    defdelegate spaces(opts), to: DemoSource
+    @impl true
+    defdelegate pages(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate page(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate space_permissions(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate group_members(group_name, opts), to: DemoSource
+    @impl true
+    defdelegate user_status(account_id, opts), to: DemoSource
+    @impl true
+    defdelegate changed_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate touched_since(since, opts), to: DemoSource
+
+    @impl true
+    def comments(_confluence_id, _opts), do: {:error, {:forbidden, "you may not read this page"}}
+    @impl true
+    def attachments(_confluence_id, _opts),
+      do: {:error, {:forbidden, "you may not read this page"}}
+
+    @impl true
+    def restrictions(_confluence_id, _opts),
+      do: {:error, {:forbidden, "you may not read this page"}}
+
+    @impl true
+    def attachment_data(_attachment, _opts),
+      do: {:error, {:forbidden, "you may not read this page"}}
+  end
+
+  # The demo site, pausing the mirror the first time a page is read — a person
+  # pressing the switch while the run is between pages.
+  defmodule PausingSource do
+    @behaviour ConfluencePhxMirror.Confluence.Source
+
+    @impl true
+    defdelegate name(), to: DemoSource
+    @impl true
+    defdelegate kind(), to: DemoSource
+    @impl true
+    defdelegate spaces(opts), to: DemoSource
+    @impl true
+    defdelegate pages(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate page(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate space_permissions(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate group_members(group_name, opts), to: DemoSource
+    @impl true
+    defdelegate user_status(account_id, opts), to: DemoSource
+    @impl true
+    defdelegate changed_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate touched_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate attachment_data(attachment, opts), to: DemoSource
+    @impl true
+    defdelegate attachments(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate restrictions(confluence_id, opts), to: DemoSource
+
+    @impl true
+    def comments(confluence_id, opts) do
+      {:ok, _applied} = Settings.update(%{"sync.paused" => true}, {:system, "test"})
+      DemoSource.comments(confluence_id, opts)
+    end
+  end
+
+  setup do
+    Settings.reload()
+
+    on_exit(fn ->
+      # The settings cache outlives the sandbox transaction, so it is dropped
+      # rather than re-read: `reload/0` would hand the pause to the next test.
+      Settings.forget()
+    end)
+
+    demo_snapshot!()
+    :ok
+  end
+
+  test "a pause turned on while a run is reading stops it at the next page" do
+    assert {:ok, run} = Sync.run(:space, space_key: "ENG", source: PausingSource, force: true)
+
+    assert run.status == "cancelled"
+    assert run.error =~ "paused"
+    assert Settings.sync_paused?()
+  end
+
+  # Ten refusals are not a flaky site, they are an answer. The run stops and
+  # says what the site said, rather than reporting the same refusal for every
+  # page that follows. A failed run is recorded and then raised to its caller,
+  # so the row is what this reads.
+  test "a site refusing every read stops the run, in the site's own words" do
+    message =
+      try do
+        Sync.run(:space, space_key: "ENG", source: RefusingSource, force: true)
+        flunk("the run was expected to stop")
+      rescue
+        error in ConfluencePhxMirror.Sync.Refused -> error.message
+      end
+
+    assert message =~ "refused"
+    assert message =~ "may not read this page"
+    assert message =~ "check that the connection"
+
+    run = last_space_run()
+    assert run.status == "failed"
+    assert run.error =~ "refused 10 reads"
+  end
+
+  test "the pages written before a refusal storm stay in the mirror" do
+    try do
+      Sync.run(:space, space_key: "ENG", source: RefusingSource, force: true)
+    rescue
+      _stopped -> last_space_run()
+    end
+
+    assert Repo.aggregate(ConfluencePhxMirror.Mirror.Page, :count) > 0
+    assert last_space_run().stats["pages"] > 0
+  end
+
+  defp last_space_run do
+    Repo.one!(from r in SyncRun, where: r.mode == "space", order_by: [desc: r.id], limit: 1)
+  end
+end

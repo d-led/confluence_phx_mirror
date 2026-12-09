@@ -42,6 +42,8 @@ defmodule ConfluencePhxMirror.Sync do
     Gate,
     Log,
     PageProperties,
+    Paused,
+    Refused,
     Renderer,
     Runs,
     SpaceScope,
@@ -264,6 +266,9 @@ defmodule ConfluencePhxMirror.Sync do
     rescue
       Cancelled ->
         finish_cancelled(run, actor, trigger)
+
+      Paused ->
+        finish_paused(run, actor, trigger)
 
       error ->
         fail_run(run, Exception.message(error), __STACKTRACE__, trigger)
@@ -661,6 +666,37 @@ defmodule ConfluencePhxMirror.Sync do
     {:ok, run}
   end
 
+  defp finish_paused(run, actor, trigger) do
+    # A pause is not a failure and not a person's stop: the run makes no calls
+    # from the moment the switch is flipped — a pause that only applies to the
+    # *next* run is a pause a forty-minute run never notices. What was written
+    # stays, and resuming reads the rest.
+    stats = Repo.get(SyncRun, run.id).stats || %{}
+
+    {:ok, run} =
+      run
+      |> SyncRun.changeset(%{
+        status: "cancelled",
+        finished_at: now(),
+        stats: stats,
+        error:
+          "paused: the mirror was set to stop reading, so the run stopped after " <>
+            "#{stats["pages"] || 0} pages; it reads the rest when the pause ends"
+      })
+      |> Repo.update()
+
+    Log.add(:warn, "sync paused: #{stats["pages"] || 0} pages were listed first",
+      sync_run_id: run.id
+    )
+
+    log_traffic_summary()
+    Log.current_run(nil)
+
+    Audit.log(actor, SyncRun.audit_event_cancelled(run, by: actor_name(actor), trigger: trigger))
+
+    {:ok, run}
+  end
+
   defp actor_name({:user, %{email: email}}), do: email
   defp actor_name({:system, name}), do: name
   defp actor_name(other), do: inspect(other)
@@ -673,6 +709,11 @@ defmodule ConfluencePhxMirror.Sync do
 
   @cancel_check_every 10
 
+  # How many refusals in a row end a run. One refused page is a restricted page;
+  # a fifth of a space refused is the account or the session, and a run that
+  # keeps asking turns one diagnosis into 1,472 identical lines.
+  @refusals_before_stopping 10
+
   # How many listed pages a run looks up in the mirror at a time. A space can
   # hold hundreds of thousands of pages, and one query per listed page would be
   # one round trip each, so the chunks are large but far below either database's
@@ -680,15 +721,43 @@ defmodule ConfluencePhxMirror.Sync do
   @pages_per_probe 500
 
   defp check_cancelled!(opts) do
+    # A pause is checked here as well as at the start of a run: a run that is
+    # already reading books hundreds of calls a minute, and "paused" that only
+    # applies to the next run is not a pause.
+    check_paused!()
+
     case opts[:run_id] do
       nil -> :ok
       run_id -> if cancel_requested?(run_id), do: raise(Cancelled), else: :ok
     end
   end
 
+  defp check_paused! do
+    if Settings.sync_paused?(), do: raise(Paused)
+    :ok
+  end
+
   defp cancel_requested?(run_id) do
     Repo.exists?(from(r in SyncRun, where: r.id == ^run_id and not is_nil(r.cancel_requested_at)))
   end
+
+  # The refusals are the newest first, so the first twenty are the twenty most
+  # recent pages: a run that hit one locked page and carried on is not stopped by
+  # the refusal it logged two hundred pages ago.
+  defp stop_if_refused!(errors) do
+    case Enum.take(errors, @refusals_before_stopping) do
+      refusals when length(refusals) == @refusals_before_stopping ->
+        if Enum.all?(refusals, &refusal?/1), do: raise(Refused, refusals)
+
+      _fewer ->
+        :ok
+    end
+  end
+
+  defp refusal?(%{reason: {:forbidden, _detail}}), do: true
+  defp refusal?(%{reason: {:unauthorized, _detail}}), do: true
+  defp refusal?(%{reason: {_scope, reason}}), do: refusal?(%{reason: reason})
+  defp refusal?(_other), do: false
 
   # The dashboard shows a run while it runs, so the counters have to move while
   # the run moves: the row is written as the pages are counted, not only at the
@@ -1989,6 +2058,11 @@ defmodule ConfluencePhxMirror.Sync do
     existing = existing_pages(chunk)
 
     Enum.reduce(chunk, acc, fn dto, {entries, counts, errors} ->
+      # Both of these read memory, so they can run on every page: a pause must
+      # stop a four-page space as promptly as a four-hundred-thousand-page one.
+      check_paused!()
+      stop_if_refused!(errors)
+
       if rem(counts.changed + counts.unchanged, @cancel_check_every) == 0 do
         check_cancelled!(opts)
         record_progress(opts, counts)
@@ -2290,11 +2364,15 @@ defmodule ConfluencePhxMirror.Sync do
     |> Enum.zip(entries)
     |> Enum.reduce(initial, fn
       {{:ok, {:ok, page_stats, entry_errors}}, _entry}, {stats, errors} ->
-        {merge_stats(stats, page_stats), errors ++ entry_errors}
+        errors = errors ++ entry_errors
+        stop_if_refused!(errors)
+        {merge_stats(stats, page_stats), errors}
 
       {{:ok, {:error, reason, dto}}, _entry}, {stats, errors} ->
         Log.add(:warn, "page failed: #{dto.title}", page: dto.id, reason: format_error(reason))
-        {stats, [error("page", dto.id, reason) | errors]}
+        errors = [error("page", dto.id, reason) | errors]
+        stop_if_refused!(errors)
+        {stats, errors}
 
       {{:ok, {:crashed, exception, stacktrace, dto}}, _entry}, {stats, errors} ->
         Log.add(:warn, "page failed: #{dto.title}",
@@ -2313,9 +2391,13 @@ defmodule ConfluencePhxMirror.Sync do
            | errors
          ]}
 
-      # A stop is not a failure of the page it landed in: it is the run ending.
+      # A stop or a pause is not a failure of the page it landed in: it is the
+      # run ending.
       {{:exit, {%Cancelled{}, _stacktrace}}, _entry}, _work ->
         raise Cancelled
+
+      {{:exit, {%Paused{}, _stacktrace}}, _entry}, _work ->
+        raise Paused
 
       {{:exit, reason}, entry}, {stats, errors} ->
         Log.add(:warn, "page failed: #{entry.dto.title}",
@@ -2331,12 +2413,12 @@ defmodule ConfluencePhxMirror.Sync do
   # do with it: the tasks these pages run in are linked to this process, so
   # without this a single raise — a renderer bug, a malformed body — took the
   # whole run with it, and the record could not even say which page. A
-  # `Cancelled` is not a crash: it is the run ending, and it must take the run
-  # with it.
+  # `Cancelled` or a `Paused` is not a crash: it is the run ending, and it must
+  # take the run with it.
   defp render_entry_safely(source, entry, index, opts) do
     render_entry(source, entry, index, opts)
   rescue
-    error in Cancelled -> reraise(error, __STACKTRACE__)
+    error in [Cancelled, Paused] -> reraise(error, __STACKTRACE__)
     error -> {:crashed, error, __STACKTRACE__, entry.dto}
   end
 

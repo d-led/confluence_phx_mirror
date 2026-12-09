@@ -64,7 +64,7 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentials do
           parse(body)
 
         {:ok, %Req.Response{status: status, body: body}} ->
-          {:error, {:http, status, snippet(body)}}
+          {:error, {:http, status, refusal_text(body)}}
 
         {:error, reason} ->
           {:error, {:transport, reason}}
@@ -73,6 +73,45 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentials do
   end
 
   def fetch(_settings, _no_secret), do: {:error, :secret_required}
+
+  @doc """
+  What the exchange failed at, in a sentence a person can act on.
+
+  A provider's refusal is written for whoever configured the client, so it is
+  quoted rather than summarised: "the required field 'scope' is missing" is the
+  whole of the repair, and it is not something this module could infer from a
+  status code. The same sentence goes to the log and to the screen, because an
+  operator who has to read a log to learn what the form did not say is being
+  asked to debug their own tool.
+  """
+  @spec describe(term()) :: String.t()
+  def describe({:http, status, text}), do: "the provider answered #{status}: #{text}"
+
+  def describe({:transport, reason}),
+    do: "the provider could not be reached (#{inspect(reason)})"
+
+  def describe({:no_token, body}),
+    do: "the provider's answer held no access token: #{body}"
+
+  def describe({:unexpected_body, body}),
+    do: "the provider's answer could not be read: #{body}"
+
+  def describe(:token_url_required),
+    do: "no token endpoint is configured: fill in the issuer or the token URL"
+
+  def describe({:discovery, status}),
+    do: "the provider's OpenID document was refused (HTTP #{status})"
+
+  def describe({:discovery_transport, reason}),
+    do: "the provider's OpenID document could not be read (#{inspect(reason)})"
+
+  def describe({:discovery_body, answer}),
+    do: "the provider's OpenID document could not be read: #{answer}"
+
+  def describe(:token_endpoint_not_published),
+    do: "the provider's OpenID document names no token endpoint — fill in the token URL"
+
+  def describe(other), do: inspect(other)
 
   # Where the token comes from: the address when the deployment named one, else
   # the provider's own published answer. Discovery shares the deployment's `Req`
@@ -132,7 +171,37 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentials do
   defp expires_in(_absent), do: 3_600
 
   # A provider's error body names the tenant or the grant that was refused, which
-  # is what an operator needs to see; it never contains the secret.
+  # is what an operator needs to see; it never contains the secret. The sentence
+  # is taken out of the envelope — `error_description` is the provider telling a
+  # person what to fix — because cutting the body at a fixed length can drop it,
+  # and the trace id and correlation id are not the part anyone acts on.
+  defp refusal_text(body) do
+    case decode(body) do
+      %{"error_description" => text} = answer when is_binary(text) and text != "" ->
+        snippet(with_code(text, answer["error"]))
+
+      %{"error" => text} when is_binary(text) and text != "" ->
+        snippet(text)
+
+      _no_words ->
+        snippet(body)
+    end
+  end
+
+  defp with_code(text, code) when is_binary(code) and code != "", do: "#{text} (#{code})"
+  defp with_code(text, _no_code), do: text
+
+  defp decode(%{} = body), do: body
+
+  defp decode(body) when is_binary(body) do
+    case JSON.decode(body) do
+      {:ok, %{} = answer} -> answer
+      _not_an_object -> nil
+    end
+  end
+
+  defp decode(_other), do: nil
+
   defp snippet(body) when is_binary(body), do: String.slice(body, 0, 300)
 
   defp snippet(%{} = body),

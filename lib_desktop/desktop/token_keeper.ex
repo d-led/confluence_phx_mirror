@@ -61,6 +61,7 @@ defmodule ConfluencePhxMirror.Desktop.TokenKeeper do
   defp rotate(state) do
     case Settings.rotate_token() do
       {:ok, seconds} ->
+        ConfluencePhxMirror.Desktop.Health.provider_answered()
         schedule(max(seconds - @renew_before, @after_failure))
         Map.put(state, :expires_in, seconds)
 
@@ -69,8 +70,14 @@ defmodule ConfluencePhxMirror.Desktop.TokenKeeper do
         :ok
 
       {:error, reason} ->
+        # The provider's own sentence: "the required field 'scope' is missing"
+        # is the repair, and it belongs on the screen as much as in the log.
+        sentence = ConfluencePhxMirror.Auth.ClientCredentials.describe(reason)
+
+        ConfluencePhxMirror.Desktop.Health.provider_refused(reason)
+
         Logger.warning(
-          "an application token could not be fetched (#{inspect(reason)}); " <>
+          "an application token could not be fetched (#{sentence}); " <>
             "asking again in #{@after_failure} s"
         )
 

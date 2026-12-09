@@ -261,7 +261,20 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
 
   @doc "The token, from the credential store, or the environment's when there is none."
   @spec secret() :: {:ok, String.t()} | {:error, :not_found}
-  def secret, do: secret_for(site())
+  def secret, do: secret_for(site(), auth_mode())
+
+  @doc """
+  The secret stored for a way of signing in, whether or not it is the one in force.
+
+  Switching how a workspace signs in is a change of secret: an application's
+  client secret is not a session cookie, and neither is the personal token
+  beside them. The form asks this of the mode being saved — asked of the stored
+  mode it said "a secret is stored for this site" over a field that the save
+  would then refuse, which is how "switch to JSESSIONID" came back with a
+  complaint about a token.
+  """
+  @spec secret(String.t()) :: {:ok, String.t()} | {:error, :not_found}
+  def secret(mode) when is_binary(mode), do: secret_for(site(), mode)
 
   @doc """
   Whether a token is already available — in the credential store, or in
@@ -317,22 +330,23 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # token's account in client-credentials mode is how a saved client secret read
   # as "no secret" — the form said the field was required, and the tool called a
   # configured workspace unconfigured, so "Save and continue" went nowhere.
-  defp stored_secret(site) do
-    case secret_account_for(site) do
+  defp stored_secret(site, mode) do
+    case secret_account_for(site, mode) do
       nil -> {:error, :not_found}
       id -> Credentials.fetch(id)
     end
   end
 
-  # An application's secret is not a personal token, and the environment's token
-  # (`CM_ATL_TOKEN`) is a personal token: it is never offered in its place.
-  defp secret_account_for(site),
-    do: if(client_credentials?(), do: oauth_account(site), else: account(site))
+  # An application's secret is filed under the application's account; a session
+  # cookie and a personal token are the site's own. Which one is being asked for
+  # is the mode, never the shape of the string.
+  defp secret_account_for(site, "client_credentials"), do: oauth_account(site)
+  defp secret_account_for(site, _token_or_cookie), do: account(site)
 
-  defp secret_for(site) do
-    case stored_secret(site) do
+  defp secret_for(site, mode) do
+    case stored_secret(site, mode) do
       {:ok, secret} -> {:ok, secret}
-      {:error, _none} -> env_secret(site)
+      {:error, _none} -> env_secret(site, mode)
     end
   end
 
@@ -340,14 +354,16 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # arrives with `CM_CONFLUENCE_SITE` and belongs to that address; honouring it
   # for whatever address a form holds would send a provisioned secret to a site
   # nobody provisioned, which is the whole of what keying by site prevents.
-  defp env_secret(site) do
-    with false <- client_credentials?(),
+  # It is a personal token, so it is never offered for an application's secret
+  # or a session cookie.
+  defp env_secret(site, mode) do
+    with true <- mode in ["token", "cookie"],
          env_site when is_binary(env_site) <- suggested_site(),
          true <- ConfluencePhxMirror.SiteUrl.same?(site, env_site),
          token when is_binary(token) <- from_env("CM_ATL_TOKEN") do
       {:ok, token}
     else
-      _not_this_site -> {:error, :not_found}
+      _not_this_site_or_mode -> {:error, :not_found}
     end
   end
 
@@ -915,7 +931,10 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       token_url: blank(auth["token_url"]),
       client_id: blank(auth["client_id"]),
       scope: blank(auth["scope"]),
-      req_options: []
+      # The transport, when the deployment names one: a test hands in its own so
+      # the exchange is exercised without a network, and a tool started from the
+      # window has none.
+      req_options: Application.get_env(:confluence_phx_mirror, :auth_req_options, [])
     }
   end
 
@@ -1107,16 +1126,36 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       nil ->
         # A blank field is "keep what is stored for this site and this way of
         # signing in". An application's secret is never the personal token beside
-        # it, which is why the account is asked for rather than a token.
+        # it, which is why the account is asked for rather than a token. A
+        # missing one is named by kind: "a token is needed" is not what a form
+        # says to somebody who has just switched to a browser session.
         case account && Credentials.fetch(account) do
           {:ok, secret} -> {:ok, secret}
-          _none -> {:error, :secret_required}
+          _none -> {:error, {:secret_required, secret_kind(attrs)}}
         end
 
       secret ->
         {:ok, secret}
     end
   end
+
+  # The kind of secret a submission is about, from the way of signing in it
+  # chose. Public because the screen that describes the field asks the same
+  # question.
+  @spec secret_kind(map()) :: :client_secret | :session_cookie | :token
+  def secret_kind(attrs) do
+    case blank(attrs[:auth_mode] || attrs["auth_mode"]) do
+      "client_credentials" -> :client_secret
+      "cookie" -> :session_cookie
+      _token -> :token
+    end
+  end
+
+  @doc "What a kind of secret is called on the screens."
+  @spec secret_noun(:client_secret | :session_cookie | :token) :: String.t()
+  def secret_noun(:client_secret), do: "client secret"
+  def secret_noun(:session_cookie), do: "session cookie (JSESSIONID)"
+  def secret_noun(:token), do: "token"
 
   # One rule, in `SiteUrl`: a bare `acme.atlassian.net` is the same site as
   # `https://acme.atlassian.net`, and what gets *stored* is the canonical

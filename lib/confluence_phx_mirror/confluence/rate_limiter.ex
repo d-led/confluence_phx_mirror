@@ -13,6 +13,12 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiter do
 
   When the limiter is not running (demo source, tests) `acquire/0` is a no-op
   that reports a zero wait.
+
+  A bucket paces the requests this client *chooses* to send; it cannot know what
+  the site decided. So a `429` pauses the bucket for everybody — `pause/1` —
+  because four workers retrying their own throttles independently is four times
+  the pressure that caused the throttle, and the site's answer was addressed to
+  the client, not to the one call that happened to read it.
   """
 
   use GenServer
@@ -20,6 +26,11 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiter do
   alias ConfluencePhxMirror.Confluence.TokenBucket
 
   @name __MODULE__
+
+  # A pause is the site's own number when it gives one, and nothing a single
+  # request can be made to sit through for minutes: past this the run is told to
+  # come back later, which is the caller's decision and not this bucket's.
+  @max_pause_ms 60_000
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, @name))
@@ -48,6 +59,29 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiter do
   end
 
   @doc """
+  Holds every request for `wait_ms`, because the site said to.
+
+  Called where a `429` (or its `Retry-After`) is seen, before the caller waits:
+  the wait then belongs to the client rather than to one call, and the workers
+  that have not been throttled yet do not spend the same refusal again. A pause
+  never shortens one already in force.
+  """
+  @spec pause(non_neg_integer(), GenServer.server()) :: :ok
+  def pause(wait_ms, server \\ @name)
+
+  def pause(wait_ms, server) when wait_ms <= 0 do
+    _ = server
+    :ok
+  end
+
+  def pause(wait_ms, server) do
+    case GenServer.whereis(server) do
+      nil -> :ok
+      pid -> GenServer.cast(pid, {:pause, min(wait_ms, @max_pause_ms)})
+    end
+  end
+
+  @doc """
   Replaces the pace, keeping the process.
 
   A pace is a property of the connection — "2 per second" belongs to a
@@ -69,7 +103,7 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiter do
     rate = Keyword.get(opts, :requests_per_second, 5)
     burst = Keyword.get(opts, :burst, max(trunc(rate), 1))
 
-    {:ok, %{bucket: TokenBucket.new(rate, burst, now_ms())}}
+    {:ok, %{bucket: TokenBucket.new(rate, burst, now_ms()), paused_until: now_ms()}}
   end
 
   @impl true
@@ -81,17 +115,40 @@ defmodule ConfluencePhxMirror.Confluence.RateLimiter do
   def handle_call(:state, _from, state), do: {:reply, state, state}
 
   def handle_call({:configure, rate, burst}, _from, _state) do
-    {:reply, :ok, %{bucket: TokenBucket.new(rate, burst, now_ms())}}
+    {:reply, :ok, %{bucket: TokenBucket.new(rate, burst, now_ms()), paused_until: now_ms()}}
   end
 
+  @impl true
+  def handle_cast({:pause, wait_ms}, state) do
+    {:noreply, %{state | paused_until: max(state.paused_until, now_ms() + wait_ms)}}
+  end
+
+  # A pause is waited out first and taken out of the bucket afterwards: the
+  # tokens that filled while the site was refusing are not a licence to send
+  # them all the moment it relents.
+  #
+  # "Until when" is an instant on the monotonic clock, which is not zero-based:
+  # an expired pause is `now`, never `0`, or the next call would sleep until the
+  # clock caught up with the epoch.
   defp acquire_token(state, waited_ms) do
+    case max(state.paused_until - now_ms(), 0) do
+      0 ->
+        take_token(state, waited_ms)
+
+      pause ->
+        Process.sleep(pause)
+        acquire_token(%{state | paused_until: now_ms()}, waited_ms + pause)
+    end
+  end
+
+  defp take_token(state, waited_ms) do
     case TokenBucket.take(state.bucket, now_ms()) do
       {:ok, bucket} ->
         {waited_ms, %{state | bucket: bucket}}
 
       {:wait, wait_ms, bucket} ->
         Process.sleep(wait_ms)
-        acquire_token(%{state | bucket: bucket}, waited_ms + wait_ms)
+        take_token(%{state | bucket: bucket}, waited_ms + wait_ms)
     end
   end
 
