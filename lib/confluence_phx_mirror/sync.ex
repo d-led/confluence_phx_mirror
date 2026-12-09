@@ -1358,6 +1358,17 @@ defmodule ConfluencePhxMirror.Sync do
         {unknown, known} = Enum.split_with(dtos, &(not Map.has_key?(listed, &1.key)))
         {new_spaces, icon_errors} = upsert_spaces(source, unknown)
 
+        # A space the mirror already holds names an address too, and a
+        # workspace re-pointed at another address of the same wiki would keep
+        # the old one for ever: a row is written once, when the space is first
+        # seen. One column, only when it differs (`Mirror.refresh_space_address/2`).
+        Enum.each(known, fn dto ->
+          case Mirror.get_space_by_key(dto.key) do
+            nil -> :ok
+            space -> Mirror.refresh_space_address(space, dto[:url])
+          end
+        end)
+
         unlisted =
           known
           |> Enum.map(&listed[&1.key])

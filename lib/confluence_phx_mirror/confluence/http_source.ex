@@ -25,7 +25,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
   @behaviour ConfluencePhxMirror.Confluence.Source
 
-  alias ConfluencePhxMirror.Confluence.{RateLimiter, SafeURL, Traffic}
+  alias ConfluencePhxMirror.Confluence.{RateLimiter, SafeURL, Traffic, WebAddress}
   alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync.Log
   alias ConfluencePhxMirror.Sync.SpaceScope
@@ -69,7 +69,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   def kind, do: :live
 
   @impl true
-  def web_url, do: web_base()
+  def web_url, do: WebAddress.web_url(base_url())
 
   @impl true
   def spaces(_opts) do
@@ -78,7 +78,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
              "limit" => 100,
              "expand" => "description.plain,homepage,icon,metadata.labels"
            }) do
-      {:ok, Enum.map(results, &parse_space/1)}
+      {:ok, Enum.map(results, &parse_space(&1, base_url()))}
     end
   end
 
@@ -88,7 +88,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     # blogpost` silently returns nothing), so ask for one content type at a time.
     with {:ok, pages} <- paginate_json("/content", content_params(space_key, "page", opts)),
          {:ok, posts} <- paginate_json("/content", content_params(space_key, "blogpost", opts)) do
-      {:ok, Enum.map(pages ++ posts, &parse_page(&1, space_key))}
+      {:ok, Enum.map(pages ++ posts, &parse_page(&1, space_key, base_url()))}
     end
   end
 
@@ -160,7 +160,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     # Both renderings come back in the same answer: a single page's space is only
     # known once the answer arrives, and one page is one page.
     with {:ok, body} <- request_json(path, %{"expand" => page_expand(anonymous_body?: true)}) do
-      {:ok, parse_page(body, space_key_of(body))}
+      {:ok, parse_page(body, space_key_of(body), base_url())}
     end
   end
 
@@ -169,7 +169,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     path = "/content/#{confluence_id}/child/comment"
 
     with {:ok, results} <- paginate_json(path, %{"limit" => 100, "expand" => @comment_expand}),
-         comments = Enum.map(results, &parse_comment(&1, confluence_id)),
+         comments = Enum.map(results, &parse_comment(&1, confluence_id, base_url())),
          {:ok, files} <- comment_attachments(comments, confluence_id) do
       {:ok, Enum.map(comments, &Map.put(&1, :attachments, Map.get(files, &1.id, [])))}
     end
@@ -253,7 +253,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   defp icon_url(path) do
     case Regex.run(~r{^/download/attachments/(\d+)/([^?]+)}, path) do
       [_, content_id, filename] -> rest_attachment_url(content_id, filename)
-      _other -> download_url(path)
+      _other -> download_url(path, base_url())
     end
   end
 
@@ -262,7 +262,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
     with {:ok, body} <- request_json(path, %{"filename" => URI.decode(filename)}) do
       case get_in(body, ["results", Access.at(0), "_links", "download"]) do
-        download when is_binary(download) -> download_url(download)
+        download when is_binary(download) -> download_url(download, base_url())
         _missing -> {:error, :icon_not_found}
       end
     end
@@ -408,7 +408,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
   @impl true
   def attachment_data(attachment, _opts) do
-    with {:ok, url} <- download_url(attachment.download_url) do
+    with {:ok, url} <- download_url(attachment.download_url, base_url()) do
       download(url)
     end
   end
@@ -436,7 +436,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   # The request leaves the site, so no credential goes with it; see
   # `credential_for/1`.
   defp avatar(account_id) when is_binary(account_id) and account_id != "" do
-    with {:ok, url} <- download_url("/aa-avatar/" <> account_id) do
+    with {:ok, url} <- download_url("/aa-avatar/" <> account_id, base_url()) do
       download_image(url)
     end
   end
@@ -496,11 +496,12 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
   # Confluence hands out download links relative to the REST root
   # (`/rest/api/content/…/download`), and older exports use the web path
-  # (`/download/attachments/…`). Each needs a different base.
-  defp download_url(path) when is_binary(path) do
+  # (`/download/attachments/…`). Each needs a different base — the one that
+  # belongs to the client that read the record.
+  defp download_url(path, base) when is_binary(path) do
     if String.starts_with?(path, "/rest/api"),
       do: build_url(path, %{}),
-      else: SafeURL.resolve(public_url(path), config()[:base_url])
+      else: SafeURL.resolve(WebAddress.url(path, base), base)
   end
 
   @impl true
@@ -514,7 +515,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
       pages =
         results
-        |> Enum.map(&parse_page(&1, space_key_of(&1)))
+        |> Enum.map(&parse_page(&1, space_key_of(&1), base_url()))
         |> Enum.filter(&SpaceScope.import?(allowed, &1.space_key))
 
       {:ok, pages}
@@ -701,8 +702,13 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   # Parsing
   # ---------------------------------------------------------------------------
 
-  @doc false
-  def parse_space(content) do
+  @doc """
+  One space, as the mirror needs it.
+
+  The site is an argument: an address belongs to the install that answered, and
+  the two clients are configured separately (`Confluence.WebAddress`).
+  """
+  def parse_space(content, base) do
     %{
       key: content["key"],
       name: content["name"],
@@ -711,7 +717,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
       homepage_id: parse_id(get_in(content, ["homepage", "id"])),
       icon: parse_icon(content["icon"]),
       labels: parse_space_labels(get_in(content, ["metadata", "labels", "results"])),
-      url: public_url(content["_links"]["webui"])
+      url: WebAddress.url(content["_links"]["webui"], base)
     }
   end
 
@@ -753,7 +759,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   end
 
   @doc false
-  def parse_page(content, space_key) do
+  def parse_page(content, space_key, base) do
     ancestors = for ancestor <- content["ancestors"] || [], id = parse_id(ancestor["id"]), do: id
 
     %{
@@ -773,7 +779,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
         anonymous_export_view: get_in(content, ["body", "anonymous_export_view", "value"])
       },
       labels: Enum.map(get_in(content, ["metadata", "labels", "results"]) || [], & &1["name"]),
-      url: public_url(content["_links"]["webui"]),
+      url: WebAddress.url(content["_links"]["webui"], base),
       created_at: parse_time(content["history"] && content["history"]["createdDate"]),
       updated_at:
         parse_time(
@@ -801,7 +807,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   One comment, as the mirror needs it: its own version, who wrote it and when,
   and the files it carries.
   """
-  def parse_comment(content, page_id) do
+  def parse_comment(content, page_id, base) do
     parent_id =
       content
       |> Map.get("ancestors", [])
@@ -826,7 +832,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
       version_number: version["number"],
       created_at: parse_time(get_in(content, ["history", "createdDate"]) || version["when"]),
       updated_at: parse_time(version["when"]),
-      url: public_url(content["_links"]["webui"])
+      url: WebAddress.url(content["_links"]["webui"], base)
     }
   end
 
@@ -900,7 +906,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     with {:ok, id} <- database_id(url) do
       # REST v2 sits beside the v1 root this module otherwise speaks to, so the
       # address is built whole and handed to `build_url` as an absolute URL.
-      request_json(origin() <> "/wiki/api/v2/databases/" <> id, %{})
+      request_json(WebAddress.origin(base_url()) <> "/wiki/api/v2/databases/" <> id, %{})
     end
   end
 
@@ -1001,7 +1007,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   # many pages as it takes. A column list is short; the cursor is still followed
   # because a still missing a column is worse than one more request.
   defp database_fields(id) do
-    fields(origin() <> "/wiki/api/v2/databases/" <> id <> "/fields", [])
+    fields(WebAddress.origin(base_url()) <> "/wiki/api/v2/databases/" <> id <> "/fields", [])
   end
 
   # Cursor paging for the column list: `_links.next` is the API's own path, and
@@ -1018,7 +1024,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   end
 
   defp database_entries(id) do
-    path = origin() <> "/wiki/api/v2/databases/" <> id <> "/entries"
+    path = WebAddress.origin(base_url()) <> "/wiki/api/v2/databases/" <> id <> "/entries"
 
     with {:ok, body} <- request_json(path, %{"limit" => @database_rows + 1}) do
       {:ok, %{rows: body["results"] || [], more: get_in(body, ["meta", "hasMore"]) == true}}
@@ -1028,7 +1034,9 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   # A `next` link is the API's own path; the v2 resources sit outside the REST
   # root this module otherwise speaks to, so it is made absolute here.
   defp next_url(next) when is_binary(next) do
-    if String.starts_with?(next, ["http://", "https://"]), do: next, else: origin() <> next
+    if String.starts_with?(next, ["http://", "https://"]),
+      do: next,
+      else: WebAddress.origin(base_url()) <> next
   end
 
   # ── Whiteboards ──────────────────────────────────────────────────────────
@@ -1156,7 +1164,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     }
     """
 
-    with {:ok, url} <- SafeURL.resolve(origin() <> "/gateway/api/graphql", config()[:base_url]) do
+    with {:ok, url} <-
+           SafeURL.resolve(WebAddress.origin(base_url()) <> "/gateway/api/graphql", base_url()) do
       request_json(:post, url, json: %{"query" => query, "variables" => %{"ari" => ari}})
     end
   end
@@ -1599,47 +1608,13 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     end
   end
 
-  defp public_url(nil), do: nil
-
-  # Confluence's `_links.webui` are paths below the wiki root (`/spaces/ENG`),
-  # while Cloud serves that wiki under `/wiki`. A path that already carries the
-  # context path is left alone so it is never prefixed twice.
-  defp public_url(path) when is_binary(path) do
-    cond do
-      String.starts_with?(path, ["http://", "https://"]) -> path
-      origin() == "" -> path
-      String.starts_with?(path, context_path()) -> origin() <> path
-      true -> web_base() <> path
-    end
-  end
-
-  defp web_base, do: origin() <> context_path()
-
-  defp origin do
-    config()[:base_url]
-    |> to_string()
-    |> String.trim_trailing("/")
-    |> String.replace_suffix("/rest/api", "")
-    |> String.replace_suffix("/wiki", "")
-  end
-
-  defp context_path do
-    base =
-      config()[:base_url]
-      |> to_string()
-      |> String.trim_trailing("/")
-      |> String.replace_suffix("/rest/api", "")
-
-    cond do
-      String.ends_with?(base, "/wiki") -> "/wiki"
-      String.contains?(base, ".atlassian.net") -> "/wiki"
-      true -> ""
-    end
-  end
-
   defp format_cql_time(%DateTime{} = time) do
     time |> DateTime.truncate(:second) |> Calendar.strftime("%Y-%m-%d %H:%M")
   end
+
+  # The site this client reads, as an address. One accessor, so a parse never
+  # reaches for another module's configuration — see `WebAddress`.
+  defp base_url, do: config()[:base_url]
 
   defp config, do: Application.get_env(:confluence_phx_mirror, __MODULE__, [])
 end

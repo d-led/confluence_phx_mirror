@@ -3,13 +3,29 @@ defmodule ConfluencePhxMirror.Confluence.HttpSourceTest do
 
   alias ConfluencePhxMirror.Confluence.HttpSource
 
+  # The address builder's doctests are the published rules (`/wiki` for Cloud,
+  # none for an install at its own address), so they run with it imported.
+  import ConfluencePhxMirror.Confluence.WebAddress
+  doctest ConfluencePhxMirror.Confluence.WebAddress
+
+  @site "https://acme.atlassian.net"
+
   describe "parsing a page" do
     test "a live doc keeps the kind Confluence gives it" do
-      assert HttpSource.parse_page(content(%{"subtype" => "live"}), "ENG").subtype == "live"
+      assert HttpSource.parse_page(content(%{"subtype" => "live"}), "ENG", @site).subtype ==
+               "live"
     end
 
     test "an ordinary page has no kind" do
-      assert HttpSource.parse_page(content(%{}), "ENG").subtype == nil
+      assert HttpSource.parse_page(content(%{}), "ENG", @site).subtype == nil
+    end
+
+    # The address is built from the site the *caller* read from: the client that
+    # fetched the record passes its own, so a shared parser cannot build one
+    # client's records against the other client's configuration.
+    test "the address is the site it was parsed for" do
+      assert HttpSource.parse_page(content(%{}), "ENG", "http://localhost:8090").url ==
+               "http://localhost:8090/spaces/ENG/pages/458759"
     end
 
     defp content(overrides) do
@@ -174,7 +190,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSourceTest do
         "_links" => %{}
       }
 
-      comment = HttpSource.parse_comment(content, 4_456_832)
+      comment = HttpSource.parse_comment(content, 4_456_832, @site)
 
       assert comment.version_number == 2
       assert comment.author_account_id == "acc-1"

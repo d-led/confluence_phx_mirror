@@ -23,7 +23,6 @@ defmodule Mix.Tasks.Mirror.Links do
 
   import Ecto.Query
 
-  alias ConfluencePhxMirror.Confluence.HttpSource
   alias ConfluencePhxMirror.{Mirror, Repo}
   alias ConfluencePhxMirror.Sync.Renderer
 
@@ -217,10 +216,13 @@ defmodule Mix.Tasks.Mirror.Links do
 
   defp total_pages, do: Repo.one(from p in Mirror.Page, select: count(p.id))
 
+  # The mirror's own host, asked of the site this instance is configured for —
+  # not of one client's configuration: a Data Center mirror reads through the
+  # other one, and asking the Cloud client left every anchor off-site.
   defp site_host do
-    case Application.get_env(:confluence_phx_mirror, HttpSource, [])[:base_url] do
+    case ConfluencePhxMirror.Sites.url() do
       nil -> ""
-      base -> base |> URI.parse() |> Map.get(:host) |> to_string()
+      url -> url |> URI.parse() |> Map.get(:host) |> to_string()
     end
   end
 end

@@ -363,6 +363,33 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert page.space_key == "ds"
     end
 
+    # The defect this pins: the parser is shared with the Cloud client, and it
+    # used to build a record's address from *its own* module's base URL. A Data
+    # Center mirror of `localhost:8090`, in a process whose environment still
+    # named a Cloud site, stored `https://dled.atlassian.net/wiki/spaces/ds/…`
+    # for every page — "View original" sent the reader to a site nobody was
+    # mirroring, however many times the page was re-read.
+    test "a page's address is the install that answered, not the other client's" do
+      TestConfig.put(ConfluencePhxMirror.Confluence.HttpSource,
+        base_url: "https://somewhere-else.atlassian.net"
+      )
+
+      stub(fn conn ->
+        Req.Test.json(conn, %{
+          "id" => "1002",
+          "type" => "page",
+          "title" => "Overview",
+          "space" => %{"key" => "ds"},
+          "body" => %{"storage" => %{"value" => "<p>hi</p>"}},
+          "_links" => %{"webui" => "/spaces/ds/pages/1002/Overview"}
+        })
+      end)
+
+      assert {:ok, page} = DcHttpSource.page(1002, [])
+
+      assert page.url == "http://dc.example.test/spaces/ds/pages/1002/Overview"
+    end
+
     test "a count comes from the search total" do
       stub(fn conn ->
         assert conn.request_path == "/rest/api/content/search"

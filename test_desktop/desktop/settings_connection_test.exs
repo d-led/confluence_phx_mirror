@@ -133,4 +133,27 @@ defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
     assert config(DcHttpSource)[:base_url] == @dc
     refute Keyword.has_key?(config(DcHttpSource), :api_token)
   end
+
+  # One workspace mirrors one site, so exactly one client is given an address.
+  # The other one used to keep whatever the operator's shell had seeded there,
+  # and the shared parser read *that* module's base URL: a Data Center mirror of
+  # `localhost:8090` stored `https://dled.atlassian.net/wiki/spaces/…` for every
+  # page, however often it was re-read. Both halves are pinned here and in
+  # `DcHttpSourceTest` — the parser takes its site from the caller.
+  test "a workspace configures one site, and the other edition keeps none" do
+    Application.put_env(:confluence_phx_mirror, HttpSource,
+      base_url: "https://from-the-shell.atlassian.net",
+      page_size: 25
+    )
+
+    record(@dc, "data_center")
+    :ok = Credentials.put(Settings.account(@dc), @token)
+
+    Settings.apply_credentials()
+
+    assert config(DcHttpSource)[:base_url] == @dc
+    refute Keyword.has_key?(config(HttpSource), :base_url)
+    # What is not a connection stays: the address is the workspace's to state.
+    assert config(HttpSource)[:page_size] == 25
+  end
 end

@@ -429,6 +429,30 @@ defmodule ConfluencePhxMirror.SyncTest do
 
       assert Repo.get_by!(Page, confluence_id: 1002).external_url == page.external_url
     end
+
+    # A space's row is written once, when the site is first listed, so the same
+    # move left it pointing at the address the site used to answer at.
+    test "a space's address follows the site too, and its freshness does not" do
+      demo_snapshot!()
+      {:ok, _first} = Sync.run(:snapshot)
+
+      space = Repo.get_by!(Space, key: "ENG")
+      refute space.external_url =~ ElsewhereSource.origin()
+
+      assert {:ok, _run} = Sync.run(:snapshot, source: ElsewhereSource)
+
+      moved = Repo.get_by!(Space, key: "ENG")
+
+      assert moved.external_url ==
+               String.replace_prefix(
+                 space.external_url,
+                 "https://demo.atlassian.net",
+                 ElsewhereSource.origin()
+               )
+
+      # Only the address: a space's freshness is when its pages were listed.
+      assert moved.synced_at == space.synced_at
+    end
   end
 
   describe "spaces the mirror has not read" do

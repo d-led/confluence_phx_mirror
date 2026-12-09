@@ -1039,7 +1039,24 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     written = Enum.reject(pairs, fn {_key, value} -> blank(value) == nil end)
 
     Application.put_env(@app, module, Keyword.merge(kept, written))
+
+    # The edition this workspace does not use keeps no connection at all. It
+    # used to keep whatever the process environment had seeded — and the shared
+    # parser read *that* module's base URL, so a Data Center mirror of
+    # `localhost:8090` stored `https://dled.atlassian.net/wiki/spaces/…` for every
+    # page: `HttpSource`'s address, left over from the operator's shell. The
+    # parser takes its site from the client that fetched the record now
+    # (`Confluence.WebAddress`); this is the other half, so no code can read a
+    # site this workspace is not.
+    Application.put_env(
+      @app,
+      other_edition(module),
+      Keyword.drop(Application.get_env(@app, other_edition(module), []), @connection_keys)
+    )
   end
+
+  defp other_edition(DcHttpSource), do: HttpSource
+  defp other_edition(_cloud), do: DcHttpSource
 
   @doc """
   Forgets any token `config/runtime.exs` seeded from the environment.

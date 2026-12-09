@@ -173,6 +173,31 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   @doc """
+  The address of a space that is already a row, written again when the site
+  names a different one.
+
+  A space's row is made once, when the site is first listed, and a run only
+  writes the spaces it has never seen. So a workspace re-pointed at another
+  address of the same wiki kept saying where its spaces used to live — the same
+  staleness `Sync.readdress/3` fixes for pages, and the same reason: an address
+  belongs to the install that answered, not to the content.
+
+  One column, and only when it differs: a space's freshness is when its pages
+  were listed, which this does not touch.
+  """
+  @spec refresh_space_address(Space.t(), String.t() | nil) :: :ok
+  def refresh_space_address(%Space{external_url: same}, url)
+      when url in [nil, ""] or url == same,
+      do: :ok
+
+  def refresh_space_address(%Space{id: id}, url) when is_binary(url) do
+    from(s in Space, where: s.id == ^id)
+    |> Repo.update_all(set: [external_url: url])
+
+    :ok
+  end
+
+  @doc """
   Spaces with their page counts, for the home page and admin dashboard.
 
   Counting every space's pages is a pass over the pages table, so the answer is

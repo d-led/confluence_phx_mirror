@@ -41,7 +41,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   @behaviour ConfluencePhxMirror.Confluence.Source
 
-  alias ConfluencePhxMirror.Confluence.{HttpSource, RateLimiter, SafeURL, Traffic}
+  alias ConfluencePhxMirror.Confluence.{HttpSource, RateLimiter, SafeURL, Traffic, WebAddress}
   alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync.Log
   alias ConfluencePhxMirror.Sync.SpaceScope
@@ -67,7 +67,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   def kind, do: :live
 
   @impl true
-  def web_url, do: (config()[:base_url] || "") |> String.trim_trailing("/")
+  def web_url, do: WebAddress.web_url(base_url())
 
   @impl true
   def spaces(_opts) do
@@ -76,7 +76,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
              "limit" => page_limit(),
              "expand" => "description.plain,homepage,icon,metadata.labels"
            }) do
-      {:ok, Enum.map(results, &HttpSource.parse_space/1)}
+      {:ok, Enum.map(results, &HttpSource.parse_space(&1, base_url()))}
     end
   end
 
@@ -85,7 +85,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   def pages(space_key, opts) do
     with {:ok, pages} <- paginate_json("/content", content_params(space_key, "page", opts)),
          {:ok, posts} <- paginate_json("/content", content_params(space_key, "blogpost", opts)) do
-      {:ok, Enum.map(pages ++ posts, &HttpSource.parse_page(&1, space_key))}
+      {:ok, Enum.map(pages ++ posts, &HttpSource.parse_page(&1, space_key, base_url()))}
     end
   end
 
@@ -145,7 +145,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
     path = "/content/#{confluence_id}"
 
     with {:ok, body} <- request_json(path, %{"expand" => page_expand(anonymous_body?: true)}) do
-      {:ok, HttpSource.parse_page(body, space_key_of(body))}
+      {:ok, HttpSource.parse_page(body, space_key_of(body), base_url())}
     end
   end
 
@@ -154,7 +154,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
     path = "/content/#{confluence_id}/child/comment"
 
     with {:ok, results} <- paginate_json(path, %{"limit" => 100, "expand" => @comment_expand}),
-         comments = Enum.map(results, &HttpSource.parse_comment(&1, confluence_id)),
+         comments = Enum.map(results, &HttpSource.parse_comment(&1, confluence_id, base_url())),
          {:ok, files} <- comment_attachments(comments, confluence_id) do
       {:ok, Enum.map(comments, &Map.put(&1, :attachments, Map.get(files, &1.id, [])))}
     end
@@ -377,7 +377,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
       pages =
         results
-        |> Enum.map(&HttpSource.parse_page(&1, space_key_of(&1)))
+        |> Enum.map(&HttpSource.parse_page(&1, space_key_of(&1), base_url()))
         |> Enum.filter(&SpaceScope.import?(allowed, &1.space_key))
 
       {:ok, pages}
@@ -773,6 +773,10 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   defp format_cql_time(%DateTime{} = time) do
     time |> DateTime.truncate(:second) |> Calendar.strftime("%Y-%m-%d %H:%M")
   end
+
+  # The install this client reads, as an address — the one its own parse calls
+  # hand to the shared parser, so a record's address is the install's.
+  defp base_url, do: config()[:base_url]
 
   defp config, do: Application.get_env(:confluence_phx_mirror, __MODULE__, [])
 end
