@@ -12,17 +12,26 @@ defmodule ConfluencePhxMirror.Desktop.SpacesTest do
   use ExUnit.Case, async: false
 
   alias ConfluencePhxMirror.Confluence.Source
+  alias ConfluencePhxMirror.Desktop.Settings
   alias ConfluencePhxMirror.Desktop.Spaces
 
-  # The cache asks `Source.source/0` whether the list it holds is an answer to
-  # the question in force, so every case here speaks as the source that is
-  # configured rather than inventing one. `asked` is what `start_refresh/1`
-  # records beside the monitor: the source the fetch went to.
+  # What a listing is about: the source, and the site it answered for. The cache
+  # asks this of the tool whether the list it holds is an answer to the question
+  # in force, so every case here speaks as the configured place rather than
+  # inventing one.
+  defp here, do: {Source.source(), Settings.site()}
+
+  # The same source, answering about a site this workspace is not pointed at —
+  # which is what every Cloud mirror has in common with another.
+  defp elsewhere, do: {Source.source(), "https://the-site-before.example"}
+
+  # `asked` is what `start_refresh/1` records beside the monitor: the place the
+  # fetch went to.
   defp fetching(spaces) do
     ref = make_ref()
 
     :sys.replace_state(spaces, fn state ->
-      %{state | task: ref, refreshing?: true, asked: Source.source()}
+      %{state | task: ref, refreshing?: true, asked: here()}
     end)
 
     ref
@@ -32,7 +41,7 @@ defmodule ConfluencePhxMirror.Desktop.SpacesTest do
     {:ok, spaces} = start_supervised(Spaces)
     ref = fetching(spaces)
 
-    send(spaces, {:loaded, Source.source(), {:error, :host_not_allowed}})
+    send(spaces, {:loaded, here(), {:error, :host_not_allowed}})
     send(spaces, {:DOWN, ref, :process, self(), :noproc})
 
     assert Spaces.list() == {:error, :host_not_allowed}
@@ -42,7 +51,7 @@ defmodule ConfluencePhxMirror.Desktop.SpacesTest do
     {:ok, spaces} = start_supervised(Spaces)
     ref = fetching(spaces)
 
-    send(spaces, {:loaded, Source.source(), {:ok, [%{key: "DOCS", name: "Docs"}]}})
+    send(spaces, {:loaded, here(), {:ok, [%{key: "DOCS", name: "Docs"}]}})
     send(spaces, {:DOWN, ref, :process, self(), :noproc})
 
     assert {:ok, [%{key: "DOCS"}]} = Spaces.list()
@@ -55,5 +64,22 @@ defmodule ConfluencePhxMirror.Desktop.SpacesTest do
     send(spaces, {:DOWN, ref, :process, self(), :timeout})
 
     assert Spaces.list() == {:error, :timeout}
+  end
+
+  test "another site's list is not an answer about this one" do
+    {:ok, spaces} = start_supervised(Spaces)
+
+    send(spaces, {:loaded, elsewhere(), {:ok, [%{key: "OLD"}]}})
+
+    assert Spaces.list() == :loading
+    assert %{loaded?: false, count: 0} = Spaces.state()
+  end
+
+  test "a personal space somebody had elsewhere is not somebody's here" do
+    {:ok, spaces} = start_supervised(Spaces)
+
+    send(spaces, {:loaded, elsewhere(), {:ok, [%{key: "~OLD"}]}})
+
+    refute Spaces.personal?("~OLD")
   end
 end

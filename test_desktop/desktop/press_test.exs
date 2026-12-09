@@ -112,11 +112,13 @@ defmodule ConfluencePhxMirror.Desktop.PressTest do
     spaces
   end
 
-  # What the site answered, as the cache holds it. A Data Center install keeps
-  # the case a space was created with — `ds` — and its routes are case-sensitive,
-  # so the tool cannot upper-case it away.
+  # What the site answered, as the cache holds it — about the place this
+  # workspace is configured for. A Data Center install keeps the case a space was
+  # created with — `ds` — and its routes are case-sensitive, so the tool cannot
+  # upper-case it away.
   defp site_lists(spaces) do
-    send(ConfluencePhxMirror.Desktop.Spaces, {:loaded, Source.source(), {:ok, spaces}})
+    place = {Source.source(), ConfluencePhxMirror.Desktop.Settings.site()}
+    send(ConfluencePhxMirror.Desktop.Spaces, {:loaded, place, {:ok, spaces}})
     _ = :sys.get_state(ConfluencePhxMirror.Desktop.Spaces)
   end
 

@@ -63,15 +63,15 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
       workspace: conn.params["workspace"]
     }
 
-    # A first run has nothing to read, so it continues to the one thing left to
-    # do: choosing spaces. Landing it on the mirror showed an empty catalogue
-    # under the demo's name — the machine had not mirrored anything yet.
-    first_run = Settings.first_run?()
-
+    # A saved connection is a connection to a site whose spaces nobody has
+    # chosen yet, so the next thing to do is the one that uses it: choosing
+    # spaces. Landing on the mirror showed a catalogue the save had not touched,
+    # under a site the person had not picked anything from — first run and the
+    # fifth both.
     case Settings.configure(attrs) do
       :ok ->
         conn
-        |> put_resp_header("location", if(first_run, do: "/__tool/spaces", else: "/"))
+        |> put_resp_header("location", "/__tool/spaces")
         |> send_resp(303, "")
 
       {:error, reason} ->
@@ -84,6 +84,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
             site: attrs.site,
             edition: attrs.edition,
             auth_mode: attrs.auth_mode,
+            issuer: attrs.issuer,
             token_url: attrs.token_url,
             client_id: attrs.client_id,
             scope: attrs.scope,

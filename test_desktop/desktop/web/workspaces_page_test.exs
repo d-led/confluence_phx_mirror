@@ -133,4 +133,22 @@ defmodule ConfluencePhxMirror.Desktop.Web.WorkspacesPageTest do
     |> conn("/__tool/switch", "workspace=#{URI.encode_www_form(slug)}")
     |> Plug.Conn.put_req_header("content-type", "application/x-www-form-urlencoded")
   end
+
+  # Saving the connection is about a site whose spaces nobody has chosen yet, so
+  # the screen after it is the chooser. A workspace already connected used to
+  # land on the mirror instead — a catalogue this save had not touched.
+  test "saving the connection opens the spaces to choose, not the mirror" do
+    record(@one)
+
+    params = [site: @one, edition: "cloud", auth_mode: "token", secret: "a-token"]
+
+    conn =
+      "POST"
+      |> conn("/__tool/setup", URI.encode_query(params))
+      |> Plug.Conn.put_req_header("content-type", "application/x-www-form-urlencoded")
+      |> Tool.call([])
+
+    assert conn.status == 303
+    assert Plug.Conn.get_resp_header(conn, "location") == ["/__tool/spaces"]
+  end
 end
