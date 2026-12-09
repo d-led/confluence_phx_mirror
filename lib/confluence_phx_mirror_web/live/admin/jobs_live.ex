@@ -60,6 +60,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
      |> assign(
        page_title: "Jobs",
        state: "all",
+       open_menu: nil,
        page: 1,
        state_options: state_options(),
        now: DateTime.utc_now()
@@ -78,8 +79,20 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
   end
 
   @impl true
-  def handle_event("filter", %{"state" => state}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/admin/jobs?#{[state: state, page: 1]}")}
+  def handle_event("filter", %{"value" => state}, socket) do
+    {:noreply,
+     socket
+     |> assign(:open_menu, nil)
+     |> push_patch(to: ~p"/admin/jobs?#{[state: state, page: 1]}")}
+  end
+
+  def handle_event("toggle_menu", %{"menu" => menu}, socket) do
+    open = if socket.assigns.open_menu == menu, do: nil, else: menu
+    {:noreply, assign(socket, :open_menu, open)}
+  end
+
+  def handle_event("close_menu", _params, socket) do
+    {:noreply, assign(socket, :open_menu, nil)}
   end
 
   def handle_event("cancel", %{"id" => id}, socket) do
@@ -219,22 +232,13 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
       />
 
       <div class="mt-4 flex flex-wrap items-center gap-3">
-        <form id="jobs-filter" phx-change="filter">
-          <select
-            id="jobs-state"
-            name="state"
-            class="select select-sm rounded-lg border-base-300"
-            aria-label="State"
-          >
-            <option
-              :for={{value, label} <- @state_options}
-              value={value}
-              selected={value == @state}
-            >
-              {label}
-            </option>
-          </select>
-        </form>
+        <.select_menu
+          id="jobs-state"
+          value={@state}
+          options={@state_options}
+          event="filter"
+          open?={@open_menu == "jobs-state"}
+        />
 
         <p id="jobs-open" class="text-[11px] text-base-content/70">
           {open_sentence(@unfinished)}

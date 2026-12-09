@@ -179,13 +179,15 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/admin/jobs")
 
-    view |> element("#jobs-filter") |> render_change(%{"state" => "completed"})
+    view |> element("#jobs-state > button") |> render_click()
+    view |> element("button[phx-click='filter'][phx-value-value='completed']") |> render_click()
 
     assert has_element?(view, "#jobs")
     refute has_element?(view, "#stop-job-#{running.id}")
     refute has_element?(view, "#stop-job-#{finished.id}")
 
-    view |> element("#jobs-filter") |> render_change(%{"state" => "executing"})
+    view |> element("#jobs-state > button") |> render_click()
+    view |> element("button[phx-click='filter'][phx-value-value='executing']") |> render_click()
 
     assert has_element?(view, "#stop-job-#{running.id}")
   end

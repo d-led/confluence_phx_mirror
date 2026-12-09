@@ -58,6 +58,23 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLiveTest do
     refute has_element?(view, "#audit-clear")
   end
 
+  # The action and the actor are menus this tool draws; the address still holds
+  # all three filters, so a pick keeps the words the operator typed.
+  test "picking an action keeps the words and the actor", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/audit?q=role&actor=user")
+
+    view |> element("#audit-action > button") |> render_click()
+    assert has_element?(view, "#audit-action-menu[role='listbox']")
+
+    view
+    |> element("button[phx-click='set_action'][phx-value-value='user.role_changed']")
+    |> render_click()
+
+    assert_patch(view, ~p"/admin/audit?action=user.role_changed&actor=user&q=role")
+    refute has_element?(view, "#audit-action-menu")
+    assert has_element?(view, "#audit-action > button", "user.role_changed")
+  end
+
   test "an event whose facts are nested still reads as a line", %{conn: conn} do
     # A queued job carries its arguments as a map and a settings change carries
     # a diff, because the row keeps them whole for the JSON API. The log says

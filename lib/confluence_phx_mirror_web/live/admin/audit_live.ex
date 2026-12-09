@@ -12,6 +12,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLive do
   use ConfluencePhxMirrorWeb, :live_view
 
   import ConfluencePhxMirrorWeb.AdminComponents
+  import ConfluencePhxMirrorWeb.UIComponents
 
   alias ConfluencePhxMirror.Audit
   alias ConfluencePhxMirrorWeb.Time
@@ -28,6 +29,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLive do
        query: "",
        action: "",
        actor_type: "",
+       open_menu: nil,
        actions: Audit.actions(),
        actor_types: @actor_types,
        page_size: @page_size,
@@ -49,13 +51,22 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLive do
   end
 
   @impl true
-  def handle_event("filter", params, socket) do
-    query = String.trim(params["q"] || "")
+  def handle_event("filter", %{"q" => query}, socket),
+    do: patch_filters(socket, query: String.trim(query || ""))
 
-    {:noreply,
-     push_patch(socket,
-       to: ~p"/admin/audit?#{%{q: query, action: params["action"], actor: params["actor"]}}"
-     )}
+  def handle_event("set_action", %{"value" => action}, socket),
+    do: patch_filters(socket, action: action)
+
+  def handle_event("set_actor", %{"value" => actor}, socket),
+    do: patch_filters(socket, actor: actor)
+
+  def handle_event("toggle_menu", %{"menu" => menu}, socket) do
+    open = if socket.assigns.open_menu == menu, do: nil, else: menu
+    {:noreply, assign(socket, :open_menu, open)}
+  end
+
+  def handle_event("close_menu", _params, socket) do
+    {:noreply, assign(socket, :open_menu, nil)}
   end
 
   def handle_event("load_more", _params, socket) do
@@ -65,6 +76,20 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLive do
      socket
      |> assign(:offset, offset)
      |> assign(:events, socket.assigns.events ++ search(socket, offset))}
+  end
+
+  # Every filter is one address — the words, the action and the actor — so a
+  # change to any of the three is a patch that keeps the other two.
+  defp patch_filters(socket, changes) do
+    %{query: query, action: action, actor_type: actor} = socket.assigns
+    next = Enum.into(changes, %{query: query, action: action, actor: actor})
+
+    {:noreply,
+     socket
+     |> assign(:open_menu, nil)
+     |> push_patch(
+       to: ~p"/admin/audit?#{%{q: next.query, action: next.action, actor: next.actor}}"
+     )}
   end
 
   @impl true
@@ -144,27 +169,23 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLive do
           />
         </label>
 
-        <select
-          name="action"
-          class="select select-sm w-auto max-w-44 shrink-0 rounded-lg"
-          aria-label="Action"
-        >
-          <option value="">Any action</option>
-          <option :for={action <- @actions} value={action} selected={action == @action}>
-            {action}
-          </option>
-        </select>
+        <.select_menu
+          id="audit-action"
+          class="shrink-0"
+          value={@action}
+          options={[{"", "Any action"} | Enum.map(@actions, &{&1, &1})]}
+          event="set_action"
+          open?={@open_menu == "audit-action"}
+        />
 
-        <select
-          name="actor"
-          class="select select-sm w-auto max-w-32 shrink-0 rounded-lg"
-          aria-label="Actor"
-        >
-          <option value="">Any actor</option>
-          <option :for={type <- @actor_types} value={type} selected={type == @actor_type}>
-            {type}
-          </option>
-        </select>
+        <.select_menu
+          id="audit-actor"
+          class="shrink-0"
+          value={@actor_type}
+          options={[{"", "Any actor"} | Enum.map(@actor_types, &{&1, &1})]}
+          event="set_actor"
+          open?={@open_menu == "audit-actor"}
+        />
 
         <.link
           :if={filtered?(@query, @action, @actor_type)}
