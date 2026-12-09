@@ -101,6 +101,70 @@ defmodule ConfluencePhxMirror.Sync.RendererTest do
       assert [%{kind: "external", target_confluence_id: 999}] = result.links
     end
 
+    # Blog posts are pages here, and Confluence spells them three ways: the
+    # `/blog/<id>` path, the short `/x/<id>` link "copy link" gives, and the
+    # legacy `viewblogpost` action. Each is the same id, so each resolves when
+    # the mirror holds it — and never otherwise.
+    test "rewrites a blog post link by any of its spellings" do
+      context =
+        context(%{
+          pages:
+            Map.put(context().pages, 300, %{
+              space_key: "ENG",
+              confluence_id: 300,
+              slug: "Release+notes"
+            })
+        })
+
+      for href <- [
+            "/wiki/spaces/ENG/blog/300/2026/03/01/Release+notes",
+            "https://dled.atlassian.net/wiki/x/300",
+            "https://dled.atlassian.net/pages/viewblogpost.action?pageId=300",
+            "/x/300"
+          ] do
+        assert Renderer.render(~s(<a href="#{href}">Release notes</a>), context).html =~
+                 ~s(href="/spaces/ENG/pages/300/Release+notes"),
+               href
+      end
+    end
+
+    test "a blog post the mirror does not hold stays the site's" do
+      assert Renderer.render(~s(<a href="/x/301">Gone</a>), context()).html =~
+               ~s(href="https://dled.atlassian.net/pages/viewpage.action?pageId=301")
+    end
+
+    # `/display/KEY/Title` and `?spaceKey=KEY&title=Title` name a page but not
+    # its id, so only the mirror's own titles can answer them — and a title it
+    # does not hold keeps the site's link rather than a guess.
+    test "a link by title is rewritten only for a page the mirror holds" do
+      lookup = fn
+        "ENG", "Getting Started" ->
+          {:ok,
+           %{space_key: "ENG", confluence_id: 101, slug: "Getting+Started", space: %{key: "ENG"}}}
+
+        _space, _title ->
+          {:error, :not_found}
+      end
+
+      titled =
+        context(%{title_lookup: lookup})
+
+      assert Renderer.render(~s(<a href="/display/ENG/Getting+Started">Start</a>), titled).html =~
+               ~s(href="/spaces/ENG/pages/101/Getting+Started")
+
+      unknown =
+        Renderer.render(~s(<a href="/display/ENG/No+Such+Page">Nope</a>), titled).html
+
+      assert unknown =~ "https://dled.atlassian.net"
+    end
+
+    test "another site's page id is not this mirror's page" do
+      html = ~s(<a href="https://elsewhere.example/pages/101/Architecture+Overview">Away</a>)
+
+      assert Renderer.render(html, context()).html =~
+               ~s(href="https://elsewhere.example/pages/101/Architecture+Overview")
+    end
+
     test "keeps in-page anchors untouched" do
       assert Renderer.render(~s(<a href="#details">Details</a>), context()).html =~
                ~s(href="#details")

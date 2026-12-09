@@ -181,7 +181,10 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
           optional(:attachment_title_lookup) => (String.t(), String.t(), String.t() ->
                                                    attachment_ref() | nil),
           optional(:space_lookup) => (String.t() -> ConfluencePhxMirror.Mirror.Space.t() | nil),
-          optional(:person_lookup) => (String.t() -> map() | nil)
+          optional(:person_lookup) => (String.t() -> map() | nil),
+          optional(:title_lookup) => (String.t(), String.t() ->
+                                        {:ok, ConfluencePhxMirror.Mirror.Page.t()}
+                                        | {:error, term()})
         }
 
   @type link :: %{
@@ -1266,11 +1269,14 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
       unsafe_scheme?(href) ->
         {:external, "#"}
 
-      page_id = page_id_from_path(href) ->
+      page_id = same_site_page_id(href, context) ->
         page_link(page_id, fragment(href), context)
 
       screen = site_screen(href, context) ->
         screen
+
+      title = titled_page(href) ->
+        titled_link(title, href, context)
 
       account_id = person_account(href) ->
         person_link(account_id, href, context)
@@ -1517,9 +1523,30 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   end
 
   @doc false
+  # An absolute link takes its id from a path, and a path alone cannot say whose
+  # page it is: `https://elsewhere.example/pages/123` is not this mirror's page
+  # 123, and rewriting it by shape would send a reader to a page the link never
+  # named. Only an id-addressed link needs the check — the site's other spellings
+  # are resolved by what the mirror holds, never by shape alone.
+  defp same_site_page_id(href, context) do
+    if absolute_url?(href) and not same_origin?(href, context.base_url),
+      do: nil,
+      else: page_id_from_path(href)
+  end
+
+  # Every id-addressed spelling Confluence writes for a page or a blog post:
+  #
+  #   * `/spaces/KEY/pages/<id>/<Title>` and `/spaces/KEY/blog/<id>/2026/03/01/<Title>`
+  #   * `/pages/viewpage.action?pageId=<id>` and `/pages/viewblogpost.action?pageId=<id>`
+  #   * `/x/<id>` and `/wiki/x/<id>`, the short link "copy link" gives
+  #
+  # A blog post is a page here with `type: "blogpost"`, so both land on the same
+  # route and the same lookup.
   def page_id_from_path(href) do
     patterns = [
       ~r{/pages/(\d+)(?:/|\?|$|#)},
+      ~r{/blog/(\d+)(?:/|\?|$|#)},
+      ~r{/x/(\d+)(?:/|\?|$|#)},
       ~r{[?&]pageId=(\d+)}
     ]
 
@@ -1530,6 +1557,55 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
       end
     end)
   end
+
+  # `display/KEY/Title` is how Data Center writes a page it cannot name by id,
+  # and `viewpage.action?spaceKey=KEY&title=Title` is how it asks for one by
+  # name. Neither says which page it is: only the mirror can answer, by title,
+  # and a title it does not hold keeps the site's link.
+  defp titled_page(href), do: displayed_title(href) || asked_title(href)
+
+  defp displayed_title(href) do
+    case Regex.run(~r{/(?:wiki/)?display/([^/?#]+)/([^?#]+)}, href) do
+      [_, space_key, title | _] ->
+        {URI.decode(space_key), URI.decode(String.replace(title, "+", " "))}
+
+      _no_title_in_path ->
+        nil
+    end
+  end
+
+  defp asked_title(href) do
+    case Regex.run(~r{viewpage\.action\?(?:[^#]*&)?spaceKey=([^&]+)[^#]*&title=([^&#]+)}, href) do
+      [_, space_key, title | _] ->
+        {URI.decode(space_key), URI.decode(String.replace(title, "+", " "))}
+
+      _not_a_title_form ->
+        nil
+    end
+  end
+
+  defp titled_link({space_key, title}, href, context) do
+    case titled_page_of(space_key, title, context) do
+      %{space_key: key, confluence_id: id, slug: slug} ->
+        {:internal, URLs.page_path(key, id, slug)}
+
+      _not_mirrored ->
+        {:external, absolutise(href, context)}
+    end
+  end
+
+  defp titled_page_of(space_key, title, context) do
+    case Map.get(context, :title_lookup) do
+      lookup when is_function(lookup, 2) -> ref_of(lookup.(space_key, title))
+      _no_lookup -> nil
+    end
+  end
+
+  defp ref_of({:ok, page}) when is_map(page) do
+    %{space_key: page.space.key, confluence_id: page.confluence_id, slug: page.slug}
+  end
+
+  defp ref_of(_not_found), do: nil
 
   # DC renders a reference to a file as
   # `/download/attachments/embedded-page/<space key>/<page title>/<file>`: the
@@ -1619,9 +1695,26 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
         %{
           href: url,
           kind: "external",
-          target_confluence_id: page_id_from_path(href),
+          target_confluence_id: waiting_for(href, context),
           label: label
         }
+    end
+  end
+
+  # What an unresolved link is waiting for, when the path says: a page by its id,
+  # or the owner of a file by the id in its download path. Keeping the id is what
+  # lets the mirror find this page again the moment that target is written,
+  # instead of scanning bodies on a guess.
+  defp waiting_for(href, context) do
+    case same_site_page_id(href, context) do
+      nil ->
+        case attachment_from_path(href) do
+          {owner_id, _filename} when is_integer(owner_id) -> owner_id
+          _no_owner -> nil
+        end
+
+      page_id ->
+        page_id
     end
   end
 

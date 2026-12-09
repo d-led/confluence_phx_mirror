@@ -35,13 +35,33 @@ defmodule ConfluencePhxMirror.Sync.RelinkTest do
     page_fixture(space, attrs)
   end
 
+  # The row a render leaves when it could not answer a link: the href it wrote,
+  # the target's id, and no `target_page_id` — the "waiting" mark.
+  defp waiting_on(page, target_id) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    Repo.insert_all(ConfluencePhxMirror.Mirror.Link, [
+      %{
+        source_page_id: page.id,
+        target_page_id: nil,
+        target_confluence_id: target_id,
+        href: @site <> "/pages/viewpage.action?pageId=#{target_id}",
+        kind: "external",
+        label: "a link",
+        inserted_at: now,
+        updated_at: now
+      }
+    ])
+  end
+
   defp body(href), do: ~s(<p><a href="#{href}">a link</a></p>)
 
   test "a link the mirror can now answer becomes a mirror link", %{space: space} do
     target = page(space, confluence_id: 999, title: "Hidden", slug: "Hidden")
     referrer = page(space, confluence_id: 101, title: "Home", body_export: body(site_link(999)))
+    waiting_on(referrer, 999)
 
-    assert Relink.run() == 1
+    assert Relink.run([999]) == 1
 
     repaired = Mirror.get_page!(referrer.confluence_id)
 
@@ -53,28 +73,30 @@ defmodule ConfluencePhxMirror.Sync.RelinkTest do
 
   test "a link to a page nobody mirrored stays exactly as it was", %{space: space} do
     referrer = page(space, confluence_id: 101, body_export: body(site_link(987_654)))
+    waiting_on(referrer, 987_654)
 
-    assert Relink.run() == 0
+    assert Relink.run([999]) == 0
     assert Mirror.get_page!(referrer.confluence_id).body_export == body(site_link(987_654))
   end
 
   test "a body whose links all resolve is not written again", %{space: space} do
-    target = page(space, confluence_id: 999, title: "Hidden", slug: "Hidden")
-    page(space, confluence_id: 101, body_export: body(site_link(999)))
+    referrer = page(space, confluence_id: 101, body_export: body(site_link(999)))
+    waiting_on(referrer, 999)
+    page(space, confluence_id: 999, title: "Hidden", slug: "Hidden")
 
-    assert Relink.run() == 1
-    assert Relink.run() == 0
-    assert Mirror.get_page!(target.confluence_id).body_export != ""
+    assert Relink.run([999]) == 1
+    assert Relink.run([999]) == 0
   end
 
   # The fragment is part of the link, not decoration: a table of contents is a
   # page full of links into one page, and dropping the fragment sends every entry
   # to the top of it.
   test "a place named in the link survives the rewrite", %{space: space} do
-    page(space, confluence_id: 999, title: "Hidden", slug: "Hidden")
     referrer = page(space, confluence_id: 101, body_export: body(site_link(999) <> "#Notes"))
+    waiting_on(referrer, 999)
+    page(space, confluence_id: 999, title: "Hidden", slug: "Hidden")
 
-    assert Relink.run() == 1
+    assert Relink.run([999]) == 1
 
     assert Mirror.get_page!(referrer.confluence_id).body_export =~
              ~s(href="/spaces/ENG/pages/999/Hidden#Notes")
@@ -87,7 +109,9 @@ defmodule ConfluencePhxMirror.Sync.RelinkTest do
     referrer =
       page(space, confluence_id: 101, body_export: body("/download/attachments/999/diagram.png"))
 
-    assert Relink.run() == 1
+    waiting_on(referrer, 999)
+
+    assert Relink.run([999]) == 1
 
     repaired = Mirror.get_page!(referrer.confluence_id)
     assert repaired.body_export =~ attachment.confluence_id

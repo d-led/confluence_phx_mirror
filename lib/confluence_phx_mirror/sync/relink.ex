@@ -17,24 +17,43 @@ defmodule ConfluencePhxMirror.Sync.Relink do
   already internal is rewritten to the same path, and a link to something nobody
   mirrored stays exactly as it was.
 
-  Bounded on purpose (`pages_with_links/1` takes the most recently changed
-  bodies): a repair that walked a 300k-page mirror every run would cost more than
-  the links are worth, and the next run — or the page's own next edit — asks
-  again.
+  This is the pass that makes it temporary, and it costs nothing to skip: the
+  mirror already records every link it failed to resolve (`links`, with the
+  target's Confluence id and a null `target_page_id`), so "who was waiting for
+  this page?" is an indexed question about the links that are actually waiting —
+  not a walk over the mirror. When a run writes page *N*, this asks who linked
+  *N* without an answer and offers those bodies the question again.
+
+  Nothing else about a body is touched: a link that is already internal is
+  rewritten to the same path, and a link to something nobody mirrored stays
+  exactly as it was — and stays in the table, so it is repaired whenever the
+  target finally turns up.
   """
 
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Sync.Renderer
 
   @doc """
-  Repairs the bodies that can now answer their links, and answers how many were
-  written again.
+  Repairs the bodies that linked any of these pages and could not answer, and
+  answers how many were written again.
+
+  `confluence_ids` is what the run just wrote: those are the only arrivals that
+  can turn a waiting link into an internal one.
   """
-  @spec run(pos_integer()) :: non_neg_integer()
-  def run(limit \\ 2_000) do
-    Mirror.pages_with_links(limit)
+  @spec run([integer()]) :: non_neg_integer()
+  def run(confluence_ids) do
+    confluence_ids
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> chunks()
+    |> Enum.flat_map(&Mirror.unresolved_referrers/1)
+    |> Enum.uniq_by(& &1.id)
     |> Enum.count(&repair/1)
   end
+
+  # Both databases limit how many parameters one statement may carry (Postgres
+  # 65535, SQLite 32766), and a sweep passes every page it wrote.
+  defp chunks(ids), do: Enum.chunk_every(ids, 500)
 
   defp repair(page) do
     case site_origin(page.external_url) do
@@ -46,7 +65,14 @@ defmodule ConfluencePhxMirror.Sync.Relink do
       base_url ->
         html = Renderer.relink_links(page.body_export, context(page, base_url))
 
-        html != page.body_export and match?(:ok, Mirror.relink_body_export(page, html))
+        repaired? =
+          html != page.body_export and match?(:ok, Mirror.relink_body_export(page, html))
+
+        # The body now says what it could not say before, and the mirror's own
+        # note of what this page was waiting for is answered with it.
+        if repaired?, do: Mirror.settle_links(page)
+
+        repaired?
     end
   end
 
@@ -58,6 +84,7 @@ defmodule ConfluencePhxMirror.Sync.Relink do
       attachments: %{},
       attachment_lookup: &Mirror.attachment_ref/2,
       attachment_title_lookup: &Mirror.attachment_ref_on_page/3,
+      title_lookup: &Mirror.find_page_by_title/2,
       page_lookup: &Mirror.page_ref/1
     }
   end

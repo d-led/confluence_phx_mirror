@@ -939,6 +939,8 @@ defmodule ConfluencePhxMirror.Sync do
       {_spaces, permission_errors} = sync_space_permissions(source, [space])
       {group_rows, referenced_errors} = refresh_groups(source, opts)
       refresh_dynamic_pages()
+      # This page may be the target somebody's body was waiting for.
+      relink_links([%{confluence_id: confluence_id}])
 
       {Map.merge(stats, %{
          "spaces" => 1,
@@ -1001,7 +1003,7 @@ defmodule ConfluencePhxMirror.Sync do
         record_phase(opts, "details")
         {stats, detail_errors} = sync_details(source, entries, index, opts)
         record_phase(opts, "links")
-        relink_links()
+        relink_links(entries)
 
         # Restrictions and permissions are in by now, so the groups the content
         # depends on can finally be asked about.
@@ -1055,7 +1057,7 @@ defmodule ConfluencePhxMirror.Sync do
       record_phase(opts, "details")
       {stats, detail_errors} = sync_details(source, entries, index, opts)
       record_phase(opts, "links")
-      relink_links()
+      relink_links(entries)
       record_phase(opts, "groups")
       {group_rows, group_errors} = refresh_groups(source, opts)
       record_phase(opts, "people")
@@ -1161,7 +1163,7 @@ defmodule ConfluencePhxMirror.Sync do
         record_phase(opts, "backlog")
         {caught_up, catch_up_errors} = catch_up_details(source, opts)
         record_phase(opts, "links")
-        relink_links()
+        relink_links(entries)
         record_phase(opts, "groups")
         {group_rows, group_errors} = refresh_groups(source, opts)
         record_phase(opts, "people")
@@ -2499,6 +2501,7 @@ defmodule ConfluencePhxMirror.Sync do
       attachments: attachment_map,
       attachment_lookup: &Mirror.attachment_ref/2,
       attachment_title_lookup: &Mirror.attachment_ref_on_page/3,
+      title_lookup: &Mirror.find_page_by_title/2,
       space_lookup: &Mirror.get_space_by_key/1,
       person_lookup: &Mirror.find_author/1,
       storage: dto.body.storage
@@ -2640,16 +2643,22 @@ defmodule ConfluencePhxMirror.Sync do
     end)
   end
 
-  # A page that links a file it does not own, or a page in a space read later,
-  # is rendered before its target is in the mirror, and the first pass leaves
-  # that link pointing at the source. Once the run has everything it is going to
-  # have, every body that still names something upstream is offered the question
-  # again — page links, space links and files alike. `Sync.Relink` holds the
-  # why; this is the run asking it.
-  defp relink_links do
-    Relink.run()
+  # A page that links a page, a blog post or a file it did not have yet is
+  # rendered before its target is in the mirror, and the first pass leaves that
+  # link pointing at the source. The mirror recorded each such link with the id
+  # it was waiting for, so the pages that need a second look are the ones that
+  # linked what this run just wrote — a lookup, not a scan, and no cap.
+  defp relink_links(entries) do
+    entries
+    |> Enum.map(&written_id/1)
+    |> Relink.run()
+
     :ok
   end
+
+  # A run hands its entries; the single-page path hands the id it wrote.
+  defp written_id(%{dto: %{id: id}}), do: id
+  defp written_id(%{confluence_id: id}), do: id
 
   defp notify(:unchanged, _page, _space), do: {0, []}
 

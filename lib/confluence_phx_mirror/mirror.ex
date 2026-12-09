@@ -3078,29 +3078,33 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   @doc """
-  Live pages whose body still names something upstream.
+  Pages that link one of `confluence_ids` and could not resolve it.
 
-  Two kinds of body are worth a second look: one that links a file
-  (`/download/attachments/…`) whose owner the mirror did not hold when the page
-  was rendered, and one that links a page it could not resolve — which the first
-  pass wrote as the site's own `viewpage.action` address. Both are working links
-  to the site, and both become internal ones once the target is mirrored.
+  The links table is the mirror's own record of every `href` in every body, with
+  the target's Confluence id beside it — set even when the target was not in the
+  mirror, which is exactly the row that means "this link is waiting for that
+  page". So the pages that need a second look are a lookup, not a scan of every
+  body: no window, no cap, and no work at all when nothing arrived.
 
-  The window is bounded and recent-first, because this is a second chance rather
-  than a promise: a body whose target nobody ever mirrored stays a link to the
-  site, which is what it was.
+  Answers pairs of `{page, target_id}` so a caller can tell which arrival made
+  the page worth asking again.
   """
-  @spec pages_with_links(pos_integer()) :: [Page.t()]
-  def pages_with_links(limit \\ 2_000) do
-    from(p in Page,
-      where:
-        is_nil(p.deleted_at) and
-          (like(p.body_export, "%/download/attachments/%") or
-             like(p.body_export, "%/pages/viewpage.action?pageId=%")),
-      order_by: [desc: p.external_updated_at],
-      limit: ^limit,
-      preload: [:space]
-    )
+  @spec unresolved_referrers([integer()]) :: [Page.t()]
+  def unresolved_referrers([]), do: []
+
+  def unresolved_referrers(confluence_ids) when is_list(confluence_ids) do
+    ids =
+      from(l in Link,
+        join: p in assoc(l, :source_page),
+        where:
+          l.target_confluence_id in ^confluence_ids and is_nil(l.target_page_id) and
+            is_nil(p.deleted_at),
+        select: p.id
+      )
+      |> Repo.all()
+      |> Enum.uniq()
+
+    from(p in Page, where: p.id in ^ids, preload: [:space])
     |> Repo.all()
   end
 
@@ -3126,6 +3130,44 @@ defmodule ConfluencePhxMirror.Mirror do
       select: %{db_id: p.id, space_key: s.key, confluence_id: p.confluence_id, slug: p.slug}
     )
     |> Repo.one()
+  end
+
+  @doc """
+  Marks the links of a repaired page whose targets the mirror now holds.
+
+  A waiting link is a row with the target's Confluence id and no `target_page_id`:
+  it is the mirror's note to itself that this body has to be asked again. Once a
+  repair has rewritten the body, the note is answered — otherwise every later run
+  would ask the same page again and again. A target nobody mirrored keeps its
+  row, which is exactly what makes it repaired whenever it does arrive.
+  """
+  @spec settle_links(Page.t()) :: :ok
+  def settle_links(%Page{} = page) do
+    waiting =
+      from(l in Link,
+        where: l.source_page_id == ^page.id and is_nil(l.target_page_id),
+        distinct: true,
+        select: l.target_confluence_id
+      )
+      |> Repo.all()
+      |> Enum.reject(&is_nil/1)
+
+    Enum.each(waiting, fn confluence_id ->
+      case page_ref(confluence_id) do
+        %{db_id: db_id} ->
+          from(l in Link,
+            where:
+              l.source_page_id == ^page.id and l.target_confluence_id == ^confluence_id and
+                is_nil(l.target_page_id)
+          )
+          |> Repo.update_all(set: [target_page_id: db_id, updated_at: now()])
+
+        nil ->
+          :ok
+      end
+    end)
+
+    :ok
   end
 
   @doc "Replaces a page's rendered body, leaving its text and search vector alone."
