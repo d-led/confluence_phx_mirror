@@ -11,14 +11,14 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentialsTest do
 
   alias ConfluencePhxMirror.Auth.ClientCredentials
 
-  @token_url "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token"
+  @token_url "https://id.example.com/oauth2/token"
 
   defp settings(overrides \\ %{}) do
     Map.merge(
       %{
         token_url: @token_url,
         client_id: "0f8a…",
-        scope: "0f8a…/.default",
+        scope: "read:content",
         req_options: [plug: {Req.Test, __MODULE__}]
       },
       overrides
@@ -27,9 +27,34 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentialsTest do
 
   defp stub(fun), do: Req.Test.stub(__MODULE__, fun)
 
-  test "an Entra tenant's endpoint and scope are derived from the tenant and the client" do
-    assert ClientCredentials.entra_token_url("contoso.onmicrosoft.com") == @token_url
-    assert ClientCredentials.entra_scope("0f8a…") == "0f8a…/.default"
+  # No provider's name is in this module: the deployment names an issuer and the
+  # endpoint comes from the document that issuer publishes.
+  test "an issuer's own document names the token endpoint" do
+    issuer = "https://id-#{System.unique_integer([:positive])}.example.com"
+
+    stub(fn conn ->
+      case conn.request_path do
+        "/.well-known/openid-configuration" ->
+          Req.Test.json(conn, %{"issuer" => issuer, "token_endpoint" => @token_url})
+
+        _token ->
+          assert conn.body_params["grant_type"] == "client_credentials"
+          Req.Test.json(conn, %{"access_token" => "at-discovered", "expires_in" => 120})
+      end
+    end)
+
+    assert {:ok, %{token: "at-discovered", expires_in: 120}} =
+             ClientCredentials.fetch(settings(%{token_url: nil, issuer: issuer}), "s3cret")
+  end
+
+  # A provider whose document names nothing has to be given the address: reading
+  # an empty answer as "use the issuer plus /token" would invent an endpoint.
+  test "a document with no endpoint is an answer to act on, not a guess" do
+    issuer = "https://bare-#{System.unique_integer([:positive])}.example.com"
+    stub(fn conn -> Req.Test.json(conn, %{"issuer" => issuer}) end)
+
+    assert ClientCredentials.fetch(settings(%{token_url: nil, issuer: issuer}), "s3cret") ==
+             {:error, :token_endpoint_not_published}
   end
 
   test "the grant is sent as a form, with the secret and nothing invented" do
@@ -38,7 +63,7 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentialsTest do
       assert conn.body_params["grant_type"] == "client_credentials"
       assert conn.body_params["client_id"] == "0f8a…"
       assert conn.body_params["client_secret"] == "s3cret"
-      assert conn.body_params["scope"] == "0f8a…/.default"
+      assert conn.body_params["scope"] == "read:content"
 
       Req.Test.json(conn, %{"access_token" => "at-1", "expires_in" => 3_599})
     end)

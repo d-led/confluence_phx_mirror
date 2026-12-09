@@ -169,6 +169,7 @@ defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
     record(@dc, "data_center", %{
       "auth" => %{
         "mode" => "client_credentials",
+        "issuer" => "https://id.example.com",
         "token_url" => "http://localhost:8090/rest/oauth2/latest/token",
         "client_id" => "an-application"
       }
@@ -179,5 +180,10 @@ defmodule ConfluencePhxMirror.Desktop.SettingsConnectionTest do
     assert Settings.secret() == {:ok, "the-client-secret"}
     assert Settings.readiness() == :ready
     assert Settings.configured?()
+
+    # The issuer is kept beside the rest of the application's configuration: it
+    # is what the token endpoint is discovered from.
+    assert Settings.client_settings().issuer == "https://id.example.com"
+    assert Settings.client_settings().client_id == "an-application"
   end
 end

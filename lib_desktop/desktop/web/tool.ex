@@ -54,6 +54,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
       site: conn.params["site"],
       edition: conn.params["edition"],
       auth_mode: conn.params["auth_mode"],
+      issuer: conn.params["issuer"],
       token_url: conn.params["token_url"],
       client_id: conn.params["client_id"],
       scope: conn.params["scope"],

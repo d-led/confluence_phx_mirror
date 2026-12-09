@@ -598,6 +598,10 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       mode ->
         Map.put(settings, "auth", %{
           "mode" => if(mode in ["client_credentials", "cookie"], do: mode, else: "token"),
+          # Where the tokens come from: the provider's issuer (its OpenID document
+          # names the endpoint), or the endpoint itself when the provider
+          # publishes none. Neither is specific to a vendor.
+          "issuer" => blank(attrs[:issuer] || attrs["issuer"]),
           "token_url" => blank(attrs[:token_url] || attrs["token_url"]),
           "client_id" => blank(attrs[:client_id] || attrs["client_id"]),
           "scope" => blank(attrs[:scope] || attrs["scope"])
@@ -907,6 +911,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     auth = read()["auth"] || %{}
 
     %{
+      issuer: blank(auth["issuer"]),
       token_url: blank(auth["token_url"]),
       client_id: blank(auth["client_id"]),
       scope: blank(auth["scope"]),

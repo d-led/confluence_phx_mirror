@@ -50,7 +50,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     # Client credentials is the only way that asks for a token URL, a client id
     # and a scope; the account e-mail is Cloud's alone.
     assert html =~ ~s(<label data-auth="client_credentials">)
-    assert html =~ ~s(<label data-edition="cloud">)
+    assert html =~ ~s(<label data-auth="token" data-edition="cloud">)
 
     # One secret field, labelled for the way it is used.
     assert html =~ ~s(<span data-auth="token">API token</span>)
@@ -60,6 +60,24 @@ defmodule ConfluencePhxMirror.Desktop.Web.PageTest do
     # And it follows the choice as it is made, without a submit.
     assert html =~ "auth.addEventListener(\"change\", apply)"
     assert html =~ "label[hidden]"
+  end
+
+  # An application signs in as itself, wherever its tokens come from: the form
+  # asks for the issuer and the client's own details, and names no provider.
+  # Entra ID, Google, Keycloak, Okta and Auth0 differ in the address and nothing
+  # else, and the endpoint is discovered from what the issuer publishes.
+  test "an application's fields name no provider, and ask for the issuer" do
+    html = Page.setup(%{auth_mode: "client_credentials", edition: "data_center"})
+
+    assert html =~ ~s(<label data-auth="client_credentials">)
+    assert html =~ ~s(name="issuer")
+    assert html =~ "openid-configuration"
+    assert html =~ ~s(name="client_id")
+    assert html =~ ~s(name="scope")
+
+    # Neither a vendor's endpoint nor a vendor's scope is in the page.
+    refute html =~ "login.microsoftonline.com"
+    refute html =~ "/.default"
   end
 
   test "every row starts its own space, with no second place to decide it" do

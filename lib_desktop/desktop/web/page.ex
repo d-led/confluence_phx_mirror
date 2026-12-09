@@ -44,6 +44,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
     rate_per = assigns[:rate_per] || rate.per
 
     token_url = escape(assigns[:token_url] || auth.token_url || "")
+    issuer = escape(assigns[:issuer] || auth.issuer || "")
     client_id = escape(assigns[:client_id] || auth.client_id || "")
     scope = escape(assigns[:scope] || auth.scope || "")
 
@@ -120,11 +121,22 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           </small>
         </label>
         <label data-auth="client_credentials">
+          <span>Issuer</span>
+          <input name="issuer" type="text" value="#{issuer}" spellcheck="false"
+                 placeholder="https://id.example.com/realms/acme">
+          <small>
+            The provider's base address, and the tool asks it where its tokens come from
+            (<code>/.well-known/openid-configuration</code>). Entra ID, Google, Keycloak,
+            Okta and Auth0 all publish one — no provider's address is built into this form.
+          </small>
+        </label>
+        <label data-auth="client_credentials">
           <span>Token URL</span>
           <input name="token_url" type="text" value="#{token_url}" spellcheck="false"
-                 placeholder="https://login.microsoftonline.com/&lt;tenant&gt;/oauth2/v2.0/token">
+                 placeholder="Filled in from the issuer">
           <small>
-            Entra ID, Okta, Keycloak and Auth0 all take the same form-encoded request; what differs is the address.
+            Only for a provider that publishes no OpenID document: the endpoint the token is
+            asked for at. When both are given, this one wins.
           </small>
         </label>
         <label data-auth="client_credentials">
@@ -134,13 +146,23 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
         <label data-auth="client_credentials">
           <span>Scope</span>
           <input name="scope" type="text" value="#{scope}" spellcheck="false"
-                 placeholder="&lt;client id&gt;/.default">
-          <small>Entra ID wants the client's own id and <code>.default</code>. Leave blank when the provider wants none.</small>
+                 placeholder="Optional">
+          <small>
+            Sent only when it is filled in, because an endpoint that wanted none refuses an
+            empty one. Some providers require it; Entra ID, for one, wants the client's own
+            id and <code>.default</code>.
+          </small>
+          <small>
+            Not every provider offers this way of signing in. GitHub's OAuth Apps have no
+            client-credentials grant at all — a GitHub <em>App</em> signs a JWT with its
+            private key and exchanges that for an installation token, which a client id and
+            a secret cannot stand in for.
+          </small>
         </label>
-        <label data-edition="cloud">
+        <label data-auth="token" data-edition="cloud">
           <span>Account e-mail</span>
           <input name="email" type="email" placeholder="you@acme.com" value="#{email}">
-          <small>Cloud only. A Data Center personal access token has no account beside it.</small>
+          <small>Cloud only, and only for a token: a Data Center personal access token has no account beside it, and an application signs in as itself.</small>
         </label>
         <label>
           <span data-auth="token">API token</span>
@@ -148,7 +170,7 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           <span data-auth="cookie">Session cookie</span>
           <input name="secret" type="password" value=""#{secret_required}#{secret_placeholder} autocomplete="off">
           <small data-auth="token">#{secret_hint}</small>
-          <small data-auth="client_credentials">The application's own secret. Its token is fetched from the token URL and renewed before it expires.</small>
+          <small data-auth="client_credentials">The application's own secret. The token endpoint comes from the issuer above, and the token is renewed before it expires.</small>
           <small data-auth="cookie">The cookie itself, as the browser holds it: <code>JSESSIONID=…</code>. It stops working when the session does.</small>
         </label>
         <label data-edition="data_center">

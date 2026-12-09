@@ -11,38 +11,26 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentials do
 
   Every provider that speaks the OAuth2 [client credentials
   grant](https://datatracker.ietf.org/doc/html/rfc6749#section-4.4) takes the same
-  form-encoded request, so a deployment names its token endpoint and that is the
-  whole of the configuration. Entra is the one worth spelling out, because its
-  endpoint is derived from the tenant and its scope from the client — see
-  `entra_token_url/1` and `entra_scope/1`.
+  form-encoded request, so a deployment names its provider and that is the whole
+  of the configuration: an **issuer** whose OpenID document publishes the token
+  endpoint (`ConfluencePhxMirror.Auth.Discovery`), or the endpoint itself for a
+  provider that publishes none. Nothing here knows any provider's name.
+
+  A provider that cannot do this grant has to be told apart from one that can:
+  GitHub's *OAuth Apps* have no client-credentials flow at all — a GitHub *App*
+  signs a JWT with its private key and exchanges that for an installation token,
+  which is a different shape of credential and not something a client id and a
+  secret can stand in for.
   """
 
-  @entra_host "https://login.microsoftonline.com"
+  alias ConfluencePhxMirror.Auth.Discovery
+
   @default_timeout 15_000
-
-  @doc """
-  The token endpoint for an Entra ID tenant.
-
-      "contoso.onmicrosoft.com" -> "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token"
-
-  A tenant is its id, its domain or one of the aliases Entra accepts
-  (`organizations`, `common`, `consumers`).
-  """
-  @spec entra_token_url(String.t()) :: String.t()
-  def entra_token_url(tenant) when is_binary(tenant) do
-    @entra_host <> "/" <> String.trim(tenant) <> "/oauth2/v2.0/token"
-  end
-
-  @doc """
-  The scope Entra wants for an application's own token: the resource it asks for
-  access to, which is its own client id and `/.default`.
-  """
-  @spec entra_scope(String.t()) :: String.t()
-  def entra_scope(client_id) when is_binary(client_id), do: String.trim(client_id) <> "/.default"
 
   @typedoc "What the token endpoint is told, and how to reach it."
   @type settings :: %{
-          required(:token_url) => String.t(),
+          optional(:token_url) => String.t() | nil,
+          optional(:issuer) => String.t() | nil,
           required(:client_id) => String.t(),
           optional(:scope) => String.t() | nil,
           optional(:req_options) => keyword(),
@@ -86,10 +74,22 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentials do
 
   def fetch(_settings, _no_secret), do: {:error, :secret_required}
 
+  # Where the token comes from: the address when the deployment named one, else
+  # the provider's own published answer. Discovery shares the deployment's `Req`
+  # options, which is how a test hands in its transport for both calls.
   defp token_url(settings) do
     case Map.get(settings, :token_url) do
-      url when is_binary(url) and url != "" -> {:ok, url}
-      _missing -> {:error, :token_url_required}
+      url when is_binary(url) and url != "" ->
+        {:ok, url}
+
+      _not_named ->
+        case Map.get(settings, :issuer) do
+          issuer when is_binary(issuer) and issuer != "" ->
+            Discovery.token_endpoint(issuer, Map.get(settings, :req_options, []))
+
+          _no_issuer ->
+            {:error, :token_url_required}
+        end
     end
   end
 
