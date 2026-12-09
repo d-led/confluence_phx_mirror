@@ -1331,7 +1331,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
       ms: duration_ms,
       bytes: body_size(response),
       attempt: attempt,
-      waited: waited_ms
+      waited: waited_ms,
+      said: said(response)
     }
 
     Traffic.request(response.status, duration_ms, facts.bytes)
@@ -1361,7 +1362,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   defp store(response, method, url, facts) do
     case check_size(response) do
       {:ok, %Req.Response{} = response} ->
-        log_call(level_for(response.status), method, url, facts, nil)
+        log_call(level_for(response.status), method, url, facts, said(response))
         {:ok, response}
 
       {:error, {:body_too_large, size, limit} = reason} ->
@@ -1391,7 +1392,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
         note =
           "retrying in #{wait_ms} ms (attempt #{attempt + 1} of #{max_attempts()})" <>
-            throttle_note(status, ask)
+            throttle_note(status, ask) <> (facts[:said] || "")
 
         log_call(:warn, method, url, facts, note)
 
@@ -1410,7 +1411,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
           method,
           url,
           facts,
-          "throttled for #{seconds}s; not waiting that long inside a request"
+          "throttled for #{seconds}s; not waiting that long inside a request" <>
+            (facts[:said] || "")
         )
 
         {:error, {:throttled, seconds}}
@@ -1579,6 +1581,23 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
   defp body_snippet(body) when is_binary(body), do: String.slice(body, 0, 200)
   defp body_snippet(_), do: ""
+
+  # A refusal is only useful on the line if the line also says what the site
+  # said: the code sends the operator to another tab to learn the reason, and
+  # Confluence's own words ("Please contact your administrator") are the only
+  # thing that names it. One line, whitespace collapsed, short enough to read.
+  defp said(body) when is_binary(body) do
+    case body |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 160) do
+      "" -> nil
+      text -> "— " <> text
+    end
+  end
+
+  defp said(%Req.Response{status: status, body: body})
+       when status >= 400 and status != 404,
+       do: said(body)
+
+  defp said(_response), do: nil
 
   defp auth_headers do
     config = config()

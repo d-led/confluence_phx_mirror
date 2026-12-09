@@ -379,7 +379,6 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLive do
           <.select_menu
             id="sync-log-level"
             class="shrink-0"
-            label="Levels"
             value={@level}
             options={@level_options}
             event="set_level"

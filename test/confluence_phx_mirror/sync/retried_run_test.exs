@@ -34,13 +34,16 @@ defmodule ConfluencePhxMirror.Sync.RetriedRunTest do
     assert runs_of(@job) == 1
   end
 
-  # An Erlang error carries no message worth reading ("Erlang error: :badarg"),
-  # so the frames are the only thing that says where it happened — and the log
-  # that showed them rolls over.
-  test "a failed attempt keeps the frames it failed at" do
+  # An adapter's refusal is a sentence, not a crash: the source answered
+  # `{:error, :unreachable}`, so there are no frames — the row carries what the
+  # source said and nothing pretends to know where. Frames are kept when the
+  # work itself crashed (`StopTest` drives an Erlang error through that path).
+  test "a failed attempt says what the source said, and has no frames to keep" do
     failed = attempt_that_fails()
 
-    assert failed.stats["stacktrace"] =~ "ConfluencePhxMirror.Sync"
+    assert failed.status == "failed"
+    assert failed.error =~ "unreachable"
+    assert String.trim(failed.stats["stacktrace"]) == ""
   end
 
   test "the retry's log is the failing attempt's log too" do

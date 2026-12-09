@@ -327,14 +327,27 @@ defmodule ConfluencePhxMirror.Sync do
         Runs.register(run.id)
 
         check_cancelled!(opts)
-        {stats, errors} = do_run(mode, source, opts)
-        {stats, errors} = reconcile_accounts(mode, source, stats, errors, opts)
+
+        answer =
+          case do_run(mode, source, opts) do
+            {:ok, stats, errors} ->
+              {stats, errors} = reconcile_accounts(mode, source, stats, errors, opts)
+              {:ok, stats, errors}
+
+            # A source that refused answers with the failure or the stop it is;
+            # nothing on that path raises.
+            {:error, message} ->
+              {:failed, message, []}
+
+            {:stopped, reason} ->
+              {:stopped, reason}
+          end
 
         # Unlinked before the answer is sent: from here the caller's fate is not
         # this process's business, and a link left standing would send it an
         # exit it has no use for.
         Process.unlink(parent)
-        send(parent, {tag, {:ok, stats, errors}})
+        send(parent, {tag, answer})
       end)
 
     ref = Process.monitor(pid)
@@ -343,6 +356,12 @@ defmodule ConfluencePhxMirror.Sync do
       receive do
         {^tag, {:ok, stats, errors}} ->
           {:ok, stats, errors}
+
+        {^tag, {:failed, message, stacktrace}} ->
+          {:failed, message, stacktrace}
+
+        {^tag, {:stopped, reason}} ->
+          {:stopped, reason}
 
         # The work died linked: no answer is coming. A stop is a reason of its
         # own (`Stop.asked/1` reads it, `:shutdown` included, which is how OTP
@@ -928,8 +947,9 @@ defmodule ConfluencePhxMirror.Sync do
          "unchanged" => if(entry.change == :unchanged, do: 1, else: 0),
          "group_members" => members + group_rows
        }), errors ++ icon_errors ++ permission_errors ++ group_errors ++ referenced_errors}
+      |> then(fn {stats, errors} -> {:ok, stats, errors} end)
     else
-      {:error, reason} -> raise_source_error(:page, confluence_id, reason)
+      {:error, reason} -> source_answer(:page, confluence_id, reason)
     end
   end
 
@@ -1013,9 +1033,10 @@ defmodule ConfluencePhxMirror.Sync do
            icon_errors ++
            permission_errors ++
            people_errors ++ newcomer_errors ++ detail_errors ++ group_errors ++ face_errors}
+        |> then(fn {stats, errors} -> {:ok, stats, errors} end)
 
       {:error, reason} ->
-        raise_source_error(:spaces, nil, reason)
+        source_answer(:spaces, nil, reason)
     end
   end
 
@@ -1057,6 +1078,9 @@ defmodule ConfluencePhxMirror.Sync do
          icon_errors ++
          permission_errors ++
          people_errors ++ newcomer_errors ++ detail_errors ++ group_errors ++ face_errors}
+      |> then(fn {stats, errors} -> {:ok, stats, errors} end)
+    else
+      {:error, reason} -> source_answer(:space, space_key, reason)
     end
   end
 
@@ -1083,6 +1107,7 @@ defmodule ConfluencePhxMirror.Sync do
       |> Map.put("people", faces)
 
     {stats, people_errors ++ group_errors ++ face_errors}
+    |> then(fn {stats, errors} -> {:ok, stats, errors} end)
   end
 
   defp do_run(:page, source, opts) do
@@ -1095,7 +1120,8 @@ defmodule ConfluencePhxMirror.Sync do
     # from what the mirror holds. An administrator's resync passes `force: true`
     # because "now" is exactly what pressing it means.
     if live_doc_fresh?(previous) and not Keyword.get(opts, :force, false) do
-      left_live_doc_alone(previous, confluence_id)
+      {stats, errors} = left_live_doc_alone(previous, confluence_id)
+      {:ok, stats, errors}
     else
       sync_page(source, previous, confluence_id, opts)
     end
@@ -1108,79 +1134,82 @@ defmodule ConfluencePhxMirror.Sync do
       {:ok, dtos} ->
         {extra, touched, touched_errors} = touched_pages(source, dtos, since, opts)
 
-        # A page in a personal space is not imported through the side door.
-        {dtos, skipped_personal} = drop_personal_pages(source, dtos ++ extra, opts)
+        # A page in a personal space is not imported through the side door. A
+        # source that cannot answer ends the run here, as a term.
+        with {:ok, dtos, skipped_personal} <-
+               drop_personal_pages(source, dtos ++ extra, opts) do
+          record_phase(opts, "people")
+          {people, people_errors, refreshed} = sync_groups(source, opts)
+          record_phase(opts, "spaces")
+          {spaces, icon_errors} = ensure_spaces_for(source, dtos, opts)
 
-        record_phase(opts, "people")
-        {people, people_errors, refreshed} = sync_groups(source, opts)
-        record_phase(opts, "spaces")
-        {spaces, icon_errors} = ensure_spaces_for(source, dtos, opts)
+          # A space the site names and this mirror has never listed is read here,
+          # whatever mode the run is: `changed_since` only reports pages that
+          # moved inside its window, so such a space would otherwise wait for a
+          # snapshot nobody knew to run.
+          {discovered, discovered_counts, discovered_errors, absent, skipped_spaces} =
+            discover_spaces(source, opts)
 
-        # A space the site names and this mirror has never listed is read here,
-        # whatever mode the run is: `changed_since` only reports pages that
-        # moved inside its window, so such a space would otherwise wait for a
-        # snapshot nobody knew to run.
-        {discovered, discovered_counts, discovered_errors, absent, skipped_spaces} =
-          discover_spaces(source, opts)
+          spaces = Enum.uniq_by(spaces ++ discovered, & &1.id)
+          {spaces, permission_errors} = sync_space_permissions(source, spaces)
 
-        spaces = Enum.uniq_by(spaces ++ discovered, & &1.id)
-        {spaces, permission_errors} = sync_space_permissions(source, spaces)
+          {entries, changed_counts, errors} =
+            upsert_entries(dtos, spaces, Keyword.put(opts, :force, touched))
 
-        {entries, changed_counts, errors} =
-          upsert_entries(dtos, spaces, Keyword.put(opts, :force, touched))
+          counts = add_counts(changed_counts, discovered_counts)
 
-        counts = add_counts(changed_counts, discovered_counts)
+          resolve_trees(spaces)
+          log_listing(dtos, entries)
+          index = Mirror.page_index()
 
-        resolve_trees(spaces)
-        log_listing(dtos, entries)
-        index = Mirror.page_index()
+          record_phase(opts, "people")
+          {new_people, newcomer_errors, _} = sync_groups(source, opts, newcomers(refreshed))
+          record_phase(opts, "details")
+          {stats, detail_errors} = sync_details(source, entries, index, opts)
+          record_phase(opts, "backlog")
+          {caught_up, catch_up_errors} = catch_up_details(source, opts)
+          record_phase(opts, "links")
+          relink_links(entries, opts)
+          record_phase(opts, "groups")
+          {group_rows, group_errors} = refresh_groups(source, opts)
+          record_phase(opts, "people")
+          {faces, face_errors} = sync_people(source, opts)
 
-        record_phase(opts, "people")
-        {new_people, newcomer_errors, _} = sync_groups(source, opts, newcomers(refreshed))
-        record_phase(opts, "details")
-        {stats, detail_errors} = sync_details(source, entries, index, opts)
-        record_phase(opts, "backlog")
-        {caught_up, catch_up_errors} = catch_up_details(source, opts)
-        record_phase(opts, "links")
-        relink_links(entries, opts)
-        record_phase(opts, "groups")
-        {group_rows, group_errors} = refresh_groups(source, opts)
-        record_phase(opts, "people")
-        {faces, face_errors} = sync_people(source, opts)
+          stats =
+            stats
+            |> Map.merge(caught_up)
+            |> Map.merge(%{
+              "spaces" => length(spaces),
+              "spaces_discovered" => length(discovered),
+              "absent" => absent,
+              "skipped_spaces" => skipped_spaces,
+              "skipped_personal" => skipped_personal,
+              "details_relisted" => length(extra),
+              "people" => faces,
+              "group_members" => people + new_people + group_rows
+            })
+            |> Map.merge(page_counts(counts))
 
-        stats =
-          stats
-          |> Map.merge(caught_up)
-          |> Map.merge(%{
-            "spaces" => length(spaces),
-            "spaces_discovered" => length(discovered),
-            "absent" => absent,
-            "skipped_spaces" => skipped_spaces,
-            "skipped_personal" => skipped_personal,
-            "details_relisted" => length(extra),
-            "people" => faces,
-            "group_members" => people + new_people + group_rows
-          })
-          |> Map.merge(page_counts(counts))
-
-        {stats,
-         errors ++
-           touched_errors ++
-           icon_errors ++
-           discovered_errors ++
-           permission_errors ++
-           people_errors ++
-           newcomer_errors ++
-           detail_errors ++
-           catch_up_errors ++
-           group_errors ++
-           face_errors}
+          {stats,
+           errors ++
+             touched_errors ++
+             icon_errors ++
+             discovered_errors ++
+             permission_errors ++
+             people_errors ++
+             newcomer_errors ++
+             detail_errors ++
+             catch_up_errors ++
+             group_errors ++
+             face_errors}
+          |> then(fn {stats, errors} -> {:ok, stats, errors} end)
+        end
 
       {:error, :not_supported} ->
         do_run(:snapshot, source, opts)
 
       {:error, reason} ->
-        raise_source_error(:changed_since, since, reason)
+        source_answer(:changed_since, since, reason)
     end
   end
 
@@ -1350,15 +1379,21 @@ defmodule ConfluencePhxMirror.Sync do
 
   defp detail_backlog, do: Settings.sync_detail_backlog()
 
-  defp raise_source_error(scope, id, reason) do
+  # A source that refused answers with what it means for the run, as a term:
+  # a failure the row records, or a throttle the run stops for. Nothing here
+  # raises — a stop is `Stop.now/1`'s job and a failure is the caller's answer.
+  defp source_answer(scope, id, reason) do
     # A site that throttled the client past every retry did not break the run:
     # it told it to come back. The run stops, keeping what it wrote.
     case throttle_in(reason) do
       nil ->
-        raise "Confluence #{scope} fetch failed#{if id, do: " for #{inspect(id)}"}: #{inspect(reason)}"
+        message =
+          "Confluence #{scope} fetch failed#{if id, do: " for #{inspect(id)}"}: #{inspect(reason)}"
+
+        {:error, message}
 
       seconds ->
-        Stop.now({:paused, "the site is throttling the mirror (429) and asked for #{seconds}s"})
+        {:stopped, {:paused, "the site is throttling the mirror (429) and asked for #{seconds}s"}}
     end
   end
 
@@ -1498,7 +1533,7 @@ defmodule ConfluencePhxMirror.Sync do
   # retry.
   defp drop_personal_pages(source, dtos, opts) do
     if personal_spaces?() do
-      {dtos, 0}
+      {:ok, dtos, 0}
     else
       case source.spaces(opts) do
         {:ok, space_dtos} ->
@@ -1508,10 +1543,10 @@ defmodule ConfluencePhxMirror.Sync do
             |> MapSet.new(& &1.key)
 
           kept = Enum.reject(dtos, &MapSet.member?(personal, &1.space_key))
-          {kept, length(dtos) - length(kept)}
+          {:ok, kept, length(dtos) - length(kept)}
 
         {:error, reason} ->
-          raise_source_error(:spaces, nil, reason)
+          source_answer(:spaces, nil, reason)
       end
     end
   end

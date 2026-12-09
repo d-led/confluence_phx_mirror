@@ -118,7 +118,11 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
   sends the screen's own event with `"value"` set to the chosen value.
   """
   attr :id, :string, required: true
-  attr :label, :string, required: true, doc: "what is being chosen, e.g. Sort"
+
+  attr :label, :string,
+    default: nil,
+    doc: "shown before the value, where the value alone is ambiguous"
+
   attr :value, :string, required: true, doc: "the choice in force"
   attr :options, :list, required: true, doc: "[{value, label}]"
   attr :event, :string, required: true, doc: "the event a pick sends, with `value`"
@@ -153,7 +157,7 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
         aria-haspopup="listbox"
         class="btn btn-sm min-h-11 gap-1.5 font-normal sm:min-h-8"
       >
-        <span class="text-base-content/60">{@label}</span>
+        <span :if={@label} class="text-base-content/60">{@label}</span>
         <span class="max-w-48 truncate">{@current}</span>
         <.icon name="hero-chevron-down" class="size-3 opacity-40" />
       </button>

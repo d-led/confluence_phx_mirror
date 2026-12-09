@@ -97,7 +97,8 @@ defmodule ConfluencePhxMirrorWeb.Live.SearchAdvancedTest do
   test "sorting by recency is applied to the results", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/search?q=architecture")
 
-    view |> element("#sort-form") |> render_change(%{"sort" => "oldest"})
+    view |> open_menu("#sort-filter")
+    view |> element("button[phx-click='set_sort'][phx-value-value='oldest']") |> render_click()
 
     assert_patch(view, "/search?q=architecture&sort=oldest")
   end

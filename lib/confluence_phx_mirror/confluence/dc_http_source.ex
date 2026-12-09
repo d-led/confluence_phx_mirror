@@ -656,15 +656,24 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
       status >= 500 and attempt < max_attempts() ->
         Traffic.retry()
+
+        Log.add(
+          :warn,
+          "GET #{url} #{status} #{elapsed} ms#{said(response.body)}: retrying",
+          %{kind: :http, url: url, status: status}
+        )
+
         Process.sleep(backoff(attempt))
         attempt(url, attempt + 1)
 
       status == 401 ->
         Traffic.failed(status)
+        refused(url, status, elapsed, response.body)
         {:error, {:unauthorized, body_snippet(response.body)}}
 
       status == 403 ->
         Traffic.failed(status)
+        refused(url, status, elapsed, response.body)
         {:error, {:forbidden, body_snippet(response.body)}}
 
       status == 404 ->
@@ -673,9 +682,30 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
       true ->
         Traffic.failed(status)
+        refused(url, status, elapsed, response.body)
         {:error, {:http, status, body_snippet(response.body)}}
     end
   end
+
+  # A refusal is only useful on the line if the line also says what the site
+  # said: the code sends the operator to another tab to learn the reason, and
+  # Confluence's own words are the only thing that names it.
+  defp refused(url, status, elapsed, body) do
+    Log.add(
+      if(status >= 500, do: :error, else: :warn),
+      "GET #{url} #{status} #{elapsed} ms#{said(body)}",
+      %{kind: :http, url: url, status: status}
+    )
+  end
+
+  defp said(body) when is_binary(body) do
+    case body |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 160) do
+      "" -> nil
+      text -> " — " <> text
+    end
+  end
+
+  defp said(_body), do: nil
 
   # How long this call waits before trying again — and, for a throttle, who
   # waits. Every wait is jittered: workers that were refused together sleep the
