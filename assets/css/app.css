@@ -191,7 +191,11 @@
 
   color: var(--color-base-content);
   font-size: 0.95rem;
-  line-height: 1.7;
+  /* Confluence sets a page's body at 14px on a 20px line (1.43) with 10px
+     between paragraphs. The mirror drew 1.7 on a wider gap, which is airy on a
+     laptop screen and unlike the site it copies; the two numbers below are the
+     site's proportions, and one place sets them. */
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -205,7 +209,7 @@
 .confluence-content h4,
 .confluence-content h5,
 .confluence-content h6 {
-  margin: 1.25em 0 0.5em;
+  margin: 1em 0 0.35em;
   /* Atlassian's own heading weight is medium, not bold: a page whose intro
      sits in a heading (as the demo space's does) was a wall of bold, which is
      not what the same page looks like on the site. */
@@ -227,12 +231,18 @@
 }
 /* A heading that carries a picture is a banner, not a section title: the rule
    that says "a section starts here" lands under the banner's own text, where it
-   reads as a line drawn across a paragraph. The sentences an author writes
-   inside such a heading are prose, so they are set like prose — the heading's
-   own tight leading is for a title, not for two lines of a paragraph. */
+   reads as a line drawn across a paragraph.
+
+   The sentences an author writes under a banner are prose that happens to sit
+   in a heading — on the site they read as paragraphs beside the banner, not as
+   a title — so they are set as prose: body weight, body leading, one step above
+   body size. A title's tight leading and medium weight is what made that block
+   look like a heading jammed against a picture. */
 .confluence-content h2:has(img) {
   border-bottom: 0;
   padding-bottom: 0;
+  font-size: 1.25rem;
+  font-weight: 400;
   line-height: 1.45;
 }
 .confluence-content h3 {
@@ -283,12 +293,15 @@
   opacity: 1;
 }
 
+/* Gaps below, not around: Confluence's own renderer gives a block a bottom
+   margin and nothing above it, so two blocks are 10px apart rather than 20, and
+   an author's blank paragraph stays one line instead of three. */
 .confluence-content p,
 .confluence-content ul,
 .confluence-content ol,
 .confluence-content table,
 .confluence-content blockquote {
-  margin: 0.75rem 0;
+  margin: 0 0 0.7em;
 }
 
 /*
