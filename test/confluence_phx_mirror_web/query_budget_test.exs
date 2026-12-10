@@ -55,19 +55,19 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   end
 
   # The rail's readers badge is rendered twice (the rail's, and the count where
-  # the rail is hidden), and the rail's Watch island mounts beside it. Both ask
-  # the request's own reader, handed in through `assign_new`, so neither reads
-  # an account the request already loaded, and neither asks anything else while
-  # the page is being rendered: presence answers on the socket that follows. The
-  # Watch island still asks for the reader's watch list. A constant handful, not
-  # one per row on the screen.
+  # the rail is hidden), and the rail's Watch island mounts beside it. All ask
+  # the request's own reader, handed in through `assign_new`, so none reads an
+  # account the request already loaded, and none asks anything else while the
+  # page is being rendered: presence answers on the socket that follows. The
+  # Watch island is handed this page and its space the same way, where it used
+  # to find them again. A constant handful, not one per row on the screen.
   test "deep page rendering stays bounded", %{conn: conn} do
     get(conn, "/spaces/ENG/pages/1002/Architecture+Overview")
 
     queries =
       QueryCounter.count(fn -> get(conn, "/spaces/ENG/pages/1002/Architecture+Overview") end)
 
-    assert queries <= 7, "page view issued #{queries} queries"
+    assert queries <= 5, "page view issued #{queries} queries"
   end
 
   # "rate" is a word the mirror knows few of, which is the case the fragment pass
@@ -88,7 +88,7 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # consulted once: the controller decides whether to answer at all. The readers
   # badge used to ask it too, once per shape (the rail's and the count on a
   # narrow screen), for a page the request had already opened — two statements on
-  # the request's own path, which is why this budget is 12 and not the 14 it was.
+  # the request's own path, which is why this budget is 8 and not the 14 it was.
   # The one answer is a statement — the rule the listings narrow with, asked of
   # the page's Confluence id — where deciding it from the row took four: the
   # page's space, that space's permissions, the page's restrictions, and the
@@ -101,6 +101,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 12, "a reader's page view issued #{queries} queries"
+    assert queries <= 8, "a reader's page view issued #{queries} queries"
   end
 end

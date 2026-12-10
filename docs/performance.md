@@ -540,6 +540,39 @@ placed later, so it buys nothing: the mount that runs on connect is already off
 the request, and doing the work there means the first patch the socket sends
 carries the real number instead of a dash followed by a number.
 
+### Two more things the request already had
+
+The same question, asked of the rest of the shell, found two more:
+
+* **The theme.** One request asks for the skin registry three times over — the
+  theme's name for `<html>`, the attributes it wears, and the `<style>` it emits
+  — and each call validated every declared colour and wrote the pack's rules out
+  as a string again. The registry is now built once per *set of declarations* and
+  kept in `persistent_term`, keyed by the declarations themselves, so a pack a
+  deployment stops declaring leaves the stylesheet on the same call that would
+  have used the stale one. The theme plug went from 0.158 ms to 0.001 ms.
+* **The Watch island.** It is rendered into the page and looked the page and its
+  space up again — two statements for rows the request had loaded, checked and
+  handed over in its assigns. It now takes those through `assign_new/3`; the
+  connected mount, which has no request behind it, still reads and re-checks.
+
+```
+                              before    after
+a page, 61 KB body            2.176 ms  1.828 ms
+a page, 14-byte body          1.962 ms  1.348 ms
+a space landing               2.300 ms  2.188 ms
+/health                       0.100 ms  0.089 ms
+statements, a stranger         7         5
+statements, a reader          12         8
+```
+
+What is left of a page view is the pipeline (0.46 ms, of which `SiteContext`'s
+space window is 0.31), the shell and its six islands (~0.5), the template
+(~0.7), and five statements. Nothing in that list is a constant to delete: the
+spaces window is a query whose cache would need a version column that does not
+exist yet (see "The islands were reading the reader again"), and the islands are
+the architecture.
+
 ## Things that look like performance problems and are not
 
 * **The first request after a sync** on the home page used to be seconds at a

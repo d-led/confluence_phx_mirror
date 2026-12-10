@@ -18,6 +18,11 @@ defmodule ConfluencePhxMirrorWeb.WatchLive do
   `"watch_space"`, `"watch_space_key"` — and it re-checks the reader's access
   itself rather than trusting the page that rendered it, because a mounted
   LiveView outlives the render that started it.
+
+  On the path that renders the page, though, the rows are already there: the
+  request loaded this page and its space to answer at all, and `assign_new/3`
+  is how a static render asks for those copies. So the two lookups belong to
+  the connected mount, which has no request behind it and must check again.
   """
 
   use ConfluencePhxMirrorWeb, :live_view
@@ -43,8 +48,8 @@ defmodule ConfluencePhxMirrorWeb.WatchLive do
     {:ok,
      socket
      |> assign(:reader, reader)
-     |> assign(:page, readable_page(session["watch_page"], scope))
-     |> assign(:space, readable_space(session["watch_space"], scope))
+     |> assign_new(:page, fn _ -> readable_page(session["watch_page"], scope) end)
+     |> assign_new(:space, fn _ -> readable_space(session["watch_space"], scope) end)
      |> assign(:space_key, session["watch_space_key"])
      |> assign_watching()}
   end
