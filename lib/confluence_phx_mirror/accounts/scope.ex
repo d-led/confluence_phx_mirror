@@ -7,11 +7,12 @@ defmodule ConfluencePhxMirror.Accounts.Scope do
   for future per-space scopes without changing every call site.
 
   Whether the reader administers the mirror is decided once, when the scope is
-  built: it consults the config, the account's role and the membership of the
-  synced admin groups, and the last of those is a query. One page asks the
-  question from the layout, the controller, the catalog and every predicate it
-  passes through, so answering it per call would turn one page into several
-  identical lookups.
+  built: it consults the config and the account's role first, which cost
+  nothing, and then the membership of the synced admin groups — answered from
+  the same read that fills `groups`, because every permission question narrows
+  by those anyway. One page asks the question from the layout, the controller,
+  the catalog and every predicate it passes through, so answering it per call
+  would turn one page into several identical lookups.
   """
 
   alias ConfluencePhxMirror.Accounts.{Admins, User}
@@ -24,8 +25,27 @@ defmodule ConfluencePhxMirror.Accounts.Scope do
   def for_user(nil), do: %__MODULE__{}
 
   def for_user(%User{} = user) do
-    admin? = Admins.admin?(user)
-    %__MODULE__{user: user, admin?: admin?, groups: if(admin?, do: [], else: read_groups(user))}
+    case Admins.granted_source(user) do
+      nil -> scoped_by_groups(user)
+      _source -> %__MODULE__{user: user, admin?: true, groups: []}
+    end
+  end
+
+  # Administration through a Confluence group is the one source that has to be
+  # looked up, and the reader's groups are read for every permission question
+  # anyway — so the membership is answered from that list instead of asked for a
+  # second time. The list the answer comes from is the synced one: a group an
+  # administrator granted here, in the account screen, is not a Confluence group
+  # and must not grant administration.
+  defp scoped_by_groups(%User{} = user) do
+    synced = synced_groups(user)
+    admin? = Enum.any?(synced, &(&1 in Admins.admin_groups()))
+
+    %__MODULE__{
+      user: user,
+      admin?: admin?,
+      groups: if(admin?, do: [], else: Enum.uniq(granted_groups(user) ++ synced))
+    }
   end
 
   def user(%__MODULE__{user: user}), do: user
@@ -45,11 +65,17 @@ defmodule ConfluencePhxMirror.Accounts.Scope do
   @spec groups(t()) :: [String.t()]
   def groups(%__MODULE__{groups: groups}), do: groups
 
-  defp read_groups(%User{} = user) do
-    ((user.groups || []) ++ Mirror.groups_of(User.identity_keys(user)))
-    |> Enum.map(&(&1 |> to_string() |> String.trim() |> String.downcase()))
+  defp synced_groups(%User{} = user) do
+    user
+    |> User.identity_keys()
+    |> Mirror.groups_of()
+    |> Enum.map(&normalise_group/1)
     |> Enum.uniq()
   end
+
+  defp granted_groups(%User{groups: groups}), do: Enum.map(groups || [], &normalise_group/1)
+
+  defp normalise_group(name), do: name |> to_string() |> String.trim() |> String.downcase()
 
   @doc """
   The scope a request or socket already carries, or a fresh one for its user.

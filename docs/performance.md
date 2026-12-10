@@ -540,9 +540,9 @@ placed later, so it buys nothing: the mount that runs on connect is already off
 the request, and doing the work there means the first patch the socket sends
 carries the real number instead of a dash followed by a number.
 
-### Two more things the request already had
+### The rest of what the request already had
 
-The same question, asked of the rest of the shell, found two more:
+The same question, asked of the rest of the shell, found three more:
 
 * **The theme.** One request asks for the skin registry three times over — the
   theme's name for `<html>`, the attributes it wears, and the `<style>` it emits
@@ -555,6 +555,12 @@ The same question, asked of the rest of the shell, found two more:
   space up again — two statements for rows the request had loaded, checked and
   handed over in its assigns. It now takes those through `assign_new/3`; the
   connected mount, which has no request behind it, still reads and re-checks.
+* **The reader's groups.** Whether a reader administers the mirror is decided
+  when the scope is built, and one of its three sources is a Confluence group —
+  a query. The scope then reads the reader's groups anyway, because every
+  permission question narrows by them, so the same list now answers both. The
+  account's own two sources (the role, a seeded address) are checked first and
+  still cost nothing; an administrator's groups are never read.
 
 ```
                               before    after
@@ -563,7 +569,7 @@ a page, 14-byte body          1.962 ms  1.348 ms
 a space landing               2.300 ms  2.188 ms
 /health                       0.100 ms  0.089 ms
 statements, a stranger         7         5
-statements, a reader          12         8
+statements, a reader          12         7
 ```
 
 What is left of a page view is the pipeline (0.46 ms, of which `SiteContext`'s

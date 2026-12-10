@@ -88,12 +88,13 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # consulted once: the controller decides whether to answer at all. The readers
   # badge used to ask it too, once per shape (the rail's and the count on a
   # narrow screen), for a page the request had already opened — two statements on
-  # the request's own path, which is why this budget is 8 and not the 14 it was.
+  # the request's own path, which is why this budget is 7 and not the 14 it was.
   # The one answer is a statement — the rule the listings narrow with, asked of
   # the page's Confluence id — where deciding it from the row took four: the
   # page's space, that space's permissions, the page's restrictions, and the
   # space again. The reader itself is read once, by the request, and the islands
-  # are handed that copy.
+  # are handed that copy. The reader's groups are read once, too: the same list
+  # answers whether a group makes them an administrator.
   test "a reader's page view asks the permission rule once", %{conn: conn} do
     conn = log_in(conn, user_fixture(%{email: "reader@example.com"}))
     page = "/spaces/ENG/pages/1002/Architecture+Overview"
@@ -101,6 +102,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 8, "a reader's page view issued #{queries} queries"
+    assert queries <= 7, "a reader's page view issued #{queries} queries"
   end
 end

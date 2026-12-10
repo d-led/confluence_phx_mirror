@@ -29,15 +29,24 @@ defmodule ConfluencePhxMirror.Accounts.Admins do
   @doc "How the account is an administrator, or `nil` when it is not."
   @spec source(User.t() | nil) :: source()
   def source(nil), do: nil
-  def source(%User{role: "admin"}), do: :role
 
   def source(%User{} = user) do
-    cond do
-      seeded?(user.email) -> :seed
-      in_admin_group?(user) -> :group
-      true -> nil
-    end
+    granted_source(user) || if(in_admin_group?(user), do: :group)
   end
+
+  @doc """
+  How the account administers the mirror on its own account, or `nil`.
+
+  The `admin` role and a seeded address are on the row and in the config, so
+  they cost nothing to check. The third source — a Confluence admin group — is a
+  query, and a caller that has the reader's groups in hand already (the scope
+  reads them to narrow every permission question) answers it from that list
+  rather than asking the database the same thing twice.
+  """
+  @spec granted_source(User.t() | nil) :: :role | :seed | nil
+  def granted_source(nil), do: nil
+  def granted_source(%User{role: "admin"}), do: :role
+  def granted_source(%User{} = user), do: if(seeded?(user.email), do: :seed)
 
   @doc "Whether a Confluence admin group, as last synced, includes the account."
   @spec in_admin_group?(User.t()) :: boolean()
