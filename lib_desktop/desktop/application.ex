@@ -179,9 +179,10 @@ defmodule ConfluencePhxMirror.Desktop.Application do
 
     # A window that was closed mid-job left a lease and a run behind; this
     # process is the only one that could own them, so they are settled now
-    # rather than when the lease would have lapsed. See `Gate.release_abandoned/0`
-    # for why that is safe here and not on a deployment.
-    ConfluencePhxMirror.Sync.Gate.release_abandoned()
+    # rather than when the lease would have lapsed. See
+    # `Sync.release_orphaned_lease/0` for why that is safe here and not on a
+    # deployment.
+    ConfluencePhxMirror.Sync.release_orphaned_lease()
     ConfluencePhxMirror.Sync.abandon_abandoned_runs(0)
 
     watch_parent()

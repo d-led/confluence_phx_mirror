@@ -111,6 +111,26 @@ defmodule ConfluencePhxMirror.SyncGateTest do
     end
   end
 
+  describe "the lease a closed window left behind" do
+    test "is settled at start-up, so the launch after it does not wait out the lease" do
+      Repo.query!(
+        "INSERT INTO sync_gate (id, owner, expires_at) VALUES (true, $1, $2) " <>
+          "ON CONFLICT (id) DO UPDATE SET owner = $1, expires_at = $2",
+        ["a-window-that-died", DateTime.add(DateTime.utc_now(), 60, :second)]
+      )
+
+      assert Gate.held?()
+
+      assert Sync.release_orphaned_lease() == 1
+
+      refute Gate.held?()
+      # Nothing was left to settle, which is what a healthy launch finds.
+      assert Sync.release_orphaned_lease() == 0
+      # And the launch that settled it can run its own first job.
+      assert {:ok, :ran} = Gate.exclusive(fn _owner -> :ran end)
+    end
+  end
+
   describe "abandoned runs" do
     test "a running row nobody holds the lock for is reported abandoned" do
       run = insert_run("running")

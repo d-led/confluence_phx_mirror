@@ -3878,4 +3878,25 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
+
+  @doc """
+  Forgets every remembered total, for the next read to count again.
+
+  The cache is keyed by the newest write in the mirror, and some writes are
+  invisible to that key: a rolled-back transaction (the test suite's fixtures),
+  a catalogue swapped for another file, and a purge that removes comments,
+  attachments or labels without moving a page. Those callers know the totals are
+  stale; this is how they say so.
+  """
+  @spec forget_totals() :: :ok
+  def forget_totals, do: Counters.clear()
+
+  @doc """
+  Counts the totals now, so that the reader after a sync does not.
+
+  A sync is what makes them stale, so it is the process that can pay for the
+  scans instead of the first reader who arrives afterwards.
+  """
+  @spec warm_totals() :: :ok
+  def warm_totals, do: Counters.warm()
 end

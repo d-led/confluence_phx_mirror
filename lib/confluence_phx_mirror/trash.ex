@@ -21,7 +21,7 @@ defmodule ConfluencePhxMirror.Trash do
 
   alias ConfluencePhxMirror.{Audit, Blobs.Store, Mirror, Settings}
   alias ConfluencePhxMirror.Audit.Entry
-  alias ConfluencePhxMirror.Mirror.{Counters, Page, Space}
+  alias ConfluencePhxMirror.Mirror.{Page, Space}
   alias ConfluencePhxMirror.Sync.SpaceScope
 
   @doc "Spaces in the trash, newest first, with how many pages go with each."
@@ -102,7 +102,7 @@ defmodule ConfluencePhxMirror.Trash do
   def purge_space(actor, %Space{} = space) do
     with {:ok, %{pages: pages, blob_keys: keys}} <- Mirror.purge_space(space) do
       delete_blobs(keys)
-      Counters.clear()
+      Mirror.forget_totals()
       Audit.log(actor, Space.audit_event_space_purged(space, %{pages: pages}))
       {:ok, %{pages: pages}}
     end
@@ -112,7 +112,7 @@ defmodule ConfluencePhxMirror.Trash do
   def purge_page(actor, %Page{} = page) do
     with {:ok, %{blob_keys: keys}} <- Mirror.purge_page(page) do
       delete_blobs(keys)
-      Counters.clear()
+      Mirror.forget_totals()
       Audit.log(actor, Page.audit_event_purged(page))
       {:ok, :page}
     end
@@ -149,7 +149,7 @@ defmodule ConfluencePhxMirror.Trash do
 
       space ->
         pages = Mirror.trash_space(space, "manual")
-        Counters.clear()
+        Mirror.forget_totals()
         Audit.log(actor, Space.audit_event_space_deleted(space, pages))
         {:ok, %{pages: pages}}
     end
@@ -168,7 +168,7 @@ defmodule ConfluencePhxMirror.Trash do
   def trash_page(actor, %Page{} = page, %Space{} = space) do
     case Mirror.mark_deleted(page.confluence_id, "vanished") do
       {:ok, trashed} ->
-        Counters.clear()
+        Mirror.forget_totals()
         Audit.log(actor, Page.audit_event_trashed(trashed, space))
         {:ok, trashed}
 
@@ -194,7 +194,7 @@ defmodule ConfluencePhxMirror.Trash do
     trashed = Mirror.trash_all_absent()
 
     if trashed > 0 do
-      Counters.clear()
+      Mirror.forget_totals()
 
       Audit.log(
         actor,

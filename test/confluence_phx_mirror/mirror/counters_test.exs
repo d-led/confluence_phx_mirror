@@ -55,4 +55,33 @@ defmodule ConfluencePhxMirror.Mirror.CountersTest do
 
     assert Mirror.any_permissions?()
   end
+
+  test "a catalogue that was swapped out is counted again, not answered from memory" do
+    space = space_fixture()
+    page = page_fixture(space)
+
+    assert %{comments: 0} = Mirror.stats()
+
+    # A comment moves no page and no space, so the version the totals were
+    # computed from stands — the way a rollback leaves it, and the reason a
+    # swapped catalogue needs telling rather than noticing.
+    comment_fixture(page)
+    assert %{comments: 0} = Mirror.stats()
+
+    assert :ok = Mirror.forget_totals()
+
+    assert %{comments: 1} = Mirror.stats()
+  end
+
+  test "warming the totals leaves the reader after a sync one query" do
+    space = space_fixture()
+    page_fixture(space)
+
+    assert QueryCounter.count(fn -> Mirror.stats() end) == 2
+
+    Mirror.forget_totals()
+    assert :ok = Mirror.warm_totals()
+
+    assert QueryCounter.count(fn -> Mirror.stats() end) == 1
+  end
 end

@@ -39,7 +39,7 @@ defmodule ConfluencePhxMirror.Sync.TrashAbsentWorker do
       %Space{} = space ->
         trashed = Mirror.trash_absent_pages(space)
 
-        Mirror.Counters.clear()
+        Mirror.forget_totals()
 
         # Nothing moved means nothing to explain: a job that found the review
         # already settled should not add a line to the audit trail.

@@ -511,7 +511,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   # are different rows; and the space directory is the *site's* list, which is
   # exactly what changed.
   defp forget_answers do
-    ConfluencePhxMirror.Mirror.Counters.clear()
+    ConfluencePhxMirror.Mirror.forget_totals()
     ConfluencePhxMirror.SiteSettings.forget()
     ConfluencePhxMirror.Settings.forget()
     ConfluencePhxMirror.SiteSettings.load()

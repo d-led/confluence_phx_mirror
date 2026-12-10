@@ -549,6 +549,15 @@ defmodule ConfluencePhxMirror.Sync do
   defdelegate last_successful_run(), to: History, as: :last_successful
 
   @doc """
+  Settles a lease nobody is holding, so the launch after a closed window does not
+  wait it out.
+
+  Only a process that knows it is alone may call this: on a deployment the lease
+  is what keeps two nodes from writing one catalogue.
+  """
+  defdelegate release_orphaned_lease(), to: Gate, as: :release_abandoned
+
+  @doc """
   Marks `running` rows as failed when no one holds the sync lock.
 
   A run outlives its row only while its node holds the advisory lock (see
@@ -3133,7 +3142,7 @@ defmodule ConfluencePhxMirror.Sync do
 
     # The home page prints the mirror's totals; the reader who arrives after a
     # sync should not be the one who pays for the scans it made stale.
-    ConfluencePhxMirror.Mirror.Counters.warm()
+    Mirror.warm_totals()
 
     Logger.info("sync finished",
       sync_run_id: run.id,

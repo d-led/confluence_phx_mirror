@@ -332,8 +332,8 @@ k6 run -e PROFILE=throughput -e RPS=300 -e DURATION=60s \
   minutes, which is why the scale suite asks for a longer one. If you see
   `owner … timed out`, that is the fixture, not the mirror.
 * **A cache that outlives a rolled-back transaction.** ETS is not transactional,
-  so the suite clears `Mirror.Counters` before every test. A script that writes
-  rows directly should call `Mirror.Counters.clear/0` too.
+  so the suite calls `Mirror.forget_totals/0` before every test. A script that
+  writes rows directly should call it too.
 * **Search that finds everything.** Generated content shares a vocabulary, so a
   query for a common word matches most pages and looks slow; that is the ranking
   cost of a large result set, and a query for a page-specific phrase is the fair

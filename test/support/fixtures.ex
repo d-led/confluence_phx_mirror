@@ -114,7 +114,7 @@ defmodule ConfluencePhxMirror.Fixtures do
       ConfluencePhxMirror.Repo.query!("DELETE FROM #{table}")
     end
 
-    ConfluencePhxMirror.Mirror.Counters.clear()
+    ConfluencePhxMirror.Mirror.forget_totals()
     :ok
   end
 

@@ -78,7 +78,7 @@ defmodule ConfluencePhxMirror.DataCase do
     # The cached totals are keyed on the newest write in the mirror, and a
     # rolled-back transaction puts the mirror back to an older version without
     # moving that key; every test starts from an empty cache instead.
-    ConfluencePhxMirror.Mirror.Counters.clear()
+    ConfluencePhxMirror.Mirror.forget_totals()
 
     # The same for the theme an administrator chose: a test that stored one
     # would otherwise leave `:persistent_term` — which no rollback touches —
