@@ -31,6 +31,21 @@ defmodule ConfluencePhxMirror.AuthorizationTest do
     assert Authorization.can_read_page?(reader("insider@example.com", ["confluence-users"]), page)
   end
 
+  # The lookup answers the same question the check does, and answers it with the
+  # page itself: given the rule, a page outside the reader's reach is *not
+  # found*, which is the page view sends either way.
+  test "the lookup hides a restricted page when it is given the rule" do
+    page = Mirror.get_page!(ConfluencePhxMirror.Demo.restricted_page_number())
+    outside = Authorization.readable_pages(reader("someone@example.com"))
+    inside = Authorization.readable_pages(reader("insider@example.com", ["confluence-users"]))
+
+    assert {:error, :not_found} = Mirror.find_page_by_path("ENG", page.confluence_id, outside)
+    assert {:ok, found} = Mirror.find_page_by_path("ENG", page.confluence_id, inside)
+    assert found.id == page.id
+
+    assert {:ok, _page} = Mirror.find_page_by_path("ENG", page.confluence_id)
+  end
+
   test "a space restricted to signed-in users hides itself from anonymous readers" do
     space = Mirror.get_space_by_key("PROD")
 

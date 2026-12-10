@@ -167,8 +167,12 @@ defmodule ConfluencePhxMirrorWeb.Api.V1.PageController do
 
   def by_path(conn, params) do
     with {id, ""} <- Integer.parse(to_string(params["id"])),
-         {:ok, page} <- Mirror.find_page_by_path(params["space"] || params["spaceKey"], id),
-         true <- readable?(conn, page) do
+         {:ok, page} <-
+           Mirror.find_page_by_path(
+             params["space"] || params["spaceKey"],
+             id,
+             readable_pages(conn)
+           ) do
       json(conn, Presenter.page(page))
     else
       _ -> error(conn, 404, "Page is not mirrored.")

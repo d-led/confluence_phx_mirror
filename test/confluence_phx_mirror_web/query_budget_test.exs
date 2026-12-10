@@ -50,8 +50,8 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     overview = QueryCounter.count(fn -> get(conn, ~p"/spaces/ENG/overview") end)
     landing = QueryCounter.count(fn -> get(conn, ~p"/spaces/ENG") end)
 
-    assert overview <= 14, "space overview issued #{overview} queries"
-    assert landing <= 17, "space landing issued #{landing} queries"
+    assert overview <= 11, "space overview issued #{overview} queries"
+    assert landing <= 13, "space landing issued #{landing} queries"
   end
 
   # The rail's readers badge is rendered twice (the rail's, and the count where
@@ -62,7 +62,9 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # socket's question — nothing about the two controls is in the answer. The
   # shell's space window is a menu's contents, so the screen's own tree is what
   # the sidebar draws and the switcher asks for its list when it connects. What
-  # is left is the content version, the page, and the rule for it.
+  # is left is the content version, the request's own reader, and the page — the
+  # readable-pages rule rides inside that last statement (`find_page_by_path/3`
+  # narrows by it), so the page is not read and then judged.
   test "deep page rendering stays bounded", %{conn: conn} do
     get(conn, "/spaces/ENG/pages/1002/Architecture+Overview")
 
@@ -82,21 +84,21 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     search = QueryCounter.count(fn -> get(conn, ~p"/search?q=rate") end)
     people = QueryCounter.count(fn -> get(conn, ~p"/people") end)
 
-    assert search <= 17, "search issued #{search} queries"
+    assert search <= 16, "search issued #{search} queries"
     assert people <= 6, "people directory issued #{people} queries"
   end
 
   # A reader's page view is where the permission rule is consulted, and it is
-  # consulted once: the controller decides whether to answer at all. The readers
-  # badge used to ask it too, once per shape (the rail's and the count on a
-  # narrow screen), for a page the request had already opened — two statements on
-  # the request's own path, which is why this budget is 5 and not the 14 it was.
-  # The one answer is a statement — the rule the listings narrow with, asked of
-  # the page's Confluence id — where deciding it from the row took four: the
-  # page's space, that space's permissions, the page's restrictions, and the
-  # space again. The reader itself is read once, by the request, and the islands
-  # are handed that copy; the reader's groups are read once, too, and the same
-  # list answers whether a group makes them an administrator.
+  # consulted once — inside the statement that reads the page: `find_page_by_path/3`
+  # takes the readable-pages rule and finds nothing for a page outside the
+  # reader's reach, which is the same 404 an unmirrored page gets. Asking after
+  # the page was read cost a round trip on every page view, which is why this
+  # budget is 4 and not the 5 it was (nor the 14 before that). The readers badge
+  # used to ask it too, once per shape (the rail's and the count on a narrow
+  # screen), for a page the request had already opened. The reader itself is
+  # read once, by the request, and the islands are handed that copy; the reader's
+  # groups are read once, too, and the same list answers whether a group makes
+  # them an administrator.
   test "a reader's page view asks the permission rule once", %{conn: conn} do
     conn = log_in(conn, user_fixture(%{email: "reader@example.com"}))
     page = "/spaces/ENG/pages/1002/Architecture+Overview"
@@ -104,6 +106,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 5, "a reader's page view issued #{queries} queries"
+    assert queries <= 4, "a reader's page view issued #{queries} queries"
   end
 end

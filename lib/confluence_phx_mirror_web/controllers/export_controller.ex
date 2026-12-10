@@ -92,8 +92,8 @@ defmodule ConfluencePhxMirrorWeb.ExportController do
 
   defp readable_page(conn, space_key, id) do
     with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, id),
-         true <- Authorization.can_read_page?(scope(conn), page) do
+         {:ok, page} <-
+           Mirror.find_page_by_path(space_key, id, Authorization.readable_pages(scope(conn))) do
       {:ok, page}
     else
       _ -> NotFound.call(conn, "That page is not mirrored.")

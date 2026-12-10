@@ -1725,21 +1725,35 @@ defmodule ConfluencePhxMirror.Mirror do
     |> Repo.all()
   end
 
-  @doc "Finds a page by space key and Confluence id."
-  def find_page_by_path(space_key, confluence_id) do
+  @doc """
+  Finds a page by space key and its Confluence id.
+
+  `filter` narrows the query with the caller's readable-pages rule
+  (`Authorization.readable_pages/1`) — the query carries the page binding as
+  `:page`, which the rule refers to. Passed, a page the reader may not open is
+  *not found*, which is the answer this app gives a page outside a reader's
+  reach and a page that was never mirrored alike, so the permission question
+  costs no second round trip. Omitted, the caller has already decided.
+  """
+  def find_page_by_path(space_key, confluence_id, filter \\ nil) do
     from(p in Page,
+      as: :page,
       join: s in assoc(p, :space),
       where:
         s.key == ^String.upcase(space_key) and p.confluence_id == ^confluence_id and
           is_nil(p.deleted_at),
       preload: [space: s]
     )
+    |> narrow_page_query(filter)
     |> Repo.one()
     |> case do
       nil -> {:error, :not_found}
       page -> {:ok, page}
     end
   end
+
+  defp narrow_page_query(query, nil), do: query
+  defp narrow_page_query(query, filter), do: filter.(query)
 
   @doc """
   Finds a page by space key and exact title.

@@ -55,8 +55,8 @@ defmodule ConfluencePhxMirrorWeb.AttachmentController do
 
     with {:ok, space} <- Mirror.find_space(space_key),
          true <- Authorization.can_read_space?(scope, space),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, page_id),
-         true <- Authorization.can_read_page?(scope, page) do
+         {:ok, _page} <-
+           Mirror.find_page_by_path(space_key, page_id, Authorization.readable_pages(scope)) do
       :ok
     else
       _ -> :error

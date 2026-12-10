@@ -265,17 +265,18 @@ capacities.
 
 | screen | statements (pinned) |
 | --- | --- |
-| a page view | 3 (an administrator), 5 (a reader) |
-| space landing (`/spaces/:key`) | 17 |
-| space overview (`/spaces/:key/overview`) | 14 |
+| a page view | 3 (an administrator), 4 (a reader) |
+| space landing (`/spaces/:key`) | 13 |
+| space overview (`/spaces/:key/overview`) | 11 |
 | home page | 9 |
-| search (`q=rate`) | 17 |
+| search (`q=rate`) | 16 |
 | people directory | 6 |
 
 The landing is the space's home page, so it pays for a page view plus the
-space's own chrome; a page view on its own is the three the controller spends.
-The reader's rail and the compact readers badge are two mounts of
-`PagePresenceLive` and ask nothing on the request path.
+space's own chrome; a page view on its own is the three the controller spends —
+the content version, the request's own reader, and the page. The reader's rail
+and the compact readers badge are two mounts of `PagePresenceLive` and ask
+nothing on the request path.
 
 Throughput is not in this table, because a load figure dates the machine it ran
 on. Run `scripts/load-test.sh` to compare a change; the statement counts are the
@@ -439,15 +440,19 @@ over the demo space:
 
 | screen | first request in the VM | steady | in-process, steady | `hey -n 800 -c 25` |
 | --- | --- | --- | --- | --- |
-| page view, 48 KB | 14 | **3** | 3.1 ms | 0.8–1.8k rps |
-| page view, 34 KB | 11 | **3** | 2.5 ms | 1.8k rps |
-| space landing, 57 KB | 15 | **5** | 2.8 ms | 0.7–1.0k rps |
-| `/health` | 3 | **2** | 1.0 ms | 2.9–4.9k rps |
+| page view, 48 KB | 13 | **2** | 2.6–2.9 ms | 0.8–1.8k rps |
+| page view, 34 KB | 10 | **2** | 1.9–2.5 ms | 1.8k rps |
+| space landing, 57 KB | 14 | **4** | 2.3–2.8 ms | 0.7–1.0k rps |
+| `/health` | 3 | **2** | 0.6–1.0 ms | 2.9–4.9k rps |
 
-A page view's three statements are the counters probe (which is the content
-version), the sync-run window the footer names, and the page itself. The landing
-adds the space's own two. The first request in a VM is the expensive one because
-it fills the bundle, the counters and the version with it.
+A stranger's page view is two statements: the content version, and the page.
+The readable-pages rule rides inside that second statement — `find_page_by_path/3`
+narrows by it, and a page outside the reader's reach is then not found rather
+than found and refused, which is the same 404 an unmirrored page gets. Measured
+as a pair on this box, the folded lookup took 0.80 ms against 0.98 for the two
+statements it replaced. The landing's four add the space and its permissions.
+The first request in a VM is the expensive one because it fills the bundle, the
+counters and the version with it.
 
 The rps column is `hey` with `CM_READER_RATE_LIMIT_PER_MINUTE` raised, and every
 run in it answered **800 × 200**: a page view under the default limit (240 HTML
@@ -456,8 +461,8 @@ number that is the limiter's speed, not the mirror's. Read the status
 distribution before the requests/sec. Even so the figure moves with the machine
 — the long page measured 821 and then 1,803 rps minutes apart on a box at load
 9–11 — so the statement column is the one to keep. What it says is that a page
-view asks the database one question about the page; everything else the screen
-draws comes from the shell, whose answers are kept against the content version.
+view asks the database about its own page and nothing else; the chrome around it
+is the shell's, and the shell's answers are kept against the content version.
 
 ### The pool is not a knob to turn up
 

@@ -210,7 +210,7 @@ defmodule ConfluencePhxMirrorWeb.AccessTest do
       end)
     end
 
-    test "the people directory closes with it", %{conn: conn} do
+    test "the people directory closes with it" do
       TestConfig.with([anonymize_contributors: true], fn ->
         assert build_conn() |> get(~p"/people/557058:jane.doe") |> html_response(404)
         assert {:error, {:redirect, %{to: "/"}}} = build_conn() |> live(~p"/people")

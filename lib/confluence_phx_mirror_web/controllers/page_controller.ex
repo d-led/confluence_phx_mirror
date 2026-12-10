@@ -59,8 +59,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
 
   def show(conn, %{"space_key" => space_key, "id" => id, "slug" => slug}) do
     with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, id),
-         true <- readable?(conn, page) do
+         {:ok, page} <- Mirror.find_page_by_path(space_key, id, readable_pages(conn)) do
       if Page.slug_match?(page, slug) do
         render_page(conn, page)
       else
@@ -76,8 +75,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   # rather than redirect to itself.
   def show(conn, %{"space_key" => space_key, "id" => id}) do
     with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, id),
-         true <- readable?(conn, page) do
+         {:ok, page} <- Mirror.find_page_by_path(space_key, id, readable_pages(conn)) do
       if Page.slug_match?(page, "") do
         render_page(conn, page)
       else
@@ -161,9 +159,8 @@ defmodule ConfluencePhxMirrorWeb.PageController do
 
   def blog_post(conn, %{"key" => space_key, "id" => id} = params) do
     with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, id),
-         true <- page.type == "blogpost",
-         true <- readable?(conn, page) do
+         {:ok, page} <- Mirror.find_page_by_path(space_key, id, readable_pages(conn)),
+         true <- page.type == "blogpost" do
       open_blog_post(conn, page, params["slug"] || "")
     else
       _ -> NotFound.call(conn, "That blog post is not mirrored.")
@@ -363,7 +360,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   # here, a crumb names an ancestor, an outgoing link names what this page
   # points at. None of them may name a page its reader cannot open, so the same
   # filter the sidebar uses is applied to each.
-  defp readable_pages(conn), do: &Authorization.restrict_pages(&1, scope(conn))
+  defp readable_pages(conn), do: Authorization.readable_pages(scope(conn))
 
   # The storage a page already carries is what tells its emoji shortcodes apart
   # from the same words in prose, so the view hands it to both passes.

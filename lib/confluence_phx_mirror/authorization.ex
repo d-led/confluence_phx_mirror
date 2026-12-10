@@ -196,6 +196,17 @@ defmodule ConfluencePhxMirror.Authorization do
     end
   end
 
+  @doc """
+  `restrict_pages/2` as something to narrow a query with.
+
+  `Mirror.find_page_by_path/3` takes it, so the rule is applied inside the
+  statement that reads the page: one the reader may not open is then *not
+  found* rather than found and then refused. Both answers are the same 404
+  here, and asking twice was a round trip on every page view.
+  """
+  @spec readable_pages(Scope.t()) :: (Ecto.Queryable.t() -> Ecto.Queryable.t())
+  def readable_pages(%Scope{} = scope), do: &restrict_pages(&1, scope)
+
   # A space with no synced read permissions is open — to a reader this deployment
   # admitted, because the sync account could read it and nobody narrowed it. A
   # stranger is not that reader: on a public site the same silence would mean
