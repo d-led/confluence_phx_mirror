@@ -171,7 +171,13 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
 
       assert {:error, {:unauthorized, _}} = DcHttpSource.spaces([])
 
-      line = ConfluencePhxMirror.Sync.Log.entries() |> Enum.find(&(&1.message =~ " 401 "))
+      # The log ring is shared with every test that runs beside this one, so the
+      # line asked about is the newest 401 rather than the first.
+      line =
+        ConfluencePhxMirror.Sync.Log.entries()
+        |> Enum.filter(&(&1.message =~ " 401 "))
+        |> List.last()
+
       assert line.message =~ "signed in with a session cookie"
     end
 
