@@ -313,11 +313,24 @@ defmodule ConfluencePhxMirrorWeb.PageController do
     # without a resync; on a body the sync already converted it changes nothing.
     page = with_emoticons(page)
     space = page.space
-    filter = readable_pages(conn)
+    # The bundle is read once and kept until the content moves. What it narrows
+    # to depends on the reader, so where everybody sees the same page it is one
+    # bundle for all of them, and where they do not it is filed under what the
+    # rule asks about (`Authorization.viewer_key/1`): their identities and
+    # groups, not their name.
+    same_for_everyone? = Authorization.uniform_readership?(scope(conn))
+    filter = if same_for_everyone?, do: nil, else: readable_pages(conn)
+
+    bundle =
+      Mirror.page_view_bundle(page,
+        kind: kind,
+        filter: filter,
+        viewer: if(same_for_everyone?, do: :everyone, else: Authorization.viewer_key(scope(conn)))
+      )
 
     breadcrumbs =
       case kind do
-        :page -> page |> Mirror.breadcrumbs(filter: filter) |> crumb_paths(space)
+        :page -> crumb_paths(bundle.breadcrumbs, space)
         :blog -> [space_crumb(space), %{title: "Blog", path: URLs.space_blog_path(space.key)}]
       end
 
@@ -328,18 +341,18 @@ defmodule ConfluencePhxMirrorWeb.PageController do
       page: page,
       kind: kind,
       space: space,
-      tree: tree_for(scope(conn), space, page, kind),
+      tree: bundle.tree,
       breadcrumbs: breadcrumbs,
-      children: children_window(scope(conn), page),
-      child_count: Mirror.count_children(page, filter: filter),
-      attachments: Mirror.attachments(page),
+      children: bundle.children,
+      child_count: bundle.child_count,
+      attachments: bundle.attachments,
       comments?: not Publishing.exclude_comments?(),
-      comments: page |> Mirror.comments() |> Enum.map(&with_emoticons/1),
+      comments: Enum.map(bundle.comments, &with_emoticons/1),
       # One answer for the whole page: a stranger may read a public page, and
       # then it names nobody — byline, comment authors, profiles, presence.
       identities?: Publishing.identities?(scope(conn)),
-      backlinks: Mirror.backlinks(page, filter: filter),
-      outgoing_links: Mirror.outgoing_links(page, filter: filter),
+      backlinks: bundle.backlinks,
+      outgoing_links: bundle.outgoing_links,
       admin?: Scope.admin?(scope(conn)),
       sync_path: URLs.page_sync_path(space.key, page.confluence_id),
       resync_path: URLs.page_resync_path(space.key, page.confluence_id)
@@ -360,22 +373,6 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   end
 
   defp with_emoticons(content), do: content
-
-  # A front page in a big space has hundreds of children, and a page that lists
-  # them all is a page nobody scrolls: the view shows a window, the count says
-  # how much is behind it, and the space's catalog pages through the rest.
-  @child_window 10
-
-  defp children_window(scope, page) do
-    pages = Mirror.children(page, limit: @child_window)
-    Authorization.readable_pages(scope, pages)
-  end
-
-  # The sidebar follows the reader: the trail to this page, its siblings and its
-  # children, and nothing a reader may not open. A blog post is not part of the
-  # page tree, so its view gets the space's roots instead.
-  defp tree_for(scope, space, _page, :blog), do: Authorization.branch(scope, space.id)
-  defp tree_for(scope, space, page, :page), do: Authorization.branch(scope, space.id, page)
 
   # A crumb keeps the identity it was built with — the space's home page id, a
   # page's Confluence id — because the breadcrumb component needs it to avoid

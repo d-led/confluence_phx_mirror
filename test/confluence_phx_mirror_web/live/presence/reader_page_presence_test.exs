@@ -107,6 +107,42 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
     assert has_element?(badge, "#page-presence-compact-count", "2")
   end
 
+  # The page's own data — ancestors, children, files, comments — is read once
+  # and kept until the content moves (`Mirror.page_view_bundle/2`). Presence is
+  # not part of it: the widget is rendered into the answer and its process tracks
+  # the reader, so a page answered from the kept bundle still counts who is here,
+  # and the rail's widget still follows them when they arrive.
+  test "a page answered from the kept bundle still carries the live widget", %{conn: conn} do
+    answered = fn ->
+      conn |> get(@page) |> html_response(200) |> LazyHTML.from_fragment()
+    end
+
+    first = answered.()
+    second = answered.()
+
+    for document <- [first, second] do
+      assert document
+             |> LazyHTML.query("#page-presence-count")
+             |> LazyHTML.text()
+             |> String.trim() ==
+               "1"
+
+      assert document
+             |> LazyHTML.query("#page-presence-compact-count")
+             |> LazyHTML.text()
+             |> String.trim() == "1"
+    end
+
+    jane = user_fixture(%{display_name: "Jane"})
+    {:ok, rail, _html} = conn |> init_test_session(%{"user_id" => jane.id}) |> open_page(@page)
+
+    sam = user_fixture(%{display_name: "Sam"})
+    {:ok, _sam, _html} = conn |> init_test_session(%{"user_id" => sam.id}) |> open_page(@page)
+
+    assert has_element?(rail, "#page-presence-count", "2")
+    assert has_element?(rail, "#page-presence-readers li", "Sam")
+  end
+
   test "a reader the restricted page is shared with is on it", %{conn: conn} do
     reader = in_group(Demo.page_readers())
 

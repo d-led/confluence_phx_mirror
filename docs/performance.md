@@ -384,6 +384,37 @@ count, the Watch button, the space switcher, the header search), each resolving
 its reader in its own process: that is a scope per island, and the next step
 there is caching the reader's resolution rather than the statements.
 
+### A page view reads its bundle once
+
+The nine questions a page view asked about the same page — ancestors, children
+and their count, files, comments, links in and out, the sidebar branch — are one
+bundle now (`Mirror.page_view_bundle/2`), kept until the content moves the way
+the totals are, and filed under `Authorization.viewer_key/1`: the reader's
+identities and groups, which is what the permission rule asks about, so a bundle
+narrowed for one reader is never handed to another. A changed permission row
+moves the version the bundle is kept against, and a reader who joins a group is
+answered afresh because their key changed.
+
+Statements per page view, warm (the first request after a change still reads):
+
+| | before | after |
+| --- | --- | --- |
+| a stranger | 19 | 9 |
+| an administrator | 22 | 14 |
+| a signed-in reader on a site with permissions | 38 | 30 |
+
+What is left is the shell: the switcher's space list, the footer's last sync,
+the page's own lookup, and — for a signed-in reader — the scope each LiveView
+island resolves. Those are the next round trips to fold, and after them the
+render itself, not the database, is what a page costs.
+
+Nothing live is in the bundle. Presence, the Watch button and a page's live
+embeds keep their own processes and are rendered into every answer, so a page
+served from the kept bundle still shows who is reading it and follows them as
+they arrive (`reader_page_presence_test.exs` holds that to a test). The table is
+bounded: at 10,000 entries it is dropped whole rather than grown, because every
+entry can be read again.
+
 ### SQLite: a pool of one is a queue
 
 The desktop build reads a catalogue file, and it ran with `pool_size: 1` on the

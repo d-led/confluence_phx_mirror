@@ -66,10 +66,12 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # it resolves the page and the space it was handed and asks once for the
   # reader's watch list. A constant handful, not one per row on the screen.
   test "deep page rendering stays bounded", %{conn: conn} do
+    get(conn, "/spaces/ENG/pages/1002/Architecture+Overview")
+
     queries =
       QueryCounter.count(fn -> get(conn, "/spaces/ENG/pages/1002/Architecture+Overview") end)
 
-    assert queries <= 22, "page view issued #{queries} queries"
+    assert queries <= 14, "page view issued #{queries} queries"
   end
 
   # "rate" is a word the mirror knows few of, which is the case the fragment pass
@@ -100,6 +102,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 40, "a reader's page view issued #{queries} queries"
+    assert queries <= 30, "a reader's page view issued #{queries} queries"
   end
 end

@@ -2703,6 +2703,61 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   @doc """
+  Everything a page view draws around one page: its ancestors, its children and
+  how many there are, its files, its comments, the pages that link here, the
+  links it makes, and the sidebar branch.
+
+  One page view asks for all of it, so it is read in one call and kept until the
+  content moves, the way the totals are kept. The rows are small (titles and
+  slugs, not bodies), and the version that decides whether they are still good is
+  the one the totals use: a write to any page, a space, or a permission drops
+  them.
+
+  `:viewer` is what keeps one reader's answer from being another's: a bundle
+  narrowed by `:filter` describes the pages *that* reader may open, and is filed
+  under the key the caller gives for them (`Authorization.viewer_key/1` — their
+  identities and groups, which are what the rule asks about). A caller that
+  narrows nothing passes `:everyone`, and every reader shares the bundle.
+
+  The page is the one a page view already has: read with its space
+  (`find_page_by_path/2` does that), because a crumb names the space and a second
+  read of it would be the round trip this exists to save.
+  """
+  @spec page_view_bundle(Page.t(), keyword()) :: map()
+  def page_view_bundle(%Page{} = page, opts \\ []) do
+    kind = Keyword.get(opts, :kind, :page)
+    filter = Keyword.get(opts, :filter)
+    viewer = Keyword.get(opts, :viewer, :everyone)
+
+    Counters.fetch({:page_view, page.id, kind, viewer}, fn ->
+      read_page_view(page, kind, filter, opts)
+    end)
+  end
+
+  @page_view_children 10
+
+  defp read_page_view(page, kind, filter, opts) do
+    narrowed = if filter, do: [filter: filter], else: []
+
+    %{
+      breadcrumbs: if(kind == :page, do: breadcrumbs(page, narrowed), else: []),
+      children:
+        children(page, narrowed ++ [limit: Keyword.get(opts, :children, @page_view_children)]),
+      child_count: count_children(page, narrowed),
+      attachments: attachments(page),
+      comments: comments(page),
+      backlinks: backlinks(page, narrowed),
+      outgoing_links: outgoing_links(page, narrowed),
+      tree: branch_tree(page.space_id, branch_page(page, kind), narrowed)
+    }
+  end
+
+  # A blog post is not part of the space's tree, so its view gets the space's
+  # roots instead of the trail it is not on.
+  defp branch_page(_page, :blog), do: nil
+  defp branch_page(page, _kind), do: page
+
+  @doc """
   The part of a space's tree the sidebar draws around `page`.
 
   A page view used to load every page of its space to draw the sidebar: at a

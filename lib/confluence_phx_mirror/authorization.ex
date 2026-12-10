@@ -412,6 +412,37 @@ defmodule ConfluencePhxMirror.Authorization do
   end
 
   @doc """
+  What a reader's answers depend on: their identities, their groups, and whether
+  the mirror treats them as a stranger.
+
+  Two readers with the same key are shown the same pages, so an answer computed
+  for one of them describes the other. This is what a cache of a reader-shaped
+  answer is filed under: the groups are read at the request that asks, and the
+  permission rows themselves are part of the version the answer is kept against,
+  so a reader who joins a group is answered afresh and a changed permission drops
+  the answer for everybody.
+  """
+  @spec viewer_key(Scope.t()) :: term()
+  def viewer_key(%Scope{} = scope) do
+    if Scope.admin?(scope) do
+      :admin
+    else
+      subjects =
+        case scope do
+          %Scope{user: %User{} = user} ->
+            Enum.map(User.identity_keys(user) ++ Scope.groups(scope), &downcased/1)
+
+          %Scope{} ->
+            []
+        end
+        |> Enum.uniq()
+        |> Enum.sort()
+
+      {:reader, subjects, stranger?(scope)}
+    end
+  end
+
+  @doc """
   The sidebar branch for `page` (or the space's roots without one), with the
   pages the reader may not open left out.
 
