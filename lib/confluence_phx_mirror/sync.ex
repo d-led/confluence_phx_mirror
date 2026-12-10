@@ -1088,7 +1088,7 @@ defmodule ConfluencePhxMirror.Sync do
         # Restrictions and permissions are in by now, so the groups the content
         # depends on can finally be asked about.
         record_phase(opts, "groups")
-        {group_rows, group_errors} = refresh_groups(source, opts)
+        {group_rows, group_errors} = refresh_groups(source, opts, :every)
 
         # Last, because it is about people rather than content: the bylines are
         # all in, so the faces can be asked for without asking twice.
@@ -1169,9 +1169,9 @@ defmodule ConfluencePhxMirror.Sync do
   end
 
   # The people half of a run, on request: every identity the mirror knows is
-  # asked which groups it is in, and every group the content names is read for
-  # its members. No page is listed and no page body is read, so it is cheap
-  # enough for "somebody was added to a group, say so now".
+  # asked which groups it is in, and every group the site lists is read for its
+  # members — the direction that reaches people who never authored anything.
+  # No page is listed and no page body is read.
   defp do_run(:people, source, opts) do
     # The operator asked exactly this question, so the per-run cap that keeps a
     # snapshot bounded does not apply.
@@ -1181,7 +1181,7 @@ defmodule ConfluencePhxMirror.Sync do
     {members, people_errors, _refreshed} = sync_groups(source, opts)
 
     record_phase(opts, "groups")
-    {group_rows, group_errors} = refresh_groups(source, opts)
+    {group_rows, group_errors} = refresh_groups(source, opts, :every)
     {faces, face_errors} = sync_people(source, opts)
 
     stats =
@@ -1950,24 +1950,53 @@ defmodule ConfluencePhxMirror.Sync do
     MapSet.difference(known, MapSet.new(refreshed))
   end
 
-  defp refresh_groups(source, opts) do
+  # How many groups a run reads is set by how wide the run is. A run that meets
+  # the site as a whole may learn about people through any group, so it reads
+  # every group the site lists. A run about some content reads the groups that
+  # content names: every group of the site is its whole user directory in
+  # requests, and a sync of one space that pays it looks hung rather than busy.
+  defp refresh_groups(source, opts, scope \\ :referenced)
+
+  defp refresh_groups(source, opts, :referenced) do
+    wanted = groups_to_refresh()
+
+    cond do
+      # A group whose members the site pages through is asked for by the group
+      # the site itself knows, and the list that names it is names and ids —
+      # reading it costs nothing next to reading members.
+      function_exported?(source, :each_group_member_page, 3) ->
+        keys = MapSet.new(wanted, &elem(&1, 1))
+        read_groups(source, opts, &MapSet.member?(keys, Mirror.GroupMember.key(&1.name)))
+
+      function_exported?(source, :group_members, 2) ->
+        Enum.reduce(wanted, {0, []}, &refresh_group(source, &1, &2, opts))
+
+      true ->
+        {0, []}
+    end
+  end
+
+  defp refresh_groups(source, opts, :every) do
     cond do
       # A group whose members the site pages through is read a page at a time:
       # a group can be the whole staff, and holding it in memory is what breaks
       # a site with hundreds of thousands of people.
-      function_exported?(source, :each_group_member_page, 3) -> stream_groups(source, opts)
-      function_exported?(source, :group_members, 2) -> list_groups(source, opts)
-      true -> {0, []}
+      function_exported?(source, :each_group_member_page, 3) ->
+        read_groups(source, opts, fn _group -> true end)
+
+      function_exported?(source, :group_members, 2) ->
+        list_groups(source, opts)
+
+      true ->
+        {0, []}
     end
   end
 
-  # Every group the site lists, not only the ones the content refers to: a
-  # group's membership is how a mirror learns about people who never authored
-  # anything and never signed in.
-  defp stream_groups(source, opts) do
+  defp read_groups(source, opts, wanted?) do
     case source.groups(opts) do
       {:ok, groups} ->
         groups
+        |> Enum.filter(wanted?)
         |> Enum.uniq_by(&Mirror.GroupMember.key(&1.name))
         |> Enum.reduce({0, []}, &stream_group(source, &1, &2, opts))
 

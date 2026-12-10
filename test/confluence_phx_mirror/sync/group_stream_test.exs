@@ -27,6 +27,27 @@ defmodule ConfluencePhxMirror.Sync.GroupStreamTest do
     assert [%{display_name: "Chat"}] = Mirror.group_members("robot")
   end
 
+  test "a run about one space reads the groups that space names, not every group" do
+    TestConfig.put(:paged_group_source, [
+      %{
+        name: "product-team",
+        id: "8f14e45f",
+        pages: [[%{account_id: "557058:ada", display_name: "Ada Liu"}]]
+      },
+      %{
+        name: "robot",
+        id: "c4ca4238",
+        pages: [[%{account_id: "557058:bot", display_name: "Chat"}]]
+      }
+    ])
+
+    assert {:ok, run} = Sync.run(:space, space_key: "PROD", source: PagedGroupSource)
+
+    assert run.stats["group_members"] == 1
+    assert Mirror.member_of_group?(["557058:ada"], "product-team")
+    refute Mirror.identity_known?(["557058:bot"])
+  end
+
   test "a member the site no longer lists loses the group" do
     assert {:ok, _run} = Sync.run(:snapshot, source: PagedGroupSource)
 
