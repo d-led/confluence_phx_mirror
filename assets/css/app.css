@@ -720,12 +720,12 @@ html[data-variant="dark"] #theme-menu a[href="/theme/dark"]::after {
   --information-macro-tone: var(--color-info);
 }
 
-/* A note is purple, as it is in Confluence — a note and an `info` are two
+/* A note is yellow, as it is on the site — a note and an `info` are two
    different asides, and drawing both blue loses the one distinction the author
-   chose. The theme's own accent is black in the light palette, so the tone is
-   Confluence's own: the colour its note badge and border are drawn with. */
+   chose. The palette's only yellow is its warning tone, which is exactly what a
+   note is painted with, so the tone is borrowed rather than invented. */
 .confluence-content .confluence-information-macro-note {
-  --information-macro-tone: #998dd9;
+  --information-macro-tone: var(--color-warning);
 }
 
 /* A note is a note: Confluence draws a page with lines on it, not the `i` an
@@ -746,12 +746,20 @@ html[data-variant="dark"] #theme-menu a[href="/theme/dark"]::after {
   mask: var(--note-glyph) center / contain no-repeat;
 }
 
+/* A warning is red, not the palette's yellow: the yellow is the note's now, and
+   a warning that shares it is a warning a reader skims past. */
 .confluence-content .confluence-information-macro-warning {
-  --information-macro-tone: var(--color-warning);
+  --information-macro-tone: var(--color-error);
 }
 
+/* An error is red too — on the site both are — so the badge tells them apart (a
+   triangle with `!` against a circle with ✕) and the tone is one step deeper,
+   which is what "this one is final" looks like. */
 .confluence-content .confluence-information-macro-error {
-  --information-macro-tone: var(--color-error);
+  --information-macro-tone: light-dark(
+    color-mix(in oklab, var(--color-error) 82%, black),
+    var(--color-error)
+  );
 }
 
 .confluence-content .confluence-information-macro-icon {
