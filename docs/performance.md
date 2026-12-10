@@ -513,6 +513,33 @@ three times whether it carried an emoticon or not (1.85 ms of the 4.9), and it
 now looks for the markup with one literal search per needle and skips the passes
 when there is nothing to replace (0.41 ms).
 
+### Presence belongs to the socket
+
+The readers badge is rendered twice into every page view — the rail's widget, and
+the count where the rail is hidden — and each mount asked the permission rule
+whether the reader may read the page. For a page the request had already opened,
+answered and handed to the island: two statements a signed-in reader paid on
+every page view, for an answer already on the path.
+
+A static render is the request's own path, so it now asks nothing about presence.
+It draws the widget with a dash where the number goes, and the socket fills it
+when it connects — a connected mount is off the request, and by then the page has
+been answered.
+
+```
+a stranger's page view   7 statements    7 statements (the rule answers a public page without one)
+a reader's page view    14 statements   12 statements
+```
+
+The distinction is worth keeping in the code: presence may arrive *after* the
+page (a count of who is here is about the moment, not the content), which is why
+it is allowed to load post-mount while the page's own data is not.
+
+A first value pushed with `send_after/3` from the static render is the same work
+placed later, so it buys nothing: the mount that runs on connect is already off
+the request, and doing the work there means the first patch the socket sends
+carries the real number instead of a dash followed by a number.
+
 ## Things that look like performance problems and are not
 
 * **The first request after a sync** on the home page used to be seconds at a
