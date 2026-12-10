@@ -910,14 +910,14 @@ defmodule ConfluencePhxMirror.SyncTest do
     end
 
     test "a page that comes back is served again on the next sync" do
-      demo_snapshot!()
+      demo_sync!()
       space = Repo.get_by!(Space, key: "ENG")
       page = Repo.get_by!(Page, confluence_id: 1009)
 
       assert {:ok, _trashed} = Trash.trash_page({:system, "a test"}, page, space)
       assert {:error, :not_found} = Mirror.find_page(1009)
 
-      demo_snapshot!()
+      demo_sync!()
 
       assert {:ok, back} = Mirror.find_page(1009)
       assert back.deleted_at == nil, "the site lists it, so it is live again"
@@ -926,26 +926,26 @@ defmodule ConfluencePhxMirror.SyncTest do
     end
 
     test "a page an administrator trashed is not resurrected by a sync" do
-      demo_snapshot!()
+      demo_sync!()
       page = Repo.get_by!(Page, confluence_id: 1009)
 
       assert {:ok, _trashed} = Mirror.mark_deleted(1009, "manual")
 
-      demo_snapshot!()
+      demo_sync!()
 
       assert {:error, :not_found} = Mirror.find_page(1009), "a person's decision outlives a sync"
       assert Repo.get!(Page, page.id).deleted_reason == "manual"
     end
 
     test "a page the site lists again is no longer reported absent" do
-      demo_snapshot!()
+      demo_sync!()
       space = Repo.get_by!(Space, key: "ENG")
 
       {_marked, 0} = Mirror.mark_absent(space, [1000, 1001, 1002])
       assert {:ok, absent} = Mirror.find_page(1009)
       assert absent.absent_since
 
-      demo_snapshot!()
+      demo_sync!()
 
       assert {:ok, back} = Mirror.find_page(1009)
       assert back.absent_since == nil, "we just read it, so it is not missing"

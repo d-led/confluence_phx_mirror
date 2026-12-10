@@ -65,7 +65,7 @@ defmodule ConfluencePhxMirror.SiteSettingsTest do
   end
 
   test "a run reads the site's own configuration into the mirror" do
-    demo_snapshot!()
+    demo_sync!()
 
     assert SiteSettings.title() == "Demo Confluence"
     assert SiteSettings.lang() == "en-GB"

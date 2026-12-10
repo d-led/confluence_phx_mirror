@@ -121,10 +121,50 @@ defmodule ConfluencePhxMirror.Fixtures do
   defp deadlock?(%Postgrex.Error{postgres: %{code: :deadlock_detected}}), do: true
   defp deadlock?(_other), do: false
 
-  @doc "Mirrors the bundled demo snapshot and returns the finished sync run."
+  @doc """
+  Makes sure the bundled demo site is mirrored, and returns `:ok`.
+
+  A run happens only when the mirror does not hold the site already: the suite
+  commits one copy of it before any test (`test/test_helper.exs`), and this is
+  every setup asking that it is there. A second run over a site that has not
+  changed still writes — a space's `synced_at` is when it was read, and
+  rewriting it takes a lock on every space row — so two tests setting
+  themselves up at once each hold what the other waits for: `deadlock
+  detected`, and the run fails. Skipping the run is what makes the setup a read.
+
+  A test tagged `:empty_mirror` has emptied the tables inside its own
+  transaction, so it is not mirrored there and gets the run it asked for.
+  """
+  @spec demo_snapshot!() :: :ok
   def demo_snapshot! do
+    unless mirrored?() do
+      demo_sync!()
+    end
+
+    # What a finished run leaves behind for the reader: the mirror's totals,
+    # ready to be printed without a scan. A test that asks for the site gets the
+    # same starting point whether the run happened or the site was there.
+    Mirror.warm_totals()
+
+    :ok
+  end
+
+  @doc """
+  Runs the bundled demo snapshot, whether or not the mirror holds the site.
+
+  For the tests that are about a run — a page the site lists again, a
+  configuration the site states — rather than about having the site.
+  """
+  @spec demo_sync!() :: term()
+  def demo_sync! do
     {:ok, run} = Sync.run(:snapshot, gate: ConfluencePhxMirror.UnclaimedGate)
     run
+  end
+
+  # Whether the site's content is in the mirror this process can see: empty in a
+  # test that emptied it, present in every other test.
+  defp mirrored? do
+    Repo.exists?(Page)
   end
 
   @doc "A user with a deterministic e-mail."
