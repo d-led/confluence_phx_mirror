@@ -16,11 +16,12 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
     as failed by `Sync`, and the job is failed with the same sentence, so Oban's
     own attempt count decides whether it is tried again.
 
-  A sync that is already in flight makes this tick a no-op: the run it would
-  have started would have copied the same pages (see `Sync.Gate`), and the next
-  tick is soon enough. A verify pass holding the lock reads as the same thing —
-  one tick lost to a pass of a few minutes, rather than a queue of pulls behind
-  it.
+  A sync that is already in flight makes this pull wait for its turn: the gate
+  belongs to one run at a time (`Sync.Gate`), and a job that answered `:ok`
+  instead was a run that never happened — the row read "completed", the screen
+  said nothing, and not one request had been made. That is what an operator's
+  press saw while a sweep was still reading the site one space at a time. A
+  verify pass holding the lock is the same wait, a minute at a time.
   """
 
   use Oban.Worker,
@@ -49,8 +50,12 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
           Sync.paused_wait()
 
         {:error, :already_running} ->
-          Logger.info("a sync is already running; this scheduled pull waits for the next tick")
-          :ok
+          # A wait, not a `:ok`: reporting success for a run that never started is
+          # the one thing this worker must not do. Oban snoozes without spending an
+          # attempt, and the pull runs as soon as the gate is free — whoever asked
+          # for it, the schedule or a person.
+          Logger.info("a sync is already running; this pull waits for its turn")
+          {:snooze, 60}
 
         {:error, message} ->
           {:error, message}

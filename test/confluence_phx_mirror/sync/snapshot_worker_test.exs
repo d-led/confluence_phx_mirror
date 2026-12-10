@@ -13,7 +13,7 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorkerTest do
   alias ConfluencePhxMirror.Audit.Event
   alias ConfluencePhxMirror.Confluence.{EmptyListingSource, FailingSource}
   alias ConfluencePhxMirror.Repo
-  alias ConfluencePhxMirror.Sync.{SnapshotWorker, SyncRun}
+  alias ConfluencePhxMirror.Sync.{Gate, SnapshotWorker, SyncRun}
   alias ConfluencePhxMirror.TestConfig
 
   setup do
@@ -60,6 +60,30 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorkerTest do
 
     assert last_run().status == "failed"
     assert last_run().error =~ "unreachable"
+  end
+
+  # A press that lands while a sweep or another pull holds the gate used to come
+  # back `:ok`: the job read "completed", the operator was told nothing, and not
+  # one request had been made — a sync that never happened, reported as one.
+  test "a run that finds another one in flight waits for it instead of finishing" do
+    runs_before = Repo.aggregate(SyncRun, :count)
+
+    result =
+      Gate.exclusive(fn _owner ->
+        perform_job(SnapshotWorker, %{"trigger" => "the admin dashboard, by ops@example.com"})
+      end)
+
+    assert {:ok, {:snooze, 60}} = result
+    assert Repo.aggregate(SyncRun, :count) == runs_before
+  end
+
+  test "the schedule's own tick waits for the run in flight too" do
+    runs_before = Repo.aggregate(SyncRun, :count)
+
+    result = Gate.exclusive(fn _owner -> perform_job(SnapshotWorker, %{}) end)
+
+    assert {:ok, {:snooze, 60}} = result
+    assert Repo.aggregate(SyncRun, :count) == runs_before
   end
 
   defp configure_source(source), do: TestConfig.put(:source, source)
