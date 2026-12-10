@@ -86,7 +86,7 @@ defmodule ConfluencePhxMirror.Mirror.Search do
     fields? = Enum.any?(Filters.field_keys(), &(field_params[&1] not in [nil, ""]))
 
     cond do
-      q == "" and not fields? ->
+      Filters.empty?(params) ->
         {:ok, [], []}
 
       q != "" and not fields? ->

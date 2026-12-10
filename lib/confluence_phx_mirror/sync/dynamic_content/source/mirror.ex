@@ -11,7 +11,7 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.Source.Mirror do
 
   alias ConfluencePhxMirror.Authorization
   alias ConfluencePhxMirror.Mirror
-  alias ConfluencePhxMirror.Mirror.{Page, Search}
+  alias ConfluencePhxMirror.Mirror.Page
   alias ConfluencePhxMirror.Sync.DynamicContent.Items
 
   @impl true
@@ -89,7 +89,7 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.Source.Mirror do
 
   @impl true
   def search(%Page{} = host, cql) do
-    with {:ok, results} <- Search.search(cql) do
+    with {:ok, results} <- Mirror.search_cql(cql) do
       {:ok, results |> Enum.map(& &1.page) |> visible_to(host)}
     end
   end

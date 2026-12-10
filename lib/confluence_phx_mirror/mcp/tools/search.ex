@@ -16,7 +16,7 @@ defmodule ConfluencePhxMirror.Mcp.Tools.Search do
   alias ConfluencePhxMirror.Authorization
   alias ConfluencePhxMirror.Mcp.Args
   alias ConfluencePhxMirror.Mcp.Tools.Pages
-  alias ConfluencePhxMirror.Mirror.Search
+  alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Publishing
 
   # The arguments the UI's advanced form sends; anything else in a tool call
@@ -70,7 +70,7 @@ defmodule ConfluencePhxMirror.Mcp.Tools.Search do
     # keeping the matches that are in the spaces asked for.
     scan = if spaces == [], do: limit, else: max(limit * 5, 50)
 
-    case Search.search(query, limit: scan, start: 0) do
+    case Mirror.search_cql(query, limit: scan, start: 0) do
       {:ok, results} ->
         hits =
           scope
@@ -86,7 +86,7 @@ defmodule ConfluencePhxMirror.Mcp.Tools.Search do
   end
 
   defp structured(params, scope, opts) do
-    case Search.structured(params, opts) do
+    case Mirror.search_structured(params, opts) do
       {:ok, results, _terms} ->
         hits = Authorization.readable_results(scope, results)
         {:ok, %{text: results_text(hits), structured: %{"results" => Enum.map(hits, &hit/1)}}}

@@ -9,7 +9,23 @@ defmodule ConfluencePhxMirror.Mirror.Search.FiltersTest do
 
   use ExUnit.Case, async: true
 
+  alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Mirror.Search.Filters
+
+  describe "the filters a request names" do
+    test "none at all is an answer, not an empty result" do
+      assert Mirror.search_request(%{}) == :nothing
+      assert Mirror.search_request(%{"q" => "   ", "sort" => "newest"}) == :nothing
+    end
+
+    test "a text box alone names a search" do
+      assert Mirror.search_request(%{"q" => " rate limit "}) == {:ok, %{"q" => "rate limit"}}
+    end
+
+    test "a field filter alone names a search" do
+      assert Mirror.search_request(%{"space" => "DS"}) == {:ok, %{"space" => "DS"}}
+    end
+  end
 
   describe "the updated filter" do
     test "today means since this morning" do

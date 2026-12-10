@@ -26,7 +26,6 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
   alias ConfluencePhxMirror.Authorization
   alias ConfluencePhxMirror.Catalog
   alias ConfluencePhxMirror.Mirror
-  alias ConfluencePhxMirror.Mirror.Search
   alias ConfluencePhxMirror.Publishing
   alias ConfluencePhxMirror.Settings
 
@@ -113,7 +112,7 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
     filters = take_filters(params)
 
     {results, terms, error} =
-      case Search.structured(filters, limit: page_size(), sort: sort_of(filters["sort"])) do
+      case Mirror.search_structured(filters, limit: page_size(), sort: sort_of(filters["sort"])) do
         {:ok, results, terms} ->
           {Authorization.readable_results(socket.assigns.current_scope, results), terms, nil}
 

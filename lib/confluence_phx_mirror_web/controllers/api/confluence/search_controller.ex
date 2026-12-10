@@ -10,7 +10,7 @@ defmodule ConfluencePhxMirrorWeb.Api.Confluence.SearchController do
   use ConfluencePhxMirrorWeb, :controller
 
   alias ConfluencePhxMirror.Authorization
-  alias ConfluencePhxMirror.Mirror.Search
+  alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirrorWeb.Api.V1.Presenter
 
   def index(conn, params) do
@@ -20,7 +20,7 @@ defmodule ConfluencePhxMirrorWeb.Api.Confluence.SearchController do
       start = parse_int(params["start"], 0)
       limit = params["limit"] |> parse_int(25) |> min(100) |> max(1)
 
-      case Search.search(cql, start: start, limit: limit) do
+      case Mirror.search_cql(cql, start: start, limit: limit) do
         {:ok, results} ->
           results = Authorization.readable_results(conn.assigns.current_scope, results)
 

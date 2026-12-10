@@ -78,6 +78,21 @@ defmodule ConfluencePhxMirror.Mirror.Search.Filters do
     do:
       ~w(space spaces labels label types type creator ancestor updated updated_after from to title)
 
+  @doc """
+  Whether the parameters name nothing to search for: no text in any of the four
+  boxes and no field filter.
+
+  A screen shows its idle state for this answer, and the API refuses the request:
+  an empty result would read as "the mirror holds nothing like that", which is
+  not what a request without a query means.
+  """
+  @spec empty?(params()) :: boolean()
+  def empty?(params) do
+    params = normalise(params)
+
+    compose_text(params) == "" and Enum.all?(field_keys(), &(params[&1] in [nil, ""]))
+  end
+
   defp words(value), do: value |> to_string() |> String.replace("\"", " ") |> squash()
 
   defp phrase(value) do

@@ -30,7 +30,7 @@ defmodule ConfluencePhxMirror.Mirror do
 
   alias ConfluencePhxMirror.Accounts.User
   alias ConfluencePhxMirror.Audit
-  alias ConfluencePhxMirror.Mirror.{PageRestriction, SpacePermission}
+  alias ConfluencePhxMirror.Mirror.{PageRestriction, Search, SpacePermission}
   alias ConfluencePhxMirror.Publishing
   alias ConfluencePhxMirror.Repo
 
@@ -214,6 +214,30 @@ defmodule ConfluencePhxMirror.Mirror do
       |> Repo.all()
     end)
   end
+
+  # ---------------------------------------------------------------------------
+  # Search
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  The filters a search request names, or `:nothing` when it names none.
+
+  The v1 API refuses `:nothing` rather than answering it: an empty result would
+  read as "the mirror holds no such page", which is not what a request that
+  names no query means.
+  """
+  @spec search_request(map()) :: {:ok, map()} | :nothing
+  def search_request(params) do
+    filters = Search.Filters.normalise(params)
+
+    if Search.Filters.empty?(filters), do: :nothing, else: {:ok, filters}
+  end
+
+  @doc "Structured search: the reader's filters, answered as ranked pages."
+  defdelegate search_structured(params, opts \\ []), to: Search, as: :structured
+
+  @doc "Raw CQL, for the Confluence-compatible endpoint and the mirror's own macros."
+  defdelegate search_cql(query, opts \\ []), to: Search, as: :search
 
   # ---------------------------------------------------------------------------
   # Permissions

@@ -20,7 +20,8 @@ defmodule ConfluencePhxMirrorWeb.HeaderSearchLive do
 
   alias ConfluencePhxMirror.Accounts.Scope
   alias ConfluencePhxMirror.Authorization
-  alias ConfluencePhxMirror.Mirror.{Search, URLs}
+  alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.Mirror.URLs
   alias ConfluencePhxMirrorWeb.LiveUserAuth
 
   # A suggestion, not a result page: five lines fit under the box before the
@@ -93,7 +94,7 @@ defmodule ConfluencePhxMirrorWeb.HeaderSearchLive do
   end
 
   defp hits(scope, query) do
-    case Search.structured(%{"q" => query}, limit: @window) do
+    case Mirror.search_structured(%{"q" => query}, limit: @window) do
       {:ok, results, _terms} ->
         scope |> Authorization.readable_results(results) |> Enum.map(&hit/1)
 
