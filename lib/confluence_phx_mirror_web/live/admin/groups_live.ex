@@ -169,9 +169,9 @@ defmodule ConfluencePhxMirrorWeb.Admin.GroupsLive do
               id="group-members-empty"
               class="px-5 py-4 text-sm text-base-content/70"
             >
-              The sync has read no member for this group. Confluence Cloud answers only
-              "which groups is this account in", so a group whose members have not authored
-              anything here stays empty until somebody runs a people sync over them.
+              No member of this group has been read yet. A sync of one space settles
+              membership one person at a time; a group's roster is read by a sync of the
+              whole site, or by <em>Sync people</em> above.
             </p>
 
             <div :if={@members != []} class="overflow-x-auto">

@@ -27,7 +27,7 @@ defmodule ConfluencePhxMirror.Sync.GroupStreamTest do
     assert [%{display_name: "Chat"}] = Mirror.group_members("robot")
   end
 
-  test "a run about one space reads the groups that space names, not every group" do
+  test "a run about one space reads no group roster at all" do
     TestConfig.put(:paged_group_source, [
       %{
         name: "product-team",
@@ -43,8 +43,8 @@ defmodule ConfluencePhxMirror.Sync.GroupStreamTest do
 
     assert {:ok, run} = Sync.run(:space, space_key: "PROD", source: PagedGroupSource)
 
-    assert run.stats["group_members"] == 1
-    assert Mirror.member_of_group?(["557058:ada"], "product-team")
+    assert run.stats["group_members"] == 0
+    refute Mirror.identity_known?(["557058:ada"])
     refute Mirror.identity_known?(["557058:bot"])
   end
 

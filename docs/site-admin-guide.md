@@ -1058,17 +1058,22 @@ the account row says so.
 
 ### Asking the site again, without waiting for a pull
 
-The site's flags are written by a run that sees the site's people, which every
-run does *except* a single page: group memberships are re-read, and each identity
-the mirror knows is asked for its own status. On a scheduled mirror that means
-the next pull — hourly by default.
+The site's flags are written by a run that sees the site's people. Every run asks
+for the status of the identities the mirror knows, and settles group membership
+**one person at a time** — "which groups is this account in". A group's *roster*
+("who is in this group") is a different, far more expensive question: one request
+per fifty people, so a group that is the whole staff is thousands of calls. It is
+read by a sync of the whole site and by the button below, never by a sync of one
+space or of one page.
+
+On a scheduled mirror that means the next pull — hourly by default.
 
 When that is too long (somebody was removed from an admin group, or switched off
 this morning), both screens that show people have the same button:
 
 | Screen | Button | What it reads |
 | --- | --- | --- |
-| *Users & tokens* → header | *Re-read people* | every group the content names, and each account's status. **No page is listed and no body is read** |
+| *Users & tokens* → header | *Re-read people* | every group the site lists, and each account's status. **No page is listed and no body is read** |
 | *Confluence identities* | *Sync with Confluence* | the same run |
 
 It queues a job rather than running in the request, so the answer arrives in the
