@@ -31,10 +31,14 @@ defmodule ConfluencePhxMirror.Confluence.ErrorText do
   def describe(nil), do: "the site did not answer"
 
   # The token: the one failure a person repairs in a minute, and the one this
-  # used to spell as a tuple with an HTML body in it.
+  # used to spell as a tuple with an HTML body in it. The sentence names both
+  # doors, because a Data Center install answers the same 401 for an expired
+  # `JSESSIONID` as for a revoked token, and "paste a new token" is the wrong
+  # instruction for the first.
   def describe({:unauthorized, _detail}) do
-    "the site refused the token (HTTP 401 Unauthorized). " <>
-      "A Confluence API token expires and can be revoked — open the connection and paste a new one."
+    "the site refused the credential (HTTP 401 Unauthorized). A Confluence API " <>
+      "token expires and can be revoked, and a session cookie dies with the " <>
+      "browser session it came from — open the connection and paste a fresh one."
   end
 
   # 403 is both "wrong token" and "right token, no permission", so the sentence

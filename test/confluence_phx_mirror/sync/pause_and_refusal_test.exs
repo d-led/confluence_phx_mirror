@@ -292,11 +292,11 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
              Sync.run(:space, space_key: "ENG", source: ExpiredTokenSource, force: true)
 
     assert message =~ "refused 10 reads in a row"
-    assert message =~ "refused the token (HTTP 401 Unauthorized)"
+    assert message =~ "refused the credential (HTTP 401 Unauthorized)"
 
     run = last_space_run()
     assert run.status == "failed"
-    assert run.error =~ "refused the token"
+    assert run.error =~ "refused the credential"
   end
 
   defp last_space_run do

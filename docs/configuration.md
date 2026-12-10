@@ -118,7 +118,7 @@ together or not at all, so a save that reports an error changed nothing.
 | `CM_DC_TOKEN` | – | Data Center personal access token, sent as `Authorization: Bearer`. `CM_ATL_TOKEN` is **not** used in its place: a Cloud token is a credential for a different service, and sending it to a Data Center host is a mistake the mirror does not make for you |
 | `CM_DC_USERNAME` / `CM_DC_PASSWORD` | – | Data Center Basic credentials, for an instance that has Basic enabled. A token wins when both are configured |
 | `CM_PLUGIN_TIMEOUT_MS` / `CM_PLUGIN_MAX_LENGTH` / `CM_PLUGIN_MAX_REDUCTIONS` | `2000` / `60000` / `5000000` | What a plugin script may spend before the sandbox stops it. `/admin/plugins` shows whatever is configured here |
-| `CM_DC_COOKIE` | – | Data Center session cookie (`JSESSIONID=…`), for an instance whose API tokens are switched off. Sent only when no token is configured, and it expires with the browser session it came from |
+| `CM_DC_COOKIE` | – | Data Center session cookie, for an instance whose API tokens are switched off. Either `JSESSIONID=…` or the bare value your browser's cookie table shows — an unnamed value is sent under the name `JSESSIONID`. Sent only when no token is configured, and it expires with the browser session it came from |
 | `CM_SYNTHETIC_SPACES` / `CM_SYNTHETIC_PAGES` | `10` / `100` | generated spaces, and pages per space, when `CM_SOURCE=synthetic` |
 | `CM_SYNTHETIC_BRANCHING` | `10` | children per page in the generated tree |
 | `CM_SPACES` | all | comma-separated space keys: naming any makes them the whitelist, and a snapshot then trashes every mirrored space the listing does not contain (see [pulling content](site-admin-guide.md#pulling-content)). `sync.spaces` adds to this list at runtime |

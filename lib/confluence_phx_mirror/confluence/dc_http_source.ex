@@ -31,8 +31,10 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
       `https://wiki.example.com/confluence` (`CM_CONFLUENCE_SITE`)
     * `:api_token` – a personal access token, sent as `Authorization: Bearer`
       (`CM_DC_TOKEN` — not `CM_ATL_TOKEN`, which is a Cloud credential)
-    * `:cookie` – a session cookie (`JSESSIONID=…`), for an install reached through
-      a browser session; it expires with that session (`CM_DC_COOKIE`)
+    * `:cookie` – a session cookie, for an install reached through a browser
+      session; it expires with that session (`CM_DC_COOKIE`). Either the
+      `JSESSIONID=…` pair or the bare value a browser's cookie table shows is
+      accepted, because pasting the value is what a person does
     * `:username` + `:password` – optional Basic credentials, for an instance
       that has Basic enabled and no token (`CM_DC_USERNAME`, `CM_DC_PASSWORD`)
     * `:spaces`, `:page_size`, `:requests_per_second`, `:burst`, `:retries` as
@@ -84,6 +86,48 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
 
   @impl true
   def web_url, do: WebAddress.web_url(base_url())
+
+  @doc """
+  Who the install says this client is — the one call that answers "does this
+  connection work, and as whom?" without reading any content.
+
+  DC answers `/rest/api/user/current` with the account's own name and address, so
+  a `401` here means the credential in force was not accepted at all: an expired
+  `JSESSIONID`, or a token this install does not take. Which one it was is what
+  `credential_door/0` names, and what the sync log's refusal line reports.
+  """
+  @spec probe() :: {:ok, map()} | {:error, term()}
+  def probe do
+    with {:ok, url} <- build_url("/user/current", %{}),
+         {:ok, body} <- request_json("/user/current", %{}) do
+      {:ok,
+       %{
+         base_url: base_url(),
+         url: url,
+         display_name: body["displayName"] || body["username"],
+         email: body["email"],
+         account_id: body["userKey"] || body["accountId"],
+         door: credential_door()
+       }}
+    end
+  end
+
+  @doc """
+  What this client signs a request with, in words — "a session cookie", "a
+  personal access token", "a username and password", "no credential at all".
+
+  A window and a log line say it, because a `401` from a token the site ignores
+  and a `401` from a session that expired read exactly alike.
+  """
+  @spec credential_door() :: String.t()
+  def credential_door do
+    case credential() do
+      {:bearer, _token} -> "a personal access token"
+      {:cookie, _header} -> "a session cookie"
+      {:basic, _encoded} -> "a username and password"
+      :none -> "no credential at all"
+    end
+  end
 
   @impl true
   def spaces(_opts) do
@@ -705,7 +749,7 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   defp refused(url, status, elapsed, body) do
     Log.add(
       if(status >= 500, do: :error, else: :warn),
-      "GET #{url} #{status} #{elapsed} ms#{said(body)}",
+      "GET #{url} #{status} #{elapsed} ms#{said(body)}; signed in with #{door()}",
       %{kind: :http, url: url, status: status}
     )
   end
@@ -876,25 +920,57 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   end
 
   defp auth_headers do
+    case credential() do
+      {:bearer, token} -> [{"authorization", "Bearer " <> token}]
+      {:cookie, header} -> [{"cookie", header}]
+      {:basic, encoded} -> [{"authorization", "Basic " <> encoded}]
+      :none -> []
+    end
+  end
+
+  # What this client signs a request with — the three doors, in the order that
+  # survives longest: a token outlives a password, and a password outlives the
+  # browser session a cookie belongs to.
+  defp credential do
     config = config()
 
     cond do
-      is_binary(config[:api_token]) and config[:api_token] != "" ->
-        [{"authorization", "Bearer " <> config[:api_token]}]
+      present?(config[:api_token]) ->
+        {:bearer, config[:api_token]}
 
-      is_binary(config[:cookie]) and config[:cookie] != "" ->
-        [{"cookie", config[:cookie]}]
+      present?(config[:cookie]) ->
+        {:cookie, cookie_header(config[:cookie])}
 
       is_binary(config[:username]) and is_binary(config[:password]) ->
-        [
-          {"authorization",
-           "Basic " <> Base.encode64("#{config[:username]}:#{config[:password]}")}
-        ]
+        {:basic, Base.encode64("#{config[:username]}:#{config[:password]}")}
 
       true ->
-        []
+        :none
     end
   end
+
+  # An operator pastes what their browser shows them, and a browser's cookie
+  # table shows a session's *value*. Confluence answers `Cookie: <value>` with
+  # "Client must be authenticated to access this resource" — no cookie was
+  # named, so no session was found — so a paste that names no cookie is given
+  # the name DC gives it. A whole `Cookie:` line copied out of a request is read
+  # too, because that is the other shape a person has in front of them.
+  defp cookie_header(pasted) do
+    cookie =
+      pasted
+      |> String.replace(~r/\r?\n/, " ")
+      |> String.trim()
+      |> String.replace(~r/^cookie:\s*/i, "")
+      |> String.trim()
+
+    if Regex.match?(~r/^[A-Za-z0-9_.\-]+=/, cookie), do: cookie, else: "JSESSIONID=" <> cookie
+  end
+
+  # What the refusal says the client signed in with, so an expired session and a
+  # token the site ignores do not read alike in the log.
+  defp door, do: credential_door()
+
+  defp present?(value), do: is_binary(value) and String.trim(value) != ""
 
   defp format_cql_time(%DateTime{} = time) do
     time |> DateTime.truncate(:second) |> Calendar.strftime("%Y-%m-%d %H:%M")

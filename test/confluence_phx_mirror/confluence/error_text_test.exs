@@ -12,12 +12,16 @@ defmodule ConfluencePhxMirror.Confluence.ErrorTextTest do
 
   alias ConfluencePhxMirror.Confluence.ErrorText
 
-  test "an expired token is named as a token, and the fix is pasting a new one" do
+  # Both doors answer the same 401, so the sentence names both: a Data Center
+  # install refusing an expired session and Cloud refusing a revoked token are
+  # the same status and a different repair.
+  test "a refused credential names both doors, and the fix is pasting a fresh one" do
     sentence = ErrorText.describe({:unauthorized, "<!DOCTYPE html><html>Unauthorized</html>"})
 
     assert sentence =~ "401"
-    assert sentence =~ "token"
-    assert sentence =~ "paste a new one"
+    assert sentence =~ "API token"
+    assert sentence =~ "session cookie"
+    assert sentence =~ "paste a fresh one"
     refute sentence =~ "DOCTYPE"
   end
 

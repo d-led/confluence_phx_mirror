@@ -132,6 +132,49 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert {:ok, []} = DcHttpSource.spaces([])
     end
 
+    # A browser's cookie table shows the session's *value*, and a value sent as
+    # the whole `Cookie` header names no cookie: Confluence answers it with "Client
+    # must be authenticated to access this resource", which reads like a wrong
+    # credential rather than an unread one.
+    test "a session cookie pasted as its value alone is sent as a named cookie" do
+      put_config(api_token: nil, cookie: "abc123")
+
+      stub(fn conn ->
+        assert header(conn, "cookie") == "JSESSIONID=abc123"
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    test "a whole cookie line copied out of a request is read as its cookies" do
+      put_config(api_token: nil, cookie: "Cookie: JSESSIONID=abc123")
+
+      stub(fn conn ->
+        assert header(conn, "cookie") == "JSESSIONID=abc123"
+        Req.Test.json(conn, %{"results" => []})
+      end)
+
+      assert {:ok, []} = DcHttpSource.spaces([])
+    end
+
+    # An expired session and a token the site ignores answer the same 401, and
+    # the line has to say which of them the client presented.
+    test "a refusal says which credential the request was signed in with" do
+      put_config(api_token: nil, cookie: "abc123")
+
+      stub(fn conn ->
+        conn
+        |> Req.Test.json(%{"message" => "Client must be authenticated"})
+        |> Map.put(:status, 401)
+      end)
+
+      assert {:error, {:unauthorized, _}} = DcHttpSource.spaces([])
+
+      line = ConfluencePhxMirror.Sync.Log.entries() |> Enum.find(&(&1.message =~ " 401 "))
+      assert line.message =~ "signed in with a session cookie"
+    end
+
     test "a token outranks a cookie left over from a browser session" do
       put_config(cookie: "JSESSIONID=abc123")
 
@@ -153,6 +196,46 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       end)
 
       assert {:ok, []} = DcHttpSource.spaces([])
+    end
+  end
+
+  # The one call that answers "does this connection work, and as whom?" before a
+  # sync is pointed at a site — what `mix confluence.probe` runs.
+  describe "the probe" do
+    test "names the account the install reports, and the door the request went through" do
+      put_config(api_token: nil, cookie: "abc123")
+
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/user/current"
+        assert header(conn, "cookie") == "JSESSIONID=abc123"
+
+        Req.Test.json(conn, %{
+          "username" => "admin",
+          "email" => "a@dmin.com",
+          "userKey" => "2c968083a255059201a25506b66e0000"
+        })
+      end)
+
+      assert {:ok, info} = DcHttpSource.probe()
+
+      assert info.base_url == @base_url
+      assert info.display_name == "admin"
+      assert info.email == "a@dmin.com"
+      assert info.account_id == "2c968083a255059201a25506b66e0000"
+      assert info.door == "a session cookie"
+    end
+
+    test "hands the refusal back with the site's own words, for the task to name" do
+      put_config(api_token: nil, cookie: "abc123")
+
+      stub(fn conn ->
+        conn
+        |> Req.Test.json(%{"message" => "Client must be authenticated to access this resource."})
+        |> Map.put(:status, 401)
+      end)
+
+      assert {:error, {:unauthorized, body}} = DcHttpSource.probe()
+      assert body =~ "Client must be authenticated"
     end
   end
 
