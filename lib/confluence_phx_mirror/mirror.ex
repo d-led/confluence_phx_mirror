@@ -1058,6 +1058,12 @@ defmodule ConfluencePhxMirror.Mirror do
   Replaces what we know about one group's membership with what Confluence just
   said. A member who left the group disappears here, which is the point.
 
+  A read that names the members already stored writes nothing. Deleting and
+  re-inserting identical rows would lock every row of the group for a change
+  that is not one — and two reads of the same unchanged site, which is what a
+  test run or an overlap of a scheduled and a pressed sync does, then hold what
+  the other waits for: `deadlock detected` on rows neither of them changed.
+
   This is the group-first direction: "who is in this group". Confluence Cloud
   no longer answers it, so live sites learn membership the other way round —
   see `replace_subject_groups/2`.
@@ -1073,11 +1079,34 @@ defmodule ConfluencePhxMirror.Mirror do
       |> Enum.uniq_by(& &1.subject_key)
 
     Repo.transaction(fn ->
-      Repo.delete_all(from m in GroupMember, where: m.group_key == ^group_key)
+      if members_changed?(group_key, rows) do
+        Repo.delete_all(from m in GroupMember, where: m.group_key == ^group_key)
 
-      if rows != [], do: Repo.insert_all(GroupMember, rows)
+        if rows != [], do: Repo.insert_all(GroupMember, rows)
+      end
+
       length(rows)
     end)
+  end
+
+  # Whether what the site just said differs from what is stored, in anything but
+  # the time it was read. `seen_in` is left out on purpose: it says which read
+  # wrote a row, and a row that is still true does not need a new one.
+  defp members_changed?(group_key, rows) do
+    stored =
+      from(m in GroupMember,
+        where: m.group_key == ^group_key,
+        select: {m.subject_key, m.email, m.account_id, m.display_name}
+      )
+      |> Repo.all()
+      |> Enum.sort()
+
+    named =
+      rows
+      |> Enum.map(&{&1.subject_key, &1.email, &1.account_id, &1.display_name})
+      |> Enum.sort()
+
+    stored != named
   end
 
   @doc """
