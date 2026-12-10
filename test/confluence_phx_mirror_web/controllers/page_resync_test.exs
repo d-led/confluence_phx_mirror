@@ -83,8 +83,28 @@ defmodule ConfluencePhxMirrorWeb.PageResyncTest do
   test "the forced press is drawn inside the caret's panel", %{conn: conn} do
     document = LazyHTML.from_fragment(html_response(get(conn, page_path()), 200))
 
-    inside = "#sync-page-more .dropdown-content #{resync_control()}"
+    inside = "#sync-page-more-panel #{resync_control()}"
     assert LazyHTML.query(document, inside) |> Enum.count() == 1
+  end
+
+  # The caret holds a second reading of the same press: this page and its files,
+  # with nothing read about the people who wrote it. It is one form with two
+  # submit addresses, so the entry carries the plain press's path plus the query
+  # that says so.
+  test "the caret offers the page without anyone's membership", %{conn: conn} do
+    document = LazyHTML.from_fragment(html_response(get(conn, page_path()), 200))
+
+    inside = "#sync-page-more-panel #sync-page-content"
+    assert LazyHTML.query(document, inside) |> Enum.count() == 1
+
+    conn
+    |> post(URLs.page_sync_path("ENG", Demo.open_page()) <> "?identities=skip")
+    |> redirected_to()
+
+    assert_enqueued(
+      worker: PageWorker,
+      args: %{"confluence_id" => Demo.open_page_number(), "identities" => "skip"}
+    )
   end
 
   defp page_path, do: URLs.page_path("ENG", Demo.open_page(), Demo.open_page_slug())

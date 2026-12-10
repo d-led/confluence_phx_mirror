@@ -64,8 +64,27 @@ defmodule ConfluencePhxMirrorWeb.SpaceResyncTest do
   test "the forced press is drawn inside the caret's panel", %{conn: conn} do
     document = LazyHTML.from_fragment(html_response(get(conn, space_path()), 200))
 
-    inside = "#sync-space-more .dropdown-content #{resync_control()}"
+    inside = "#sync-space-more-panel #{resync_control()}"
     assert LazyHTML.query(document, inside) |> Enum.count() == 1
+  end
+
+  # The second reading of the space's press: the space's pages and files, with
+  # nobody's membership read. A site whose biggest group is the whole staff is
+  # where this saves the run.
+  test "the caret offers the space without anyone's membership", %{conn: conn} do
+    document = LazyHTML.from_fragment(html_response(get(conn, space_path()), 200))
+
+    assert LazyHTML.query(document, "#sync-space-more-panel #sync-space-content")
+           |> Enum.count() == 1
+
+    conn
+    |> post(URLs.space_sync_path("ENG") <> "?identities=skip")
+    |> redirected_to()
+
+    assert_enqueued(
+      worker: SpaceWorker,
+      args: %{"space_key" => "ENG", "identities" => "skip"}
+    )
   end
 
   # The space's press belongs to the page's own row of facts and presses, so the

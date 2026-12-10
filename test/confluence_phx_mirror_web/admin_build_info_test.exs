@@ -2,9 +2,15 @@ defmodule ConfluencePhxMirrorWeb.AdminBuildInfoTest do
   @moduledoc """
   The admin footer names the build an administrator is looking at, and reader
   pages do not.
+
+  Serial, because the build the footer reads is one value for the whole node:
+  `BuildInfo.cache/1` puts it in `:persistent_term`, and a page mounted by a
+  test running beside this one would read — or be the reason for — the same
+  entry. The suite saw it once: the stamp's test found the dev label another
+  file's page had loaded first.
   """
 
-  use ConfluencePhxMirrorWeb.ConnCase, async: true
+  use ConfluencePhxMirrorWeb.ConnCase, async: false
 
   import ConfluencePhxMirror.Fixtures
   import Phoenix.LiveViewTest

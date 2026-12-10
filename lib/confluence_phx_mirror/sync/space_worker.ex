@@ -26,12 +26,15 @@ defmodule ConfluencePhxMirror.Sync.SpaceWorker do
 
   @impl true
   def perform(%Oban.Job{id: job_id, args: %{"space_key" => space_key} = args}) do
-    case Sync.run(:space,
-           space_key: space_key,
-           job_id: job_id,
-           actor: @actor,
-           trigger: trigger(args),
-           force: force?(args)
+    case Sync.run(
+           :space,
+           [
+             space_key: space_key,
+             job_id: job_id,
+             actor: @actor,
+             trigger: trigger(args),
+             force: force?(args)
+           ] ++ identities(args)
          ) do
       {:ok, _run} ->
         :ok
@@ -54,4 +57,9 @@ defmodule ConfluencePhxMirror.Sync.SpaceWorker do
 
   defp force?(%{"force" => true}), do: true
   defp force?(_args), do: false
+
+  # A press asked for the content only: the space's pages and files, with
+  # nothing read about the people who wrote them.
+  defp identities(%{"identities" => "skip"}), do: [identities: :skip]
+  defp identities(_args), do: []
 end

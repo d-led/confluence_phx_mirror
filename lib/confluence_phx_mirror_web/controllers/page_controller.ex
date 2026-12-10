@@ -99,20 +99,27 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   the background: the reader gets the page back immediately and the sync queue
   reports the outcome.
   """
-  def sync(conn, %{"space_key" => space_key, "id" => id}), do: enqueue(conn, space_key, id, false)
+  def sync(conn, %{"space_key" => space_key, "id" => id} = params),
+    do: enqueue(conn, space_key, id, false, identities(params))
 
   @doc """
   Re-reads one mirrored page from Confluence, its attachments and its comments,
   even where the site says nothing moved.
   """
-  def resync(conn, %{"space_key" => space_key, "id" => id}),
-    do: enqueue(conn, space_key, id, true)
+  def resync(conn, %{"space_key" => space_key, "id" => id} = params),
+    do: enqueue(conn, space_key, id, true, identities(params))
 
-  defp enqueue(conn, space_key, id, force?) do
+  # A press may be asked for the content only: the page and its files, with
+  # nothing read about the people who wrote it. It is the caret's second entry,
+  # and it travels as a query the two presses share.
+  defp identities(%{"identities" => "skip"}), do: :skip
+  defp identities(_params), do: :sync
+
+  defp enqueue(conn, space_key, id, force?, identities) do
     with {id, ""} <- Integer.parse(id),
          {:ok, page} <- Mirror.find_page_by_path(space_key, id),
          true <- may_ask?(conn, page) do
-      enqueue_page(conn, page, force?)
+      enqueue_page(conn, page, force?, identities)
     else
       # A reader who may not ask learns nothing a stranger would not: the answer
       # is the one an unknown page gets.
@@ -124,19 +131,30 @@ defmodule ConfluencePhxMirrorWeb.PageController do
     Scope.admin?(scope(conn)) and readable?(conn, page)
   end
 
-  defp enqueue_page(conn, page, force?) do
+  defp enqueue_page(conn, page, force?, identities) do
     # `force` is what a live doc's floor must not swallow: pressing the forced
     # press is a person saying the copy in front of them is too old to wait.
-    Sync.enqueue(PageWorker, %{
+    args = %{
       "confluence_id" => page.confluence_id,
       "force" => force?,
       "trigger" => "the page view, by #{conn.assigns.current_user.email}"
-    })
+    }
+
+    Sync.enqueue(PageWorker, with_identities(args, identities))
 
     conn
-    |> put_flash(:info, "#{pressing(force?)} “#{page.title}”, its attachments and its comments.")
+    |> put_flash(
+      :info,
+      "#{pressing(force?)} “#{page.title}”, its attachments and its comments" <>
+        if(identities == :skip, do: " — and nobody's membership.", else: ".")
+    )
     |> redirect(to: URLs.content_path(page.space.key, page))
   end
+
+  # Only a run that was asked for it carries the flag: an ordinary press keeps
+  # the job args every other producer of a page job writes.
+  defp with_identities(args, :skip), do: Map.put(args, "identities", "skip")
+  defp with_identities(args, _sync), do: args
 
   defp pressing(true), do: "Re-reading"
   defp pressing(false), do: "Reading"

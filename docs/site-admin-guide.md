@@ -209,7 +209,10 @@ when a sync pulls a newer snapshot.
   inside an embedded database reaches the mirror on the next read at the floor;
   Confluence's webhooks carry page events only, so a database event spawns no
   work (the intake stores it as `ignored`) and the resync button is how you say
-  "now" in between.
+  "now" in between. The caret beside *Sync page* and beside *Sync space* also
+  holds *New content only*: the page or the space and their files, with nobody's
+  membership read — the press to choose when a site's membership is the
+  expensive part of a run (see [Asking the site again](#asking-the-site-again-without-waiting-for-a-pull)).
 * Webhooks react to single changes within seconds — see [Webhooks](#webhooks).
 * **Pause Confluence calls** is the button beside *Sync now* on
   `/admin` (or `CM_SYNC_PAUSED` for a deployment that starts paused). It stops

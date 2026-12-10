@@ -123,6 +123,46 @@
 }
 
 /* ---------------------------------------------------------------------------
+   Caret panels.
+
+   A caret's menu is a popover, promoted to the top layer by the browser: no
+   ancestor's `overflow` can cut it, and light dismiss — a click elsewhere,
+   Escape — belongs to the platform. Anchor positioning hangs it under the
+   caret and flips it near the window's edge; a browser without it centres the
+   panel, which is readable if not tethered.
+   --------------------------------------------------------------------------- */
+.more-menu-panel {
+  width: 20rem;
+  max-width: min(20rem, calc(100vw - 1rem));
+  padding: 0.25rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box, 0.5rem);
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+  box-shadow: 0 10px 25px -5px rgb(0 0 0 / 0.25);
+}
+
+/* `inset: auto` and the area belong together, and only where the browser can
+   place the panel at all: setting them for a browser without anchor positioning
+   would strand the popover at the window's corner, because the user agent's
+   centring is what placed it. */
+@supports (position-area: block-end) {
+  .more-menu-panel {
+    margin: 0.25rem 0 0;
+    inset: auto;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+  }
+
+  .more-menu-panel.more-menu-panel-end {
+    position-area: block-end span-inline-start;
+  }
+}
+
+/* ---------------------------------------------------------------------------
    Confluence export_view markup.
 
    Macros are rendered by Confluence itself and stored verbatim, so the mirror

@@ -36,13 +36,13 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
 
     # Inside the panel, not merely somewhere on the page: a press outside the
     # popup is a press nobody sees when the popup opens.
-    assert LazyHTML.query(document, "#sync-now-more .dropdown-content #sync-now-force")
+    assert LazyHTML.query(document, "#sync-now-more-panel #sync-now-force")
            |> LazyHTML.to_tree()
            |> length() == 1
 
     # The panel names what it costs in one line, and the confirm is the only
     # question asked: a paragraph that repeats the note is read by nobody.
-    panel = LazyHTML.text(LazyHTML.query(document, "#sync-now-more .dropdown-content"))
+    panel = LazyHTML.text(LazyHTML.query(document, "#sync-now-more-panel"))
     assert panel =~ "Re-sync everything"
     assert panel =~ "Every page and attachment is fetched again"
     assert panel =~ "New content only"

@@ -404,17 +404,36 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
           <.more_menu
             id="sync-page-more"
             label="More ways to read this page"
-            note="Also fetches it again when Confluence says nothing changed."
+            note="Each entry says what it reads."
             caret_class="btn btn-outline btn-xs join-item"
           >
             <button
               type="submit"
+              id="sync-page-content"
+              formaction={@sync_path <> "?identities=skip"}
+              class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
+            >
+              <.icon name="hero-document-arrow-down" class="mt-0.5 size-4 shrink-0" />
+              <span class="flex flex-col">
+                <span>New content only</span>
+                <span class="text-xs text-base-content/70">
+                  This page and its files, with nobody's membership read.
+                </span>
+              </span>
+            </button>
+            <button
+              type="submit"
               id="resync-page"
               formaction={@resync_path}
-              class="btn btn-ghost w-full flex-nowrap items-start justify-start gap-2 text-left text-sm whitespace-normal"
+              class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
             >
               <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
-              Force full page re-sync
+              <span class="flex flex-col">
+                <span>Force full page re-sync</span>
+                <span class="text-xs text-base-content/70">
+                  Fetches again even where Confluence says nothing changed.
+                </span>
+              </span>
             </button>
           </.more_menu>
         </div>
@@ -457,17 +476,36 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
         <.more_menu
           id="sync-space-more"
           label="More ways to read this space"
-          note="Every page of the space again, changed or not."
+          note="Each entry says what it reads."
           caret_class="btn btn-outline btn-xs join-item"
         >
           <button
             type="submit"
+            id="sync-space-content"
+            formaction={URLs.space_sync_path(@space.key) <> "?identities=skip"}
+            class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
+          >
+            <.icon name="hero-document-arrow-down" class="mt-0.5 size-4 shrink-0" />
+            <span class="flex flex-col">
+              <span>New content only</span>
+              <span class="text-xs text-base-content/70">
+                The space's pages and files, with nobody's membership read.
+              </span>
+            </span>
+          </button>
+          <button
+            type="submit"
             id="resync-space-form"
             formaction={URLs.space_resync_path(@space.key)}
-            class="btn btn-ghost w-full flex-nowrap items-start justify-start gap-2 text-left text-sm whitespace-normal"
+            class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
           >
             <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
-            Force full space re-sync
+            <span class="flex flex-col">
+              <span>Force full space re-sync</span>
+              <span class="text-xs text-base-content/70">
+                Every page of the space again, changed or not.
+              </span>
+            </span>
           </button>
         </.more_menu>
       </div>

@@ -196,12 +196,20 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
   equal weight beside the first, so it sits under a caret with one short line
   saying what it costs.
 
+  The panel is a **popover**, not a `position: absolute` box: a box inside the
+  row it hangs from is clipped by the first ancestor that sets `overflow` and by
+  the window's own edge, which drew a caret's menu cut in half on a narrow
+  screen. A popover is promoted to the top layer, where no ancestor can clip it,
+  and the browser's anchor positioning hangs it from the caret and flips it at
+  the edge. `popovertarget` is the whole of the invocation, and light dismiss —
+  a click elsewhere, Escape — comes with it.
+
   `align` is which edge of the caret the panel hangs from, and it defaults to
   `:start` — to the right of the caret — because a panel that hangs left of a
   caret near the left edge of the window is drawn off-screen where nobody can
   read it. A caret at the right edge of a wide row opens `:end`.
   """
-  attr :id, :string, required: true, doc: "the dropdown's own id, e.g. `sync-now-more`"
+  attr :id, :string, required: true, doc: "the caret's own id, e.g. `sync-now-more`"
   attr :label, :string, required: true, doc: "what the caret opens, for a screen reader"
   attr :note, :string, required: true, doc: "one short line under the press: what it costs"
   attr :align, :atom, values: [:start, :end], default: :start
@@ -211,23 +219,20 @@ defmodule ConfluencePhxMirrorWeb.UIComponents do
 
   def more_menu(assigns) do
     ~H"""
-    <div
-      id={@id}
-      class={["dropdown", @align == :start && "dropdown-start", @align == :end && "dropdown-end"]}
-    >
-      <div
-        tabindex="0"
-        role="button"
+    <div id={@id} class="relative">
+      <button
+        type="button"
+        popovertarget={"#{@id}-panel"}
         class={[@caret_class, "px-1.5"]}
-        aria-haspopup="true"
         aria-label={@label}
         title={@label}
       >
         <.icon name="hero-chevron-down" class="size-3" />
-      </div>
+      </button>
       <div
-        tabindex="0"
-        class="dropdown-content z-[999] mt-1 w-64 rounded-box border border-base-300 bg-base-100 p-1 shadow-xl"
+        id={"#{@id}-panel"}
+        popover="auto"
+        class={["more-menu-panel", @align == :end && "more-menu-panel-end"]}
       >
         {render_slot(@inner_block)}
         <p class="mt-1 px-2 pb-1 text-xs leading-snug text-base-content/70">{@note}</p>

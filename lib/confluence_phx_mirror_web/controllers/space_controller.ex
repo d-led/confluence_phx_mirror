@@ -78,7 +78,7 @@ defmodule ConfluencePhxMirrorWeb.SpaceController do
   happens in the background either way: the administrator gets the space back
   immediately and the sync queue reports the outcome.
   """
-  def sync(conn, %{"key" => key}), do: enqueue(conn, key, false)
+  def sync(conn, %{"key" => key} = params), do: enqueue(conn, key, false, identities(params))
 
   @doc """
   Re-reads one whole space from Confluence, every page of it, changed or not.
@@ -87,34 +87,49 @@ defmodule ConfluencePhxMirrorWeb.SpaceController do
   them — everything the scheduled sync does for the space, with the version check
   left out: the copies are read again even when the site says they did not move.
   """
-  def resync(conn, %{"key" => key}), do: enqueue(conn, key, true)
+  def resync(conn, %{"key" => key} = params), do: enqueue(conn, key, true, identities(params))
 
-  defp enqueue(conn, key, force?) do
+  # A press may be asked for the content only: the space's pages and files, with
+  # nothing read about the people who wrote them.
+  defp identities(%{"identities" => "skip"}), do: :skip
+  defp identities(_params), do: :sync
+
+  defp enqueue(conn, key, force?, identities) do
     with_space(conn, key, fn conn, space ->
       # A reader who may not ask learns nothing a stranger would not: the answer
       # is the one an unknown space gets.
       if Scope.admin?(scope(conn)) do
-        enqueue_space(conn, space, force?)
+        enqueue_space(conn, space, force?, identities)
       else
         NotFound.call(conn, "Space #{key} is not mirrored.")
       end
     end)
   end
 
-  defp enqueue_space(conn, space, force?) do
-    Sync.enqueue(SpaceWorker, %{
+  defp enqueue_space(conn, space, force?, identities) do
+    args = %{
       "space_key" => space.key,
       # Landing the listing again is what a plain run does; a resync is a person
       # saying the copies themselves are stale, so every page is read again even
       # when the site did not move its version.
       "force" => force?,
       "trigger" => "the space view, by #{conn.assigns.current_user.email}"
-    })
+    }
+
+    Sync.enqueue(SpaceWorker, with_identities(args, identities))
 
     conn
-    |> put_flash(:info, "#{pressing(force?)} #{space.name} from Confluence.")
+    |> put_flash(
+      :info,
+      "#{pressing(force?)} #{space.name} from Confluence" <>
+        if(identities == :skip, do: " — and nobody's membership.", else: ".")
+    )
     |> redirect(to: URLs.space_path(space.key))
   end
+
+  # Only a run that was asked for it carries the flag.
+  defp with_identities(args, :skip), do: Map.put(args, "identities", "skip")
+  defp with_identities(args, _sync), do: args
 
   defp pressing(true), do: "Re-reading"
   defp pressing(false), do: "Reading"
