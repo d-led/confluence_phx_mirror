@@ -573,6 +573,19 @@ spaces window is a query whose cache would need a version column that does not
 exist yet (see "The islands were reading the reader again"), and the islands are
 the architecture.
 
+Through the socket, `hey -n 800 -c 25` against two servers on one idle machine,
+alternating rounds — the build from before these three changes and the one after:
+
+```
+                          before     after
+a page, 61 KB body        907 rps   1125 rps
+```
+
+The short page and the space landing moved the same way, but two servers sharing
+one machine disagreed between rounds by more than the difference, so only the
+run that separated cleanly is quoted. Statement counts and in-process times are
+the numbers to trust for the small changes; throughput is for the sum of them.
+
 ## Things that look like performance problems and are not
 
 * **The first request after a sync** on the home page used to be seconds at a
