@@ -70,7 +70,9 @@ defmodule ConfluencePhxMirror.Sync.Gate do
   # it. Unlinked, it died quietly, the lease lapsed ninety seconds later while
   # the run kept writing pages, and the next run claimed the gate and wrote the
   # same ones. A run that cannot say it is alive must stop being a run.
-  defp keep_alive(owner) do
+  @doc "Starts the heartbeat that keeps `owner`'s claim alive until it is stopped."
+  @spec keep_alive(String.t()) :: {:ok, pid()}
+  def keep_alive(owner) do
     claimant = self()
 
     Task.start_link(fn ->
@@ -162,7 +164,9 @@ defmodule ConfluencePhxMirror.Sync.Gate do
 
   # One statement decides it: the insert wins on a free or lapsed row, and does
   # nothing while a live lease is held by someone else.
-  defp claim(owner) do
+  @doc "Takes the lease for `owner`, or answers false when a live claim holds it."
+  @spec claim(String.t()) :: boolean()
+  def claim(owner) do
     %{num_rows: rows} =
       Repo.query!(
         """
@@ -177,9 +181,13 @@ defmodule ConfluencePhxMirror.Sync.Gate do
     rows == 1
   end
 
-  defp release(owner) do
+  @doc "Gives `owner`'s claim back; someone else's claim is left alone."
+  @spec release(String.t()) :: :ok
+  def release(owner) do
     from(g in "sync_gate", where: g.owner == ^owner)
     |> Repo.update_all(set: [owner: nil, expires_at: nil])
+
+    :ok
   end
 
   defp expires_at, do: DateTime.add(now(), lease_seconds(), :second)

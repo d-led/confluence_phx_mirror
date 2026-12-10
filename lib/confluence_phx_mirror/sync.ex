@@ -40,6 +40,7 @@ defmodule ConfluencePhxMirror.Sync do
     Emoticons,
     Gate,
     History,
+    Lease,
     Log,
     PageProperties,
     Relink,
@@ -106,8 +107,11 @@ defmodule ConfluencePhxMirror.Sync do
     * `:source` – upstream source module, defaults to the configured one
     * `:job_id` – the Oban job that asked for this run, so the admin jobs page
       can show a job's progress and its log; absent for `mix confluence.sync`
-    * `:gate` – what keeps two runs apart, defaults to `Sync.Gate`; a caller that
-      owns the mirror outright (a test with its own database) may pass its own
+
+  The lease, the row and the work belong to the run — and the lease is watched
+  by `Sync.Lease`, so a process that dies without returning (a job cancelled
+  from the dashboard) gives the gate back instead of leaving the next press to
+  find it taken.
   """
   @spec run(mode(), keyword()) ::
           report() | {:error, :already_running} | {:error, :paused} | {:error, String.t()}
@@ -124,22 +128,52 @@ defmodule ConfluencePhxMirror.Sync do
       # before taking the lock, because while we hold it we cannot tell ours from
       # anyone else's.
       abandon_abandoned_runs()
+      owner = Ecto.UUID.generate()
 
-      case gate.exclusive(fn gate_owner ->
-             run_locked(mode, Keyword.put(opts, :gate_owner, gate_owner))
-           end) do
-        {:ok, result} ->
+      if gate.claim(owner) do
+        with_lease(gate, owner, fn lease ->
+          run_locked(mode, Keyword.put(opts, :on_start, &Lease.run_started(lease, &1)))
+        end)
+      else
+        {:error, :already_running}
+      end
+    end
+  end
+
+  defp with_lease(gate, owner, run) do
+    heartbeat = start_heartbeat(gate, owner)
+    {:ok, lease} = Lease.watch(gate, owner)
+
+    try do
+      case run.(lease) do
+        {:ok, _run} = done ->
           # The run just moved the mirror: publish the totals now, rather than
           # leaving it to the poller's next tick. A run that changed nothing
           # publishes the same numbers, which costs one point on a chart.
           Metrics.publish()
-          result
 
-        {:error, :already_running} = busy ->
-          busy
+          done
+
+        other ->
+          other
       end
+    after
+      Lease.done(lease)
+      stop_heartbeat(heartbeat)
     end
   end
+
+  # A gate that keeps no heartbeat is a caller that already owns the mirror (a
+  # test): nothing renews a lease nobody else can see.
+  defp start_heartbeat(gate, owner) do
+    if function_exported?(gate, :keep_alive, 1) do
+      {:ok, pid} = gate.keep_alive(owner)
+      pid
+    end
+  end
+
+  defp stop_heartbeat(nil), do: :ok
+  defp stop_heartbeat(pid), do: send(pid, :stop)
 
   @doc """
   Queues a job that will read the site.
@@ -242,6 +276,9 @@ defmodule ConfluencePhxMirror.Sync do
     # One mirror holds one site's content; never let a sync write across sites.
     Sites.verify!()
     run = start_run(source, mode, actor, trigger, opts)
+
+    if tell = opts[:on_start], do: tell.(run.id)
+
     # The loops ask the row whether someone asked them to stop.
     opts = Keyword.put(opts, :run_id, run.id)
 
@@ -602,6 +639,22 @@ defmodule ConfluencePhxMirror.Sync do
       release_orphaned_jobs(grace_seconds)
       length(runs)
     end
+  end
+
+  @doc false
+  # One run whose process went away without recording it. `Sync.Lease` watches
+  # for exactly this, and the row is closed the same way a sweep closes one it
+  # finds: the run was abandoned, and the record says what is known about it.
+  @spec run_lost(integer() | nil) :: :ok
+  def run_lost(nil), do: :ok
+
+  def run_lost(run_id) do
+    case Repo.get(SyncRun, run_id) do
+      %SyncRun{status: "running"} = run -> abandon_run(run)
+      _finished_or_missing -> :ok
+    end
+
+    :ok
   end
 
   # The workers that take the lock themselves, and therefore the only jobs the

@@ -30,7 +30,8 @@ defmodule ConfluencePhxMirror.Sync.WorkOwnerTest do
   # work's lifetime has nothing to do with the lock.
   defmodule FreeGate do
     @moduledoc false
-    def exclusive(fun), do: {:ok, fun.(Ecto.UUID.generate())}
+    def claim(_owner), do: true
+    def release(_owner), do: :ok
   end
 
   test "the work of a run dies with the process that asked for it" do

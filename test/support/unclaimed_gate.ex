@@ -13,7 +13,11 @@ defmodule ConfluencePhxMirror.UnclaimedGate do
       {:ok, run} = Sync.run(:snapshot, gate: ConfluencePhxMirror.UnclaimedGate)
   """
 
-  @doc "Runs `fun` without claiming anything."
-  @spec exclusive((nil -> result)) :: {:ok, result} when result: term()
-  def exclusive(fun), do: {:ok, fun.(nil)}
+  @doc "Claims nothing: the caller already owns the database."
+  @spec claim(String.t()) :: true
+  def claim(_owner), do: true
+
+  @doc "Gives back nothing, for the same reason."
+  @spec release(String.t()) :: :ok
+  def release(_owner), do: :ok
 end
