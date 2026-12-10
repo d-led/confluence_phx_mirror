@@ -234,11 +234,16 @@ page:
 * `/admin` (**live**, refreshes every 5 s) – the overview: freshness, sync runs
   (counters, errors, `running` → `succeeded` / `partial` / `failed`), recent
   activity and recently updated pages, and the manual sync actions: *Sync now*
-  (what changed) and *Sync one space*. Under the runs table, where a run's cost
-  is on screen, sits "Re-read everything" — the one action here that costs what
-  a first sync cost, because it fetches and re-renders every page and
-  attachment, changed or not. It says so where it stands, warns that it takes
-  hours on a large site, and asks before it queues.
+  (what changed) and *Sync one space*. The caret beside *Sync now* holds the
+  other two readings of that press, and each entry says what it reads: *New
+  content only* is a diff with nothing asked about the people who wrote it — no
+  group membership, no account statuses, no faces — which is how a site whose
+  biggest group is the whole staff is caught up without spending the run on
+  `/group/{name}/member`; the next ordinary pull settles the people. *Re-sync
+  everything* is the one action here that costs what a first sync cost, because
+  it fetches and re-renders every page and attachment, changed or not. It says so
+  where it stands, warns that it takes hours on a large site, and asks before it
+  queues.
 
   The runs table is a window of the last eight, because that is what an
   operator can read at a glance; the database keeps every run the mirror ever

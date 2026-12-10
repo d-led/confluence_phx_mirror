@@ -40,7 +40,10 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
   @impl true
   def perform(%Oban.Job{id: job_id, args: args}) do
     with :ok <- accept() do
-      case Sync.run(mode(args), job_id: job_id, actor: @actor, trigger: trigger(args)) do
+      case Sync.run(
+             mode(args),
+             [job_id: job_id, actor: @actor, trigger: trigger(args)] ++ identities(args)
+           ) do
         {:ok, _run} ->
           :ok
 
@@ -89,6 +92,13 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorker do
 
   defp mode(%{"mode" => "snapshot"}), do: :snapshot
   defp mode(_args), do: :incremental
+
+  # A pull asked for the content only: what the site says changed, with nothing
+  # read about the people who wrote it. It is how a big site is caught up
+  # without spending the run on group membership; an ordinary pull settles the
+  # people afterwards.
+  defp identities(%{"identities" => "skip"}), do: [identities: :skip]
+  defp identities(_args), do: []
 
   defp trigger(%{"trigger" => trigger}) when is_binary(trigger) and trigger != "",
     do: trigger

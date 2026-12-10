@@ -44,7 +44,9 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
     # question asked: a paragraph that repeats the note is read by nobody.
     panel = LazyHTML.text(LazyHTML.query(document, "#sync-now-more .dropdown-content"))
     assert panel =~ "Re-sync everything"
-    assert panel =~ "Hours on a large site"
+    assert panel =~ "Every page and attachment is fetched again"
+    assert panel =~ "New content only"
+    assert panel =~ "no group membership"
 
     # The native confirm is what stops the finger: it has to name what it does,
     # not ask "are you sure?" — and it is the tool's own box, not the browser's.
@@ -69,5 +71,21 @@ defmodule ConfluencePhxMirrorWeb.Admin.FullRereadTest do
     assert job.args["trigger"] =~ "re-reading everything"
     # A diff is the schedule's job; a re-read must not be queued as one.
     assert all_enqueued(worker: ConfluencePhxMirror.Sync.SnapshotWorker) == []
+  end
+
+  # The third reading of the press: what changed, and nothing about the people
+  # who wrote it. On a site whose biggest group is the whole staff, the ordinary
+  # press spends its run on group membership; this one does not ask.
+  test "New content only queues a diff that leaves the people alone", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin")
+
+    view |> element("#sync-now-content") |> render_click()
+
+    assert has_element?(view, "#dashboard-job-queued")
+
+    assert [job] = all_enqueued(worker: ConfluencePhxMirror.Sync.SnapshotWorker)
+    assert job.args["identities"] == "skip"
+    assert job.args["scope"] =~ "without users and groups"
+    assert all_enqueued(worker: SweepWorker) == []
   end
 end

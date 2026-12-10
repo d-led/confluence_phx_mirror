@@ -34,6 +34,14 @@ defmodule ConfluencePhxMirror.Sync.SnapshotWorkerTest do
     assert last_run().mode == "snapshot"
   end
 
+  test "identities: skip is a pull that reads the content and nobody's membership" do
+    assert :ok = perform_job(SnapshotWorker, %{"identities" => "skip"})
+
+    assert last_run().scope =~ "without users and groups"
+    assert last_run().stats["group_members"] == 0
+    assert last_run().stats["accounts"] == nil
+  end
+
   test "an unknown mode is an incremental pull, not a full one" do
     assert :ok = perform_job(SnapshotWorker, %{"mode" => "everything"})
 

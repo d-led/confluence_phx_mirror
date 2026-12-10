@@ -150,6 +150,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   def handle_event("close_menu", params, socket), do: close_menu(params, socket)
   def handle_event("space_query", params, socket), do: space_query(params, socket)
   def handle_event("snapshot", params, socket), do: snapshot(params, socket)
+  def handle_event("sync_content", params, socket), do: sync_content(params, socket)
   def handle_event("toggle_pause", params, socket), do: toggle_pause(params, socket)
   def handle_event("ask_full_sync", params, socket), do: ask_full_sync(params, socket)
   def handle_event("full_sync", params, socket), do: full_sync(params, socket)
@@ -189,6 +190,35 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
 
       # Queueing it would only cancel it a second later, and a `cancelled` row
       # in the job list does not tell the person what to press next.
+      {:error, :no_spaces_chosen} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "This tool has no spaces chosen yet, so a sync would read the whole " <>
+             "site. Choose the spaces to mirror on the Desktop screen first."
+         )}
+    end
+  end
+
+  # What changed upstream, and nothing about the people who wrote it: no group
+  # membership, no account statuses, no faces. A group's membership is one
+  # request per fifty people, so on a site whose biggest group is the whole
+  # staff the ordinary press spends the run there — this one reads the pages and
+  # leaves the next ordinary pull to settle the people.
+  defp sync_content(_params, socket) do
+    case SpaceScope.refusal() do
+      :ok ->
+        queued =
+          Sync.enqueue(SnapshotWorker, %{
+            "mode" => "incremental",
+            "identities" => "skip",
+            "trigger" => requested_by(socket),
+            "scope" => "the whole site, what changed — without users and groups"
+          })
+
+        {:noreply, notice(socket, queued, "A sync of what changed, without users and groups")}
+
       {:error, :no_spaces_chosen} ->
         {:noreply,
          put_flash(
@@ -617,9 +647,24 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
             <.more_menu
               id="sync-now-more"
               label="More ways to sync the site"
-              note="Hours on a large site: every page and attachment is fetched again."
+              note="Each entry says what it reads — they differ by hours on a large site."
               caret_class="btn btn-primary btn-sm join-item border-l border-primary-content/20"
             >
+              <button
+                type="button"
+                id="sync-now-content"
+                phx-click="sync_content"
+                phx-disable-with="Queueing…"
+                class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
+              >
+                <.icon name="hero-document-arrow-down" class="mt-0.5 size-4 shrink-0" />
+                <span class="flex flex-col">
+                  <span>New content only</span>
+                  <span class="text-xs text-base-content/70">
+                    What changed upstream — no group membership, no account statuses, no faces.
+                  </span>
+                </span>
+              </button>
               <button
                 type="button"
                 id="sync-now-force"
@@ -628,7 +673,12 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
                 class="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm whitespace-normal transition hover:bg-base-200"
               >
                 <.icon name="hero-arrow-path-rounded-square" class="mt-0.5 size-4 shrink-0" />
-                Re-sync everything
+                <span class="flex flex-col">
+                  <span>Re-sync everything</span>
+                  <span class="text-xs text-base-content/70">
+                    Every page and attachment is fetched again, changed or not.
+                  </span>
+                </span>
               </button>
             </.more_menu>
           </div>

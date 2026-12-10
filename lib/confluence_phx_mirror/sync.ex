@@ -932,10 +932,20 @@ defmodule ConfluencePhxMirror.Sync do
   defp reconcile_accounts(:page, _source, stats, errors, _opts), do: {stats, errors}
 
   defp reconcile_accounts(_mode, source, stats, errors, opts) do
-    record_phase(opts, "accounts")
-    {checked, account_errors} = sync_account_statuses(source, opts)
-    {Map.put(stats, "accounts", checked), errors ++ account_errors}
+    if identities?(opts) do
+      record_phase(opts, "accounts")
+      {checked, account_errors} = sync_account_statuses(source, opts)
+      {Map.put(stats, "accounts", checked), errors ++ account_errors}
+    else
+      {stats, errors}
+    end
   end
+
+  # A run can be asked to leave the people alone: what changed upstream is the
+  # content, and re-reading group membership and account statuses is the whole
+  # cost of a run that has no reason to look at them. One flag, read wherever a
+  # pass would ask the site about a person.
+  defp identities?(opts), do: Keyword.get(opts, :identities, :sync) != :skip
 
   # Who might be switched off on the site while still holding a mirror account:
   # every Atlassian account id the mirror knows. A snapshot has to ask about a
@@ -1171,8 +1181,9 @@ defmodule ConfluencePhxMirror.Sync do
   # No page is listed and no page body is read.
   defp do_run(:people, source, opts) do
     # The operator asked exactly this question, so the per-run cap that keeps a
-    # snapshot bounded does not apply.
-    opts = Keyword.put(opts, :people_limit, :all)
+    # snapshot bounded does not apply — and neither does a request to leave the
+    # people alone, which is the opposite of what this run is.
+    opts = opts |> Keyword.put(:people_limit, :all) |> Keyword.delete(:identities)
 
     record_phase(opts, "people")
     {members, people_errors, _refreshed} = sync_groups(source, opts)
@@ -1827,8 +1838,12 @@ defmodule ConfluencePhxMirror.Sync do
   # Returns how many membership rows were written and which account ids were
   # asked about, so the second pass knows who is left.
   defp sync_groups(source, opts, only \\ :everyone) do
-    {refreshed, stored, errors} = refresh_memberships(source, opts, only)
-    {stored, errors, refreshed}
+    if identities?(opts) do
+      {refreshed, stored, errors} = refresh_memberships(source, opts, only)
+      {stored, errors, refreshed}
+    else
+      {0, [], []}
+    end
   end
 
   # A face is one request per person, so the sweep is capped and ordered like the
@@ -1837,7 +1852,7 @@ defmodule ConfluencePhxMirror.Sync do
   @max_person_checks 200
 
   defp sync_people(source, opts) do
-    if function_exported?(source, :person, 2) do
+    if identities?(opts) and function_exported?(source, :person, 2) do
       limit = Keyword.get(opts, :people_limit, @max_person_checks)
 
       Mirror.people_to_visit(limit: limit)
@@ -1952,6 +1967,9 @@ defmodule ConfluencePhxMirror.Sync do
   # `:snapshot` and `:people` read the rosters; `:people` is the button for "now".
   defp refresh_groups(source, opts) do
     cond do
+      not identities?(opts) ->
+        {0, []}
+
       # A group whose members the site pages through is read a page at a time:
       # a group can be the whole staff, and holding it in memory is what breaks
       # a site with hundreds of thousands of people.
@@ -3324,7 +3342,18 @@ defmodule ConfluencePhxMirror.Sync do
   defp scope_of(:space, opts), do: "space #{Keyword.fetch!(opts, :space_key)}"
   defp scope_of(:page, opts), do: "page #{Keyword.fetch!(opts, :confluence_id)}"
   defp scope_of(:people, _opts), do: "identities and groups"
-  defp scope_of(_mode, _opts), do: "whole site"
+
+  defp scope_of(:incremental, opts) do
+    if identities?(opts),
+      do: "whole site, what changed",
+      else: "whole site, what changed — without users and groups"
+  end
+
+  defp scope_of(_mode, opts) do
+    if identities?(opts),
+      do: "whole site",
+      else: "whole site — without users and groups"
+  end
 
   defp default_since do
     # The cadence, not a constant: a run at the schedule's own interval cannot

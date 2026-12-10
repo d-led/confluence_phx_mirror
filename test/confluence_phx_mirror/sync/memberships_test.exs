@@ -26,4 +26,17 @@ defmodule ConfluencePhxMirror.Sync.MembershipsTest do
 
     assert Mirror.member_of_group?([jane.account_id], "mirrored-group")
   end
+
+  # A run can be asked for the content only: what changed upstream, with nothing
+  # read about the people who wrote it. It is how a big site is caught up without
+  # spending the run on group membership — one request per fifty people, per
+  # group — and an ordinary pull settles the people afterwards.
+  test "a run asked for the content only writes no membership at all" do
+    assert {:ok, run} = Sync.run(:incremental, identities: :skip, source: MembershipSource)
+
+    assert run.stats["group_members"] == 0
+    assert run.stats["people"] == 0
+    assert Mirror.group_members("mirrored-group") == []
+    assert run.scope == "whole site, what changed — without users and groups"
+  end
 end
