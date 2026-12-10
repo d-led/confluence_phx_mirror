@@ -555,6 +555,9 @@ The same question, asked of the rest of the shell, found three more:
   space up again — two statements for rows the request had loaded, checked and
   handed over in its assigns. It now takes those through `assign_new/3`; the
   connected mount, which has no request behind it, still reads and re-checks.
+  Whether the reader already watches them is a row about the reader, not about
+  the page, so the answer carries the control disabled and the socket fills it
+  in — the third statement, and the last one that was not about the content.
 * **The reader's groups.** Whether a reader administers the mirror is decided
   when the scope is built, and one of its three sources is a Confluence group —
   a query. The scope then reads the reader's groups anyway, because every
@@ -568,9 +571,15 @@ a page, 61 KB body            2.176 ms  1.828 ms
 a page, 14-byte body          1.962 ms  1.348 ms
 a space landing               2.300 ms  2.188 ms
 /health                       0.100 ms  0.089 ms
-statements, a stranger         7         5
-statements, a reader          12         7
+statements, a stranger         7         4
+statements, a reader          12         6
 ```
+
+Six statements, and every one of them is the answer: the content version the
+caches are keyed by, the reader, the groups that narrow what they may see, the
+space window the sidebar lists, the page itself, and the permission rule for it.
+What is left of the shell — who is here, what the reader already watches —
+arrives on the socket that follows the page.
 
 What is left of a page view is the pipeline (0.46 ms, of which `SiteContext`'s
 space window is 0.31), the shell and its six islands (~0.5), the template

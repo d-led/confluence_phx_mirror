@@ -483,8 +483,10 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
 
   # The watch panel asks after the page and after its space, and the two answers
   # decide different halves of it: a reader watching one is not watching the
-  # other. The panel is a LiveView island, so what a request returns is the state
-  # it mounted in — the same state its press turns over.
+  # other. Both are about the reader rather than about the page, so the answer a
+  # request carries does not contain them — it draws the controls, disabled, and
+  # the socket fills them in. `WatchLiveTest` is the connected side of the story;
+  # what is pinned here is that the answer claims nothing.
   describe "the watch panel" do
     setup %{conn: conn} do
       {:ok, page} = ConfluencePhxMirror.Mirror.find_page(1002)
@@ -494,32 +496,17 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
       %{conn: conn, page: page, reader: reader, path: path}
     end
 
-    test "a reader watching the page is offered to stop, and the space on its own", ctx do
+    test "the answer offers both controls, disabled, and says neither way", ctx do
       {:ok, _} = ConfluencePhxMirror.Notifications.subscribe(ctx.reader, "page", ctx.page.id)
 
       document = watch_panel(ctx)
 
-      assert control(document, "watch-page") == "Stop watching"
+      assert control(document, "watch-page") == "Watch this page"
       assert control(document, "watch-space") == "Watch all of ENG"
+      refute document |> LazyHTML.text() =~ "Stop watching"
       refute note?(document, "#watch-space-note")
-    end
-
-    test "a reader watching the space is offered the page on its own", ctx do
-      {:ok, _} =
-        ConfluencePhxMirror.Notifications.subscribe(ctx.reader, "space", ctx.page.space_id)
-
-      document = watch_panel(ctx)
-
-      assert control(document, "watch-page") == "Watch this page"
-      assert control(document, "watch-space") == "Stop watching ENG"
-      assert note?(document, "#watch-space-note")
-    end
-
-    test "a reader watching neither is offered both", ctx do
-      document = watch_panel(ctx)
-
-      assert control(document, "watch-page") == "Watch this page"
-      assert control(document, "watch-space") == "Watch all of ENG"
+      assert disabled?(document, "watch-page")
+      assert disabled?(document, "watch-space")
     end
 
     defp watch_panel(ctx) do
@@ -532,6 +519,10 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
 
     defp control(document, id) do
       document |> LazyHTML.query("##{id}") |> LazyHTML.text() |> String.trim()
+    end
+
+    defp disabled?(document, id) do
+      document |> LazyHTML.query("##{id}") |> LazyHTML.attribute("disabled") |> Enum.any?()
     end
 
     defp note?(document, selector), do: not Enum.empty?(LazyHTML.query(document, selector))

@@ -57,17 +57,17 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # The rail's readers badge is rendered twice (the rail's, and the count where
   # the rail is hidden), and the rail's Watch island mounts beside it. All ask
   # the request's own reader, handed in through `assign_new`, so none reads an
-  # account the request already loaded, and none asks anything else while the
-  # page is being rendered: presence answers on the socket that follows. The
-  # Watch island is handed this page and its space the same way, where it used
-  # to find them again. A constant handful, not one per row on the screen.
+  # account the request already loaded. The Watch island is handed this page and
+  # its space the same way, and whether the reader already watches them is the
+  # socket's question — nothing about the two controls is in the answer. A
+  # constant handful, not one per row on the screen.
   test "deep page rendering stays bounded", %{conn: conn} do
     get(conn, "/spaces/ENG/pages/1002/Architecture+Overview")
 
     queries =
       QueryCounter.count(fn -> get(conn, "/spaces/ENG/pages/1002/Architecture+Overview") end)
 
-    assert queries <= 5, "page view issued #{queries} queries"
+    assert queries <= 4, "page view issued #{queries} queries"
   end
 
   # "rate" is a word the mirror knows few of, which is the case the fragment pass
@@ -88,13 +88,13 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # consulted once: the controller decides whether to answer at all. The readers
   # badge used to ask it too, once per shape (the rail's and the count on a
   # narrow screen), for a page the request had already opened — two statements on
-  # the request's own path, which is why this budget is 7 and not the 14 it was.
+  # the request's own path, which is why this budget is 6 and not the 14 it was.
   # The one answer is a statement — the rule the listings narrow with, asked of
   # the page's Confluence id — where deciding it from the row took four: the
   # page's space, that space's permissions, the page's restrictions, and the
   # space again. The reader itself is read once, by the request, and the islands
-  # are handed that copy. The reader's groups are read once, too: the same list
-  # answers whether a group makes them an administrator.
+  # are handed that copy; the reader's groups are read once, too, and the same
+  # list answers whether a group makes them an administrator.
   test "a reader's page view asks the permission rule once", %{conn: conn} do
     conn = log_in(conn, user_fixture(%{email: "reader@example.com"}))
     page = "/spaces/ENG/pages/1002/Architecture+Overview"
@@ -102,6 +102,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 7, "a reader's page view issued #{queries} queries"
+    assert queries <= 6, "a reader's page view issued #{queries} queries"
   end
 end

@@ -23,6 +23,9 @@ defmodule ConfluencePhxMirrorWeb.WatchLive do
   request loaded this page and its space to answer at all, and `assign_new/3`
   is how a static render asks for those copies. So the two lookups belong to
   the connected mount, which has no request behind it and must check again.
+
+  What the reader already watches is theirs, not the page's: the request draws
+  the control without answering that, disabled, and the socket fills it in.
   """
 
   use ConfluencePhxMirrorWeb, :live_view
@@ -51,7 +54,24 @@ defmodule ConfluencePhxMirrorWeb.WatchLive do
      |> assign_new(:page, fn _ -> readable_page(session["watch_page"], scope) end)
      |> assign_new(:space, fn _ -> readable_space(session["watch_space"], scope) end)
      |> assign(:space_key, session["watch_space_key"])
-     |> assign_watching()}
+     |> watching_or_unasked()}
+  end
+
+  # Whether the reader already watches this page or this space is the one thing
+  # here that is about the reader rather than about the content: it is a row in
+  # their own subscription list, and the answer is good for as long as the socket
+  # lives. So the request draws the control without saying which way it will end
+  # and the socket that can follow the page asks — a control that does not move
+  # is the honest shape of "not asked yet", and it cannot do the opposite of
+  # what its label says in the meantime.
+  defp watching_or_unasked(socket) do
+    if connected?(socket) do
+      assign_watching(socket)
+    else
+      socket
+      |> assign(:watching_page?, nil)
+      |> assign(:watching_space?, nil)
+    end
   end
 
   @impl true
@@ -172,6 +192,7 @@ defmodule ConfluencePhxMirrorWeb.WatchLive do
         id="watch-page"
         phx-click="toggle"
         phx-value-target="page"
+        disabled={is_nil(@watching_page?)}
         class={[
           "btn btn-xs w-full",
           if(@watching_page?, do: "btn-outline", else: "btn-primary")
@@ -192,6 +213,7 @@ defmodule ConfluencePhxMirrorWeb.WatchLive do
         id="watch-space"
         phx-click="toggle"
         phx-value-target="space"
+        disabled={is_nil(@watching_space?)}
         class={[
           "btn btn-xs w-full",
           if(@watching_space?, do: "btn-outline", else: "btn-ghost")

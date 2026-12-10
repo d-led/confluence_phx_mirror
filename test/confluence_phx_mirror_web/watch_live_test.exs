@@ -122,6 +122,24 @@ defmodule ConfluencePhxMirrorWeb.WatchLiveTest do
       refute has_element?(view, "#watch-space")
     end
 
+    # The two answers decide different halves of the panel: a reader watching one
+    # is not watching the other.
+    test "each control answers for its own target", %{
+      conn: conn,
+      page: page,
+      space: space,
+      reader: reader
+    } do
+      {:ok, _subscription} = Notifications.subscribe(reader, "page", page.id)
+
+      {:ok, view, _html} =
+        watch(conn, reader, watch_page: page.id, watch_space: space, watch_space_key: space.key)
+
+      assert has_element?(view, "#watch-page", "Stop watching")
+      assert has_element?(view, "#watch-space", "Watch all of ENG")
+      refute has_element?(view, "#watch-space-note")
+    end
+
     test "a page the mirror does not have is not offered", %{conn: conn, reader: reader} do
       {:ok, view, _html} = watch(conn, reader, watch_page: 999_999)
 
@@ -161,6 +179,28 @@ defmodule ConfluencePhxMirrorWeb.WatchLiveTest do
 
       assert html =~ ~s(id="watch-space")
       refute html =~ ~s(action="/subscriptions")
+    end
+
+    # What the reader already watches is a row about them, not about the page, so
+    # the request draws the control without answering it — and a control that
+    # makes no claim must not be one the reader can press into the opposite of
+    # its label. The socket fills it in, and the tests above are the connected
+    # side of the same story.
+    test "the answer carries the control, and says nothing about what the reader watches",
+         %{conn: conn, page: page, reader: reader} do
+      {:ok, _subscription} = Notifications.subscribe(reader, "page", page.id)
+
+      document =
+        conn
+        |> log_in(reader)
+        |> get(@page_path)
+        |> html_response(200)
+        |> LazyHTML.from_fragment()
+
+      button = LazyHTML.query(document, "#watch-page")
+
+      assert LazyHTML.attribute(button, "disabled") != []
+      refute document |> LazyHTML.text() =~ "Stop watching"
     end
   end
 
