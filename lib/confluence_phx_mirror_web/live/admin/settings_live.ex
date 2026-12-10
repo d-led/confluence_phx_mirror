@@ -50,11 +50,15 @@ defmodule ConfluencePhxMirrorWeb.Admin.SettingsLive do
   def handle_params(params, _uri, socket) do
     q = Paging.query(params)
 
-    {:noreply, socket |> assign(q: q, words: SettingsFilter.words(q)) |> assign_settings()}
+    {:noreply,
+     socket
+     |> assign(q: q, q_text: Paging.text(params), words: SettingsFilter.words(q))
+     |> assign_settings()}
   end
 
   def handle_event("filter", %{"q" => q}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/admin/settings?#{[q: q]}")}
+    # Typed into, not navigated to: one history entry, not one per keystroke.
+    {:noreply, push_patch(socket, to: ~p"/admin/settings?#{[q: q]}", replace: true)}
   end
 
   @impl true
@@ -158,7 +162,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SettingsLive do
       <div class="mt-4">
         <.list_filter
           id="settings-filter"
-          query={@q}
+          value={@q_text}
           label="Filter the settings by name, key or variable"
           placeholder="Name, key or CM_ variable"
         />

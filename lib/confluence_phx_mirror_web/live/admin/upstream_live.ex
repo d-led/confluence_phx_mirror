@@ -61,7 +61,11 @@ defmodule ConfluencePhxMirrorWeb.Admin.UpstreamLive do
   def handle_params(params, _uri, socket) do
     {:noreply,
      socket
-     |> assign(q: Paging.query(params), page: Paging.page_number(params["page"]))
+     |> assign(
+       q: Paging.query(params),
+       q_text: Paging.text(params),
+       page: Paging.page_number(params["page"])
+     )
      |> load()}
   end
 
@@ -89,7 +93,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.UpstreamLive do
 
   @impl true
   def handle_event("filter", %{"q" => q}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/admin/upstream?#{[q: q, page: 1]}")}
+    # Typed into, not navigated to: one history entry, not one per keystroke.
+    {:noreply, push_patch(socket, to: ~p"/admin/upstream?#{[q: q, page: 1]}", replace: true)}
   end
 
   def handle_event("check", _params, socket) do
@@ -373,7 +378,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.UpstreamLive do
 
         <.list_filter
           id="absent-filter"
-          query={@q}
+          value={@q_text}
           label="Filter the missing pages by title or space key"
           placeholder="Title or space key"
         />

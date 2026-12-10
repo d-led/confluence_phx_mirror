@@ -42,9 +42,20 @@ defmodule ConfluencePhxMirrorWeb.Admin.Paging do
   rewritten by tools, and neither is an error a list should show.
   """
   @spec query(map(), String.t()) :: String.t()
-  def query(params, key \\ "q") do
+  def query(params, key \\ "q"), do: params |> text(key) |> String.trim()
+
+  @doc """
+  The text a filter field shows: what was typed, whitespace and all.
+
+  The query a screen runs is trimmed (`query/2`), but the field holds what it
+  was given. Handing the browser the trimmed string while somebody is still
+  typing is a value that differs from the one in the field — and a value that
+  differs moves the caret, and eats the space typed to begin the next word.
+  """
+  @spec text(map(), String.t()) :: String.t()
+  def text(params, key \\ "q") do
     case Map.get(params, key) do
-      text when is_binary(text) -> String.trim(text)
+      typed when is_binary(typed) -> typed
       _absent -> ""
     end
   end

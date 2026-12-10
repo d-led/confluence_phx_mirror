@@ -176,7 +176,7 @@ defmodule ConfluencePhxMirrorWeb.AdminComponents do
   own event name, so a screen whose filter already has one keeps it.
   """
   attr :id, :string, required: true
-  attr :query, :string, default: ""
+  attr :value, :string, default: "", doc: "what the field shows: the text as it was typed"
   attr :label, :string, required: true, doc: "what the field filters, for a screen reader"
   attr :event, :string, default: "filter"
   attr :placeholder, :string, default: "Filter"
@@ -189,7 +189,7 @@ defmodule ConfluencePhxMirrorWeb.AdminComponents do
         type="search"
         id={"#{@id}-input"}
         name="q"
-        value={@query}
+        value={@value}
         phx-debounce="200"
         placeholder={@placeholder}
         class="input input-sm w-full max-w-xs"

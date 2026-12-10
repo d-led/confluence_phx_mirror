@@ -547,7 +547,8 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
       #{bulk(matching, blocked, Map.get(meta, :query, ""))}
       <form method="get" action="/__tool/spaces" class="filter" role="search">
         <input name="q" type="search" value="#{escape(Map.get(meta, :query, ""))}"
-               placeholder="Filter by name or key" autofocus>
+               placeholder="Filter by name or key" autocomplete="off" spellcheck="false"
+               autocapitalize="off" autofocus>
       </form>
       <ul class="spaces">#{rows}</ul>
       #{if spaces == [], do: ~s(<p class="note">Nothing matches that.</p>), else: ""}

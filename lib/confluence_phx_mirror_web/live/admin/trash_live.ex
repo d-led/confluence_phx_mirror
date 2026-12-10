@@ -30,12 +30,17 @@ defmodule ConfluencePhxMirrorWeb.Admin.TrashLive do
   def handle_params(params, _uri, socket) do
     {:noreply,
      socket
-     |> assign(q: Paging.query(params), page: Paging.page_number(params["page"]))
+     |> assign(
+       q: Paging.query(params),
+       q_text: Paging.text(params),
+       page: Paging.page_number(params["page"])
+     )
      |> load()}
   end
 
   def handle_event("filter", %{"q" => q}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/admin/trash?#{[q: q, page: 1]}")}
+    # Typed into, not navigated to: one history entry, not one per keystroke.
+    {:noreply, push_patch(socket, to: ~p"/admin/trash?#{[q: q, page: 1]}", replace: true)}
   end
 
   @impl true
@@ -239,7 +244,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.TrashLive do
 
         <.list_filter
           id="trash-filter"
-          query={@q}
+          value={@q_text}
           label="Filter the trashed pages by title or space key"
           placeholder="Title or space key"
         />

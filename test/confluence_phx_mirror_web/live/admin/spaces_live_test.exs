@@ -122,6 +122,22 @@ defmodule ConfluencePhxMirrorWeb.AdminSpacesLiveTest do
     refute render(view) =~ "OTHERSPACE"
   end
 
+  test "the field keeps the text that was typed while the search trims it", %{conn: conn} do
+    page_fixture(space_fixture(%{key: "TYPED", name: "Typed space"}), %{title: "A page"})
+
+    {:ok, view, _html} = live(sign_in(conn, admin_user()), ~p"/admin/spaces")
+
+    view |> render_change("filter", %{"q" => " Typed "})
+
+    # The search is over the trimmed words...
+    assert has_element?(view, "table tbody tr", "Typed space")
+
+    # ...and the field holds exactly what was typed: a render of this input that
+    # handed back a trimmed string would move the caret, and eat the space
+    # somebody is in the middle of typing to start the next word.
+    assert has_element?(view, ~s(#mirrored-filter-input[value=" Typed "]))
+  end
+
   test "a filter that matches nothing says so, and names the filter", %{conn: conn} do
     page_fixture(space_fixture(%{key: "SOLO"}), %{title: "Only page"})
 

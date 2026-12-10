@@ -76,6 +76,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.GroupsLive do
        page_title: "Groups",
        group: nil,
        q: q,
+       q_text: Paging.text(params),
        page: page,
        per_page: @per_page,
        total: Mirror.count_groups(query: q),
@@ -89,7 +90,8 @@ defmodule ConfluencePhxMirrorWeb.Admin.GroupsLive do
   end
 
   def handle_event("filter", %{"q" => q}, socket) do
-    {:noreply, push_patch(socket, to: ~p"/admin/groups?#{[q: q, page: 1]}")}
+    # Typed into, not navigated to: one history entry, not one per keystroke.
+    {:noreply, push_patch(socket, to: ~p"/admin/groups?#{[q: q, page: 1]}", replace: true)}
   end
 
   @impl true
@@ -284,7 +286,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.GroupsLive do
           <div class="border-b border-base-300/70 px-5 py-3">
             <.list_filter
               id="group-filter"
-              query={@q}
+              value={@q_text}
               label="Filter groups by name"
               placeholder="Filter by name"
             />
