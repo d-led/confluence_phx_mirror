@@ -238,13 +238,31 @@ defmodule ConfluencePhxMirror.Desktop.Application do
     Application.put_env(
       :confluence_phx_mirror,
       endpoint,
-      Keyword.merge(current,
-        url: [host: "127.0.0.1", port: port, scheme: "http"],
-        http: [ip: {127, 0, 0, 1}, port: port],
-        server: false,
-        secret_key_base: Base.encode64(:crypto.strong_rand_bytes(48))
-      )
+      Keyword.merge(current, endpoint_config(port))
     )
+  end
+
+  @doc """
+  The options the window's endpoint runs with.
+
+  Public because it is a decision worth reading without starting a tree: which
+  port, what signs the session, and **whose sockets are answered**. Loopback has
+  three spellings — `127.0.0.1`, `localhost`, `[::1]` — and Phoenix's default
+  origin check compares a socket's `Origin` with `url[:host]`, so every spelling
+  but that one is refused with a 403 and the shell's live parts (who is here, the
+  switcher's list, the Watch control) stay empty with nothing in the page to say
+  why. `:conn` compares against the connection that answered instead — same
+  scheme, host and port, however it was spelled.
+  """
+  @spec endpoint_config(pos_integer()) :: keyword()
+  def endpoint_config(port) do
+    [
+      url: [host: "127.0.0.1", port: port, scheme: "http"],
+      http: [ip: {127, 0, 0, 1}, port: port],
+      server: false,
+      check_origin: :conn,
+      secret_key_base: Base.encode64(:crypto.strong_rand_bytes(48))
+    ]
   end
 
   @impl true
