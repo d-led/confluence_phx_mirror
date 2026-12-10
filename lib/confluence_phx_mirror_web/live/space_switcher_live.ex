@@ -28,20 +28,23 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
   alias ConfluencePhxMirror.Authorization
   alias ConfluencePhxMirror.Publishing
   alias ConfluencePhxMirrorWeb.LiveUserAuth
-
-  # A menu, not a directory: `/spaces` is where the whole list lives.
-  @window 20
+  alias ConfluencePhxMirrorWeb.Plugs.SiteContext
 
   @impl true
   def mount(_params, session, socket) do
-    # The request that rendered this page already resolved the reader and the
-    # window of spaces it offers (`Plugs.SiteContext`), and handed both to the
-    # static render. A websocket mount has neither and is the one that reads
-    # them — asking again on every page would be a round trip per view.
-    scope =
-      Map.get(socket.assigns, :current_scope) || Scope.for_user(LiveUserAuth.reader(session))
+    # `Plugs.SiteContext` resolves the reader and the window of spaces the shell
+    # offers on the request that rendered this page, and a static render hands
+    # the LiveView the conn's assigns: `assign_new` is how an island asks for
+    # them, so the page pays for neither. A websocket mount has no conn and is
+    # the one that reads them.
+    socket =
+      assign_new(socket, :current_scope, fn _ ->
+        Scope.for_user(LiveUserAuth.reader(session))
+      end)
 
-    spaces = Map.get(socket.assigns, :spaces) || readable(scope)
+    scope = socket.assigns.current_scope
+    socket = assign_new(socket, :switcher_spaces, fn _ -> readable(scope) end)
+    spaces = socket.assigns.switcher_spaces
 
     {:ok,
      assign(socket,
@@ -53,7 +56,8 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
      )}
   end
 
-  defp readable(scope), do: Authorization.readable_spaces(scope, limit: @window)
+  defp readable(scope),
+    do: Authorization.readable_spaces(scope, limit: SiteContext.switcher_limit())
 
   @impl true
   def handle_event("toggle_switcher", _params, socket) do
@@ -66,7 +70,12 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
 
   def handle_event("search", %{"q" => query}, socket) do
     query = String.trim(query || "")
-    spaces = Authorization.readable_spaces(socket.assigns.scope, limit: @window, query: query)
+
+    spaces =
+      Authorization.readable_spaces(socket.assigns.scope,
+        limit: SiteContext.switcher_limit(),
+        query: query
+      )
 
     {:noreply, assign(socket, query: query, spaces: spaces, options: options(spaces))}
   end

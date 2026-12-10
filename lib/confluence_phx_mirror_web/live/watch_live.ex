@@ -29,8 +29,16 @@ defmodule ConfluencePhxMirrorWeb.WatchLive do
 
   @impl true
   def mount(_params, session, socket) do
-    reader = LiveUserAuth.reader(session)
-    scope = Scope.for_user(reader)
+    # The page's request already loaded the reader and built its scope, and a
+    # static render hands the LiveView the conn's assigns: `assign_new` is how
+    # this island asks for those copies instead of reading them again.
+    socket = assign_new(socket, :current_user, fn _ -> LiveUserAuth.reader(session) end)
+
+    socket =
+      assign_new(socket, :current_scope, fn _ -> Scope.for_user(socket.assigns.current_user) end)
+
+    reader = socket.assigns.current_user
+    scope = socket.assigns.current_scope
 
     {:ok,
      socket

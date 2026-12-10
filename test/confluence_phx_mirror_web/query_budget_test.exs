@@ -27,14 +27,13 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # today's number, so it can only go down. The totals it prints are cached
   # against a version probe, which is two of these queries on a cold cache.
   #
-  # The shell itself costs two: the space switcher is a LiveView rendered into
-  # every page, and it reads the window of spaces it offers (one), and telling
-  # whether a personal space is mirrored is an existence check on the screens
-  # that count readership (one). Neither grows with the content.
+  # The shell costs one: the window of spaces the sidebar draws and the switcher
+  # offers, read once by `Plugs.SiteContext` and handed to both — the islands
+  # take it through `assign_new` instead of reading it again.
   test "the home page loads its content in a bounded number of queries", %{conn: conn} do
     queries = QueryCounter.count(fn -> get(conn, ~p"/") end)
 
-    assert queries <= 12, "home page issued #{queries} queries"
+    assert queries <= 9, "home page issued #{queries} queries"
   end
 
   # The space landing (`/spaces/:key`) is the space home page — the screen the
@@ -51,27 +50,23 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     overview = QueryCounter.count(fn -> get(conn, ~p"/spaces/ENG/overview") end)
     landing = QueryCounter.count(fn -> get(conn, ~p"/spaces/ENG") end)
 
-    assert overview <= 18, "space overview issued #{overview} queries"
-    assert landing <= 27, "space landing issued #{landing} queries"
+    assert overview <= 14, "space overview issued #{overview} queries"
+    assert landing <= 17, "space landing issued #{landing} queries"
   end
 
-  # A page renders the readers badge twice: the rail names who is here, and the
-  # metadata row repeats the count where the rail is hidden. The second
-  # `PagePresenceLive` mounts with the rail's, and each mount asks one question —
-  # whether the reader may read the page with the id it was handed — so the
-  # ceiling below carries one extra statement for the second badge, not three.
-  #
-  # The rail's Watch island is the other fixed cost: it mounts in a process of
-  # its own and does not take the render's word for what the reader may watch —
-  # it resolves the page and the space it was handed and asks once for the
-  # reader's watch list. A constant handful, not one per row on the screen.
+  # The rail's readers badge is rendered twice (the rail's, and the count where
+  # the rail is hidden), and the rail's Watch island mounts beside it. Both ask
+  # the request's own reader, handed in through `assign_new`, so neither reads
+  # an account the request already loaded: what is left is the question each one
+  # asks about what it was handed — whether the reader may read this page, and
+  # the reader's watch list. A constant handful, not one per row on the screen.
   test "deep page rendering stays bounded", %{conn: conn} do
     get(conn, "/spaces/ENG/pages/1002/Architecture+Overview")
 
     queries =
       QueryCounter.count(fn -> get(conn, "/spaces/ENG/pages/1002/Architecture+Overview") end)
 
-    assert queries <= 13, "page view issued #{queries} queries"
+    assert queries <= 7, "page view issued #{queries} queries"
   end
 
   # "rate" is a word the mirror knows few of, which is the case the fragment pass
@@ -84,8 +79,8 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     search = QueryCounter.count(fn -> get(conn, ~p"/search?q=rate") end)
     people = QueryCounter.count(fn -> get(conn, ~p"/people") end)
 
-    assert search <= 19, "search issued #{search} queries"
-    assert people <= 12, "people directory issued #{people} queries"
+    assert search <= 17, "search issued #{search} queries"
+    assert people <= 6, "people directory issued #{people} queries"
   end
 
   # A reader's page view is where the permission rule is consulted, and it is
@@ -94,7 +89,8 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # screen). Each answer is one statement — the rule the listings narrow with,
   # asked of the page's Confluence id — where deciding it from the row took four:
   # the page's space, that space's permissions, the page's restrictions, and the
-  # space again.
+  # space again. The reader itself is read once, by the request, and the islands
+  # are handed that copy, where each used to read its own.
   test "a reader's page view asks the permission rule in one statement a piece", %{conn: conn} do
     conn = log_in(conn, user_fixture(%{email: "reader@example.com"}))
     page = "/spaces/ENG/pages/1002/Architecture+Overview"
@@ -102,6 +98,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 28, "a reader's page view issued #{queries} queries"
+    assert queries <= 14, "a reader's page view issued #{queries} queries"
   end
 end

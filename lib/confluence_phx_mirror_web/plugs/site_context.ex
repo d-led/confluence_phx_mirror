@@ -25,13 +25,19 @@ defmodule ConfluencePhxMirrorWeb.Plugs.SiteContext do
 
   def call(conn, _opts) do
     scope = Scope.from_assigns(conn.assigns)
+    # One list, two names: the sidebar draws this window, and the switcher in the
+    # top bar offers it. A screen that replaces `:spaces` with its own catalog
+    # (the home page's cards, search's matches) leaves the switcher's copy alone,
+    # so the menu keeps offering the shell's spaces.
+    spaces = Authorization.readable_spaces(scope, limit: @switcher_limit)
 
     conn
     |> assign(:mirror_name, Sites.name())
     |> assign(:mirror_url, Sites.url())
     |> assign(:mirror_host, Sites.host())
     |> assign(:site_lang, SiteSettings.lang())
-    |> assign(:spaces, Authorization.readable_spaces(scope, limit: @switcher_limit))
+    |> assign(:spaces, spaces)
+    |> assign(:switcher_spaces, spaces)
     |> assign(:last_sync_run, Sync.last_successful_run())
     |> assign(:mirror_source, ConfluencePhxMirror.Confluence.Source.source())
   end

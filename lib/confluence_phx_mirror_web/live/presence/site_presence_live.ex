@@ -14,7 +14,11 @@ defmodule ConfluencePhxMirrorWeb.SitePresenceLive do
   @impl true
   def mount(_params, session, socket) do
     topic = Presence.site_topic()
-    reader_key = session |> LiveUserAuth.reader() |> Presence.key()
+    # The page's own request already loaded the reader (`Plugs.FetchCurrentUser`)
+    # and a static render hands the LiveView the conn's assigns; `assign_new` is
+    # how this island asks for that copy rather than reading the account again.
+    socket = assign_new(socket, :current_user, fn _ -> LiveUserAuth.reader(session) end)
+    reader_key = Presence.key(socket.assigns.current_user)
 
     if connected?(socket) do
       Presence.subscribe(topic)

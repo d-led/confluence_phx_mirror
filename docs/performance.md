@@ -458,6 +458,61 @@ pool_size=8: 37,895
 
 Four is where the curve flattens, and it is what `config/desktop.exs` sets.
 
+### The islands were reading the reader again
+
+Every page in the shell carries three LiveViews — the space switcher, the header
+search box, the presence count — and a page view adds two more (the readers
+badge, the Watch button). A LiveView rendered into a controller page is mounted
+inside the request, and a mount that resolves its own reader or its own space
+list asks the database for something the request already has.
+
+They were. `Map.get(socket.assigns, :current_scope)` looks like it reads what the
+conn handed over, and it never did: a static render puts the conn's assigns in
+`socket.private.assign_new`, and `assign_new/3` is the only thing that reads
+them. So every island fell through to its own lookup.
+
+Measured on the desktop build (SQLite, warm cache, one page view, Ecto's own
+telemetry):
+
+```
+before  13 statements   6 × users, 3 × spaces, 2 × pages, 1 × subscriptions, 1 probe
+after    7 statements   1 × users, 2 × spaces, 2 × pages, 1 × subscriptions, 1 probe
+```
+
+Each island now asks for the request's copy through `assign_new/3`, and the
+space switcher has an assign of its own (`:switcher_spaces`), because `:spaces`
+is the sidebar's list and screens replace it with their own catalog. The
+page-view budgets in `query_budget_test.exs` came down with it: a reader's page
+view 28 → 14 statements, an administrator's 13 → 7, the home page 12 → 9.
+
+In-process, serial, on this machine (`mix run` and the endpoint's own pipeline,
+fifty requests after warm-up):
+
+```
+                          before    after
+a page, 61 KB body        4.99 ms   2.49 ms
+a page, 14-byte body      4.90 ms   2.08 ms
+a space landing           5.94 ms   2.30 ms
+/health                   0.18 ms   0.10 ms
+```
+
+Through a socket, `hey -c 25` against the same SQLite catalogue:
+
+```
+                          before    after
+/spaces/DS                  247 rps   314 rps
+a page, 61 KB body          318 rps   582 rps
+a page, 14-byte body        280 rps   473 rps
+```
+
+Two things that follow from this. A page view's cost is **fixed**, not body
+proportional: a 61 KB body and a 14-byte body cost the same 4.9 ms, so what a
+reader waits for is the shell around the body, not the body. And the body size is
+therefore not a lever: the emoji pass was — `Emoticons.html/1` scanned every body
+three times whether it carried an emoticon or not (1.85 ms of the 4.9), and it
+now looks for the markup with one literal search per needle and skips the passes
+when there is nothing to replace (0.41 ms).
+
 ## Things that look like performance problems and are not
 
 * **The first request after a sync** on the home page used to be seconds at a
