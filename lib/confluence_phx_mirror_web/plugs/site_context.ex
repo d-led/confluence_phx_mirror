@@ -9,9 +9,9 @@ defmodule ConfluencePhxMirrorWeb.Plugs.SiteContext do
 
   alias ConfluencePhxMirror.Accounts.Scope
   alias ConfluencePhxMirror.Authorization
-  alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Sites
   alias ConfluencePhxMirror.SiteSettings
+  alias ConfluencePhxMirror.Sync
 
   # The switcher is a menu. A mirror with a thousand spaces lists a window of
   # them and links to the directory, rather than sending a thousand rows with
@@ -32,7 +32,7 @@ defmodule ConfluencePhxMirrorWeb.Plugs.SiteContext do
     |> assign(:mirror_host, Sites.host())
     |> assign(:site_lang, SiteSettings.lang())
     |> assign(:spaces, Authorization.readable_spaces(scope, limit: @switcher_limit))
-    |> assign(:last_sync_run, Mirror.last_successful_sync_run())
+    |> assign(:last_sync_run, Sync.last_successful_run())
     |> assign(:mirror_source, ConfluencePhxMirror.Confluence.Source.source())
   end
 end

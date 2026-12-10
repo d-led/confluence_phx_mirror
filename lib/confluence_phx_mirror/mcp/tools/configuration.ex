@@ -15,6 +15,7 @@ defmodule ConfluencePhxMirror.Mcp.Tools.Configuration do
 
   alias ConfluencePhxMirror.Accounts.Scope
   alias ConfluencePhxMirror.{Mirror, Settings, Sites}
+  alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.SyncRun
 
   @doc "`confluence_mirror_configuration`: administrator-only configuration."
@@ -50,7 +51,7 @@ defmodule ConfluencePhxMirror.Mcp.Tools.Configuration do
     %{
       "interval_seconds" => Settings.sync_interval_seconds(),
       "reconcile_interval_seconds" => Settings.reconcile_interval_seconds(),
-      "last_successful_run" => run(Mirror.last_successful_sync_run())
+      "last_successful_run" => run(Sync.last_successful_run())
     }
   end
 

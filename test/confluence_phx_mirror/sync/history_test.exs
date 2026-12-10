@@ -13,7 +13,47 @@ defmodule ConfluencePhxMirror.Sync.HistoryTest do
   @moduletag :empty_mirror
 
   alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.{History, SyncRun}
+
+  # The runs a screen asks about are asked of the context, never of this
+  # subcontext: a caller that reaches past `Sync` is the coupling the context is
+  # there to prevent.
+  describe "the runs a screen asks the context for" do
+    test "the newest runs, as many as it is asked for, newest first" do
+      older = run_fixture(started_at: ~U[2026-10-01 10:00:00Z])
+      newer = run_fixture(started_at: ~U[2026-10-02 10:00:00Z])
+
+      assert [first, second] = Sync.recent_runs(2)
+      assert first.id == newer.id
+      assert second.id == older.id
+
+      assert [%SyncRun{id: id}] = Sync.recent_runs(1)
+      assert id == newer.id
+    end
+
+    test "the last run that succeeded, whatever ran since" do
+      _succeeded = run_fixture(started_at: ~U[2026-10-01 10:00:00Z])
+
+      partial =
+        run_fixture(
+          status: "partial",
+          started_at: ~U[2026-10-02 10:00:00Z],
+          finished_at: ~U[2026-10-02 10:01:00Z]
+        )
+
+      _failed =
+        run_fixture(
+          status: "failed",
+          started_at: ~U[2026-10-03 10:00:00Z],
+          finished_at: ~U[2026-10-03 10:01:00Z]
+        )
+
+      # A partial run did read the site, so it is the freshest thing a screen
+      # can honestly call "last synced"; a failed one is not.
+      assert Sync.last_successful_run().id == partial.id
+    end
+  end
 
   describe "a window of the history" do
     test "is newest first, with the total beside it" do

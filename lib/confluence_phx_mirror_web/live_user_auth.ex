@@ -9,8 +9,8 @@ defmodule ConfluencePhxMirrorWeb.LiveUserAuth do
   alias ConfluencePhxMirror.Accounts
   alias ConfluencePhxMirror.Accounts.{Scope, User}
   alias ConfluencePhxMirror.Authorization
-  alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Sites
+  alias ConfluencePhxMirror.Sync
 
   def on_mount(:default, _params, session, socket) do
     {:cont, attach_site_context(assign_scope(socket, session))}
@@ -96,7 +96,7 @@ defmodule ConfluencePhxMirrorWeb.LiveUserAuth do
         limit: ConfluencePhxMirrorWeb.Plugs.SiteContext.switcher_limit()
       )
     end)
-    |> assign_new(:last_sync_run, fn -> Mirror.last_successful_sync_run() end)
+    |> assign_new(:last_sync_run, fn -> Sync.last_successful_run() end)
     |> assign_new(:mirror_name, fn -> Sites.name() end)
     |> assign_new(:mirror_url, fn -> Sites.url() end)
     |> assign_new(:mirror_host, fn -> Sites.host() end)

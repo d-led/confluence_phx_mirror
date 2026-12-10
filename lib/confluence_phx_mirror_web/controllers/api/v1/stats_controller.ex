@@ -5,10 +5,11 @@ defmodule ConfluencePhxMirrorWeb.Api.V1.StatsController do
 
   alias ConfluencePhxMirror.Confluence.Source
   alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirrorWeb.Time
 
   def show(conn, _params) do
-    last_sync = Mirror.last_successful_sync_run()
+    last_sync = Sync.last_successful_run()
     stats = Mirror.stats()
 
     json(conn, %{

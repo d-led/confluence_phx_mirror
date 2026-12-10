@@ -39,6 +39,7 @@ defmodule ConfluencePhxMirror.Sync do
     DynamicContent,
     Emoticons,
     Gate,
+    History,
     Log,
     PageProperties,
     Relink,
@@ -533,20 +534,19 @@ defmodule ConfluencePhxMirror.Sync do
   The run the overview draws as being in flight: the newest row still marked
   `running`, or `nil`.
 
-  One row, because the gate lets one run at a time; the newest, because the row
-  a dead node left behind is older than the run that replaced it. The screen
-  reads this on its tick, so the rule about which row that is lives here rather
-  than in a query inside the screen.
+  The rule lives in `Sync.History` with the rest of the record; the screen asks
+  the context, never the subcontext.
   """
   @spec current_run() :: SyncRun.t() | nil
-  def current_run do
-    Repo.one(
-      from r in SyncRun,
-        where: r.status == "running",
-        order_by: [desc: r.started_at],
-        limit: 1
-    )
-  end
+  defdelegate current_run(), to: History, as: :current
+
+  @doc "The newest runs, as many as a screen has room for."
+  @spec recent_runs(pos_integer()) :: [SyncRun.t()]
+  defdelegate recent_runs(limit), to: History, as: :window
+
+  @doc "The newest run that read the site — `succeeded` or `partial`."
+  @spec last_successful_run() :: SyncRun.t() | nil
+  defdelegate last_successful_run(), to: History, as: :last_successful
 
   @doc """
   Marks `running` rows as failed when no one holds the sync lock.

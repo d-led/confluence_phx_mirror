@@ -60,6 +60,49 @@ defmodule ConfluencePhxMirror.Sync.History do
   @spec count() :: non_neg_integer()
   def count, do: Repo.aggregate(SyncRun, :count)
 
+  @doc """
+  The newest runs, as many as a screen has room for.
+
+  The window is the caller's, because how many rows fit is the screen's
+  business; the ordering is the record's.
+  """
+  @spec window(pos_integer()) :: [SyncRun.t()]
+  def window(limit) do
+    Repo.all(from r in SyncRun, order_by: [desc: r.started_at], limit: ^limit)
+  end
+
+  @doc """
+  The run still marked `running`, or `nil` — the one row a live strip shows.
+
+  The newest, because the row a dead node left behind is older than the run that
+  replaced it; one, because the gate lets one run at a time.
+  """
+  @spec current() :: SyncRun.t() | nil
+  def current do
+    Repo.one(
+      from r in SyncRun,
+        where: r.status == "running",
+        order_by: [desc: r.started_at],
+        limit: 1
+    )
+  end
+
+  @doc """
+  The newest run that read the site — `succeeded` or `partial`, never `failed`.
+
+  This is what a screen calls "last synced": a partial run did read, so it is
+  the freshest honest answer; a run that failed read nothing.
+  """
+  @spec last_successful() :: SyncRun.t() | nil
+  def last_successful do
+    Repo.one(
+      from r in SyncRun,
+        where: r.status in ["succeeded", "partial"],
+        order_by: [desc: r.finished_at],
+        limit: 1
+    )
+  end
+
   @doc "The default window size, for the document and for clients that omit it."
   def default_limit, do: @default_limit
 

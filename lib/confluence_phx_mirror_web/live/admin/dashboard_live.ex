@@ -477,7 +477,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
       spaces: Mirror.list_spaces(limit: Plugs.SiteContext.switcher_limit()),
       audit: Audit.recent(18),
       recent_pages: Mirror.recent_pages(8),
-      last_sync: Mirror.last_successful_sync_run(),
+      last_sync: Sync.last_successful_run(),
       # What the site counts, from the last check that asked it. The number here
       # is what the mirror holds; without this one, "are these the same?" is a
       # question only a full re-read could answer.
@@ -489,7 +489,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   # list, because what waits is what an operator can still stop and it reads
   # next to what already ran.
   defp assign_rows(socket) do
-    assign(socket, rows: sync_rows(Sync.queued(), Mirror.recent_sync_runs(@runs_shown)))
+    assign(socket, rows: sync_rows(Sync.queued(), Sync.recent_runs(@runs_shown)))
   end
 
   defp upstream_pages do

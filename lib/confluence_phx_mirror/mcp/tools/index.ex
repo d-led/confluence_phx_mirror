@@ -18,6 +18,7 @@ defmodule ConfluencePhxMirror.Mcp.Tools.Index do
   alias ConfluencePhxMirror.Mcp.Args
   alias ConfluencePhxMirror.Mcp.Tools.Pages
   alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.SyncRun
 
   @doc "`confluence_index_status`: administrator-only ingestion history."
@@ -34,13 +35,13 @@ defmodule ConfluencePhxMirror.Mcp.Tools.Index do
          {:ok, limit} <- Args.integer(args, "limit", default: 10, min: 1, max: 50),
          {:ok, count} <- Args.integer(args, "runs", default: 5, min: 0, max: 20) do
       spaces = Mirror.spaces_by_last_sync(limit, key: key)
-      runs = if count == 0, do: [], else: Mirror.recent_sync_runs(count)
+      runs = if count == 0, do: [], else: Sync.recent_runs(count)
 
       {:ok,
        %{
          text: text(spaces, runs, key),
          structured: %{
-           "last_successful" => run(Mirror.last_successful_sync_run()),
+           "last_successful" => run(Sync.last_successful_run()),
            "runs" => Enum.map(runs, &run/1),
            "spaces" => Enum.map(spaces, &space/1),
            "totals" => totals()

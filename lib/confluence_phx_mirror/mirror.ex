@@ -33,7 +33,6 @@ defmodule ConfluencePhxMirror.Mirror do
   alias ConfluencePhxMirror.Mirror.{PageRestriction, SpacePermission}
   alias ConfluencePhxMirror.Publishing
   alias ConfluencePhxMirror.Repo
-  alias ConfluencePhxMirror.Sync.SyncRun
 
   # ---------------------------------------------------------------------------
   # Spaces
@@ -2875,27 +2874,6 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   def ancestor_pages(_page, _opts), do: []
-
-  @doc "Most recent sync run that changed the mirror."
-  def last_successful_sync_run do
-    Repo.one(
-      from r in SyncRun,
-        where: r.status in ["succeeded", "partial"],
-        order_by: [desc: r.finished_at],
-        limit: 1
-    )
-  end
-
-  @doc """
-  The most recent sync runs, newest first.
-
-  Ingestion history, not content: a caller that shows it decides who may see
-  it, the way `/admin` does.
-  """
-  def recent_sync_runs(limit \\ 5) do
-    from(r in SyncRun, order_by: [desc: r.started_at], limit: ^limit)
-    |> Repo.all()
-  end
 
   @doc """
   Spaces by when the sync last read them, newest first, with page counts.

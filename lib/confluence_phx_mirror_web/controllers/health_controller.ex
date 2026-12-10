@@ -8,11 +8,12 @@ defmodule ConfluencePhxMirrorWeb.HealthController do
   alias ConfluencePhxMirror.Confluence.Source
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Sync
 
   def show(conn, _params) do
     database = database_status()
     stats = Mirror.stats()
-    last_sync = Mirror.last_successful_sync_run()
+    last_sync = Sync.last_successful_run()
 
     status = if database == "ok", do: 200, else: 503
 
