@@ -103,3 +103,16 @@ config :confluence_phx_mirror, :live_socket_timeout, 600_000
 
 # The desktop app owns its folder: the playground generates stubs into it.
 config :confluence_phx_mirror, local_files: true
+
+# The desktop tool ships without reader rate limits. A limit counts requests
+# from an address, and behind a limit is the one sentence above: one local
+# reader, no sign-in, no API clients. Off here rather than on a screen because
+# the limit that protects a public mirror has nothing to protect here; an
+# administrator who wants one back sets a figure on `/admin/settings`, which the
+# next request is measured against.
+config :confluence_phx_mirror,
+  reader_rate_limit: [
+    html: [limit: 0, period_ms: 60_000],
+    api: [limit: 0, period_ms: 60_000],
+    attachments: [limit: 0, period_ms: 60_000]
+  ]

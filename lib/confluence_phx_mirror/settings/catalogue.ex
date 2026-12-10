@@ -87,29 +87,32 @@ defmodule ConfluencePhxMirror.Settings.Catalogue do
       ui: :settings
     },
     "reader.html_limit" => %{
-      type: :pos_integer,
+      type: :non_negative,
       default: {:reader_limit, :html, 240},
       group: :reading,
       label: "HTML requests per minute",
-      help: "Reader pages, search and catalogs.",
+      help:
+        "Reader pages, search and catalogs, per address. 0 switches the limit " <>
+          "off; an administrator is never limited, so a figure too low to read " <>
+          "the screens with can still be changed here.",
       env: "CM_READER_RATE_LIMIT_PER_MINUTE",
       ui: :settings
     },
     "reader.api_limit" => %{
-      type: :pos_integer,
+      type: :non_negative,
       default: {:reader_limit, :api, 120},
       group: :reading,
       label: "API requests per minute",
-      help: "The JSON API, per identified caller.",
+      help: "The JSON API, per identified caller. 0 switches the limit off.",
       env: "CM_RATE_LIMIT_API_PER_MINUTE",
       ui: :settings
     },
     "reader.attachments_limit" => %{
-      type: :pos_integer,
+      type: :non_negative,
       default: {:reader_limit, :attachments, 300},
       group: :reading,
       label: "Attachment downloads per minute",
-      help: "Images and files a reader may fetch.",
+      help: "Images and files a reader may fetch. 0 switches the limit off.",
       env: "CM_RATE_LIMIT_ATTACHMENTS_PER_MINUTE",
       ui: :settings
     },

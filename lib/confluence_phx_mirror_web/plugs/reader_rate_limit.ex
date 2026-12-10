@@ -2,15 +2,22 @@ defmodule ConfluencePhxMirrorWeb.Plugs.ReaderRateLimit do
   @moduledoc """
   Protects the mirror's own resources with a per-reader token window.
 
-  Limits are configured per scope (`html`, `api`, `attachments`) under
-  `:reader_rate_limit` and can be disabled entirely. Responses carry
+  Limits are configured per scope (`html`, `api`, `attachments`), and what
+  applies is read per request (`Settings.reader_limit/1`): a figure an
+  administrator changes on `/admin/settings` is the figure the next request is
+  measured against, and `0` switches that scope off. Responses carry
   `X-RateLimit-*` headers; a rejected request gets `429` and `Retry-After`.
+
+  An administrator is never limited. The screens that carry a limit are the
+  screens a limit throttles, so a figure small enough to lock a reader out would
+  lock out the person who can raise it.
   """
 
   import Plug.Conn
 
   import Phoenix.Controller, only: [put_view: 2, render: 3]
 
+  alias ConfluencePhxMirror.Accounts.Scope
   alias ConfluencePhxMirror.RateLimit
   alias ConfluencePhxMirror.Settings
 
@@ -19,24 +26,36 @@ defmodule ConfluencePhxMirrorWeb.Plugs.ReaderRateLimit do
   def call(conn, opts) do
     scope = Keyword.fetch!(opts, :scope)
 
-    case lookup(scope) do
+    case lookup(conn, scope) do
       :disabled -> conn
       {:ok, limit, period_ms} -> enforce(conn, scope, limit, period_ms)
     end
   end
 
-  # The cap an administrator set on `/admin/settings` wins over the deployment's
-  # own; `Settings.reader_limit/1` already falls back to it. The window is a
-  # deployment decision and stays with the config.
-  defp lookup(scope) do
-    config = Application.get_env(:confluence_phx_mirror, :reader_rate_limit, [])
+  defp lookup(conn, scope) do
+    limit = Settings.reader_limit(scope)
 
-    if Keyword.get(config, :enabled, false) do
-      scope_config = Keyword.get(config, scope, [])
-      {:ok, Settings.reader_limit(scope), Keyword.get(scope_config, :period_ms, 60_000)}
-    else
-      :disabled
+    cond do
+      not is_integer(limit) or limit <= 0 -> :disabled
+      administrator?(conn) -> :disabled
+      true -> {:ok, limit, period_ms(scope)}
     end
+  end
+
+  defp administrator?(conn) do
+    case conn.assigns[:current_scope] do
+      %Scope{} = scope -> Scope.admin?(scope)
+      _nobody -> false
+    end
+  end
+
+  # The window is a deployment decision: a reader is held to a minute's worth of
+  # requests whatever the figure is.
+  defp period_ms(scope) do
+    :confluence_phx_mirror
+    |> Application.get_env(:reader_rate_limit, [])
+    |> Keyword.get(scope, [])
+    |> Keyword.get(:period_ms, 60_000)
   end
 
   defp enforce(conn, scope, limit, period_ms) do

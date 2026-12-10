@@ -552,7 +552,6 @@ if rate_limit =
 
   config :confluence_phx_mirror,
     reader_rate_limit: [
-      enabled: html > 0 or api > 0 or attachments > 0,
       html: [limit: html, period_ms: 60_000],
       api: [limit: api, period_ms: 60_000],
       attachments: [limit: attachments, period_ms: 60_000]

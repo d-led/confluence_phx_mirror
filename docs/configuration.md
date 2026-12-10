@@ -359,6 +359,14 @@ readers are always limited by identity, proxy or not.
 A throttled browser request answers `429` with a page that names the retry
 window (and a `Retry-After` header); API clients get JSON.
 
+Each limit is read per request, so a figure changed on **Admin → Settings**
+applies to the next request and needs no restart — and `0`, set there or in the
+deployment, switches that scope off. An administrator is never limited: the
+screens that carry a limit are the screens a limit throttles, so a figure too
+low to read them with would lock out the person who can raise it. The desktop
+build ships with all three scopes off — one local window, no sign-in, no API
+clients — and a figure set on **Admin → Settings** puts a limit back.
+
 ## Themes
 
 `CM_THEME` seeds the palette pair the whole site wears. Readers choose only

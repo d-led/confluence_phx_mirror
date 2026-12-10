@@ -299,7 +299,6 @@ defmodule ConfluencePhxMirror.SettingsTest do
   describe "a value that cannot be a setting" do
     test "is refused by its declared type, and nothing is written" do
       refused = [
-        {"reader.html_limit", "0"},
         {"reader.html_limit", "-3"},
         {"reader.html_limit", "lots"},
         {"notifications.digest_hour_utc", "24"},
@@ -329,6 +328,17 @@ defmodule ConfluencePhxMirror.SettingsTest do
       assert log =~ "unreadable setting reader.html_limit"
       assert Settings.stored("reader.html_limit") == nil
       assert Settings.reader_limit(:html) == Settings.default("reader.html_limit")
+    end
+  end
+
+  describe "a reader limit" do
+    # Zero is a decision, not a typo: it is how an administrator switches the
+    # limit off, and the next request is measured against it.
+    test "of zero is stored, and switches the limit off" do
+      assert {:ok, %{"reader.html_limit" => 0}} =
+               Settings.update(%{"reader.html_limit" => "0"}, @actor)
+
+      assert Settings.reader_limit(:html) == 0
     end
   end
 

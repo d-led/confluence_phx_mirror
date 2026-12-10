@@ -147,8 +147,11 @@ config :confluence_phx_mirror,
   # stays auditable; that intake is therefore always metered, even where the
   # reader limits below are switched off.
   webhook_rate_limit: [limit: 60, period_ms: 60_000],
+  # What a reader may fetch per minute. This is only where the deployment says
+  # so: the figure in force is read per request through `Settings`, so a change
+  # on `/admin/settings` needs no restart, and `0` — here or there — switches
+  # that scope off.
   reader_rate_limit: [
-    enabled: true,
     html: [limit: 240, period_ms: 60_000],
     api: [limit: 120, period_ms: 60_000],
     attachments: [limit: 300, period_ms: 60_000]
