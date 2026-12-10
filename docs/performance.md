@@ -572,40 +572,44 @@ The same question, asked of the rest of the shell, found three more:
   still cost nothing; an administrator's groups are never read.
 
 ```
-                              before    after
-a page, 61 KB body            2.176 ms  1.828 ms
-a page, 14-byte body          1.962 ms  1.348 ms
-a space landing               2.300 ms  2.188 ms
-/health                       0.100 ms  0.089 ms
-statements, a stranger         7         3
-statements, a reader          12         5
+                                before    after
+in process, a page, 61 KB body  2.176 ms  1.546 ms
+a page, 14-byte body            1.962 ms  0.990 ms
+a space landing                 2.300 ms  1.603 ms
+/health                         0.100 ms  0.084 ms
+statements, a page view (admin)  7         3
+statements, a page view (reader) 12        5
 ```
 
-Five statements, and every one of them is the answer: the content version the
-caches are keyed by, the reader, the groups that narrow what they may see, the
-page itself, and the permission rule for it. What is left of the shell — who is
-here, what the reader already watches, the spaces the menu would offer — arrives
-on the sockets that follow the page.
+Five statements for a reader, three for the desktop's own administrator (whose
+page view asks no permission rule), and every one of them is the answer: the
+content version the caches are keyed by, the reader, the groups that narrow what
+they may see, the page itself, and the permission rule for it. What is left of
+the shell — who is here, what the reader already watches, the spaces the menu
+would offer — arrives on the sockets that follow the page.
 
-What is left of a page view is the pipeline (0.46 ms, of which `SiteContext`'s
-space window is 0.31), the shell and its six islands (~0.5), the template
-(~0.7), and five statements. Nothing in that list is a constant to delete: the
-spaces window is a query whose cache would need a version column that does not
-exist yet (see "The islands were reading the reader again"), and the islands are
-the architecture.
+What is left of a page view is the browser pipeline (**0.13 ms** — it was 0.46 ms
+before the space window stopped being read on a space screen and 1.19 ms before
+the theme registry was kept), the shell and its six islands (~0.5), the template
+(~0.35 for a small page), and those five statements. The islands are now the
+largest single item, and they are the architecture: each one is a LiveView the
+page renders into itself, which is what lets presence and the Watch control
+answer on their own socket.
 
 Through the socket, `hey -n 800 -c 25` against two servers on one idle machine,
-alternating rounds — the build from before these three changes and the one after:
+alternating rounds — the build from before these changes and the one after:
 
 ```
                           before     after
-a page, 61 KB body        907 rps   1125 rps
+page, 61 KB body          907 rps   1250 rps
 ```
 
-The short page and the space landing moved the same way, but two servers sharing
-one machine disagreed between rounds by more than the difference, so only the
-run that separated cleanly is quoted. Statement counts and in-process times are
-the numbers to trust for the small changes; throughput is for the sum of them.
+And on the finished build alone, three rounds each: a 14-byte page 1547-1946 rps,
+the space landing 541-576 rps. The short page and the space landing moved the
+same way in the comparison, but two servers sharing one machine disagreed
+between rounds by more than the difference, so only the run that separated
+cleanly is quoted there. Statement counts and in-process times are the numbers to
+trust for the small changes; throughput is for the sum of them.
 
 ## Things that look like performance problems and are not
 
