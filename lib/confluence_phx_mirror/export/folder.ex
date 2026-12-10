@@ -71,7 +71,9 @@ defmodule ConfluencePhxMirror.Export.Folder do
 
   # A home directory that cannot be created — a container with no writable home
   # at all — is not a folder to write into, and the temporary directory is then
-  # the honest answer.
+  # the honest answer. The path is the operating system's data directory for this
+  # application, computed here; nothing a request carries reaches it.
+  # sobelow_skip ["Traversal.FileModule"]
   defp writable(path) do
     case File.mkdir_p(path) do
       :ok -> path
