@@ -344,7 +344,7 @@ and nothing younger; trashing a page never removes anything by itself. See
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CM_READER_RATE_LIMIT_PER_MINUTE` | – | enables reader limits (alias: `MIRROR_READER_RATE_LIMIT_PER_MINUTE`) |
+| `CM_READER_RATE_LIMIT_PER_MINUTE` | – | enables reader limits (alias: `MIRROR_READER_RATE_LIMIT_PER_MINUTE`); **`0` switches every scope off** |
 | `CM_RATE_LIMIT_HTML_PER_MINUTE` | the base limit | HTML budget |
 | `CM_RATE_LIMIT_API_PER_MINUTE` | half the base limit (min. 1) | JSON and Confluence-compatible API budget |
 | `CM_RATE_LIMIT_ATTACHMENTS_PER_MINUTE` | twice the base limit | attachment budget |

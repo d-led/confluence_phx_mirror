@@ -45,6 +45,18 @@ if System.get_env("PHX_SERVER") do
   config :confluence_phx_mirror, ConfluencePhxMirrorWeb.Endpoint, server: true
 end
 
+# A request line is a message to the logger, a format and a write, per request:
+# invisible at a page a second and a measurable share of a load test's wall
+# time. `LOG_LEVEL=warning` is how a capacity run says "no request logging",
+# and it is what `scripts/start-for-dc-local.sh` passes through. Only names the
+# logger already knows are accepted — a string from the environment becomes no
+# atom of its own.
+log_level = System.get_env("LOG_LEVEL")
+
+if log_level in ~w(debug info notice warning error critical alert emergency) do
+  config :logger, level: String.to_existing_atom(log_level)
+end
+
 # --- Mirror source -----------------------------------------------------------
 #
 # `CM_SOURCE` picks the upstream explicitly: `demo` mirrors the bundled sample
@@ -528,8 +540,14 @@ if rate_limit =
        System.get_env("MIRROR_READER_RATE_LIMIT_PER_MINUTE") do
   per_minute = String.to_integer(rate_limit)
 
+  # `0` is how a deployment says "no limit": the shared number is what the two
+  # derived budgets follow, and the API budget must not come back to life at one
+  # a minute because it is derived. A development server, a desktop tool and a
+  # load test all want the limits off (`scripts/start-for-dc-local.sh`).
+  api_default = if per_minute > 0, do: max(div(per_minute, 2), 1), else: 0
+
   html = env_integer.("CM_RATE_LIMIT_HTML_PER_MINUTE", per_minute)
-  api = env_integer.("CM_RATE_LIMIT_API_PER_MINUTE", max(div(per_minute, 2), 1))
+  api = env_integer.("CM_RATE_LIMIT_API_PER_MINUTE", api_default)
   attachments = env_integer.("CM_RATE_LIMIT_ATTACHMENTS_PER_MINUTE", per_minute * 2)
 
   config :confluence_phx_mirror,
