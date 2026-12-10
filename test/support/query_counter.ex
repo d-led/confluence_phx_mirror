@@ -8,8 +8,11 @@ defmodule ConfluencePhxMirror.QueryCounter do
   stopwatch, which is why the budgets are pinned on counts and the timings are
   reported next to them.
 
-  The handler runs in the process that issues the query, so a block that
-  spawns workers needs each worker counted from its own block.
+  The handler runs in the process that issues the query, and it counts only the
+  statements of the block's own process tree, so what a sibling test issues
+  while this block runs is none of its business. A block that starts a worker
+  and wants that worker's statements in the total gets them: a `Task` carries
+  the block's pid in `$callers`, and `$ancestors` covers the rest.
   """
 
   @event [:confluence_phx_mirror, :repo, :query]
@@ -34,7 +37,9 @@ defmodule ConfluencePhxMirror.QueryCounter do
       handler,
       @event,
       fn _event, measurements, metadata, _config ->
-        send(test, {:query, metadata[:query], measurements[:query_time]})
+        if in_block?(test) do
+          send(test, {:query, metadata[:query], measurements[:query_time]})
+        end
       end,
       nil
     )
@@ -44,6 +49,16 @@ defmodule ConfluencePhxMirror.QueryCounter do
     after
       :telemetry.detach(handler)
     end
+  end
+
+  # The handler runs in the process that issued the statement, so the block can
+  # be told apart from whatever else the suite is running: its own process, a
+  # process it spawned, or one it is awaiting.
+  defp in_block?(block) do
+    pid = self()
+
+    pid == block or block in Process.get(:"$callers", []) or
+      block in Process.get(:"$ancestors", [])
   end
 
   # Telemetry events are delivered as messages to this process; the queue is
