@@ -14,6 +14,23 @@ import Config
 #
 #   CM_TEST_ADAPTER=sqlite MIX_BUILD_PATH=_build/sqlite mix test
 #
+# The suite's JUnit XML, which CI uploads and renders as a per-test report (see
+# `.github/workflows/ci.yml`). The formatter is only in a run that names it, so
+# this section is inert on a laptop; what it fixes is where the file lands. The
+# default is the app's build path, and there are two of those (`_build` and
+# `_build/sqlite`, one per engine), so CI would have to know which run it is
+# looking at. One directory at the root instead.
+#
+# The file and its line are in the report because that is what a check
+# annotation points at: without them a failure is annotated on the module, not on
+# the assertion that failed.
+config :junit_formatter,
+  report_dir: "test-results",
+  report_file: "junit.xml",
+  automatic_create_dir?: true,
+  include_filename?: true,
+  include_file_line?: true
+
 sqlite? = System.get_env("CM_TEST_ADAPTER") == "sqlite"
 
 if sqlite? do

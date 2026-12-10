@@ -224,6 +224,11 @@ defmodule ConfluencePhxMirror.MixProject do
       # never a dependency of the release.
       {:dialyxir, "~> 1.4", only: [:dev, :test, :desktop], runtime: false},
       {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
+      # The suite as XML, for the report CI renders test by test. A formatter, so
+      # it only runs when a run names it — `--formatter JUnitFormatter`, which
+      # the workflow passes and nothing here does — and `runtime: false`, because
+      # nothing in the app calls it. `config/test.exs` says where the file goes.
+      {:junit_formatter, "~> 3.4", only: :test, runtime: false},
       {:ex_crap, "~> 0.1.1", only: [:dev, :test], runtime: false},
       # A Credo plugin for the contracts LiveView otherwise only enforces at run
       # time: a `phx-click` no `handle_event/3` answers, an assign a template

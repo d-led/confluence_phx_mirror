@@ -5,6 +5,8 @@
 /_build
 /cover
 /deps
+# The suite's JUnit XML, written only in a run that asks for the formatter.
+/test-results
 /doc
 /.fetch
 erl_crash.dump

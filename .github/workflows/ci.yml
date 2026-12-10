@@ -11,8 +11,11 @@
 #           gate's promise; the `_build` cache carries the PLT between runs.
 #   test    Postgres service, `mix cover` (test --cover), then `mix complexity`,
 #           which reads the coverage the suite exported and scores every
-#           function by complexity and coverage. Every push and every pull
-#           request; about eight minutes, which is the whole run now.
+#           function by complexity and coverage. The run also writes the suite
+#           as JUnit XML — a check on the commit, a table in the run's summary,
+#           and an artifact — so a red suite names the tests that failed instead
+#           of pointing at a console log. Every push and every pull request;
+#           about eight minutes, which is the whole run now.
 #   image   `docker build`, Trivy on the result, and a run as uid 10001, then
 #           the image is published to GHCR under the branch or tag name:
 #           `:main` (and `:latest`) for main, `:v1.2.3` for a release, never a
@@ -203,6 +206,11 @@ jobs:
       # the router's marker header, the port decision that makes the app a single
       # instance, and the screens' answer to a missing file. `--no-start` inside
       # the script, so it does not need the keychain or the listener.
+      #
+      # No JUnit report here, unlike the two suites above: this job compiles the
+      # environment the tool *ships* in, and the formatter is a `:test`-only
+      # dependency. A handful of window tests are worth their console output, not
+      # a build-time dependency in the product's compile environment.
       - name: The tool's tests
         run: scripts/test-desktop.sh
       # The window's own logic: how a failure is classified, what the failure
@@ -217,6 +225,11 @@ jobs:
     # The suite is 4 minutes on a laptop and can take 12 on a cold runner. A
     # hung VM should fail the gate, not occupy it for GitHub's six-hour default.
     timeout-minutes: 40
+    # `checks: write` is for the JUnit report, the one thing here that writes to
+    # the commit. Nothing else in the workflow asks for more than reading.
+    permissions:
+      contents: read
+      checks: write
     # Matches the development database version, so a migration that only works
     # on one Postgres fails here rather than in production.
     services:
@@ -256,10 +269,40 @@ jobs:
         working-directory: assets
       # `mix cover` = prettier --write, then test --cover --export-coverage
       # default; the coverage it exports is what the CRAP ranking below reads.
+      #
+      # `--formatter` is given twice on purpose: `mix test` keeps the values it
+      # receives, so naming only the JUnit formatter would take the console away
+      # and a failing run would print no failure at all. The XML lands in
+      # `test-results/` (`config/test.exs`), and the step after the ranking turns
+      # it into a check and a summary on this run's page.
       - name: Suite with coverage
-        run: mix cover
+        run: mix cover --formatter ExUnit.CLIFormatter --formatter JUnitFormatter
       - name: Complexity (CRAP) ranking
         run: mix complexity
+      # `always()`, because the report is worth most on a red run: the failure
+      # annotations point at the assertion, and the summary lists what failed.
+      # On a pull request from a fork the token is read-only, so the action warns
+      # and keeps the job summary rather than failing the gate over a report.
+      - name: Test report
+        if: always()
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          report_paths: test-results/junit.xml
+          check_name: Tests (Postgres)
+          # A report that cannot be parsed is a broken gate, not a passing one.
+          fail_on_parse_error: true
+          # Whether the suite failed is `mix cover`'s answer above; this step's
+          # job is to say which test.
+          fail_on_failure: false
+          detailed_summary: true
+      - name: Upload the test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-postgres
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -282,6 +325,11 @@ jobs:
     # One test at a time (SQLite has a single writer), so the same budget the
     # Postgres job gets.
     timeout-minutes: 40
+    # Its own report, under its own name: the same tests on the other engine, and
+    # a check that merged them would hide which engine broke them.
+    permissions:
+      contents: read
+      checks: write
     # The second engine is a gate on the SQL a change writes, not on every
     # change: a pull request asks for it with `ci:full` and the push to `main`
     # runs it either way.
@@ -308,8 +356,27 @@ jobs:
           restore-keys: |
             test-sqlite-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
       - run: mix deps.get
+      # `scripts/test-sqlite.sh` passes its arguments through to `mix test`, and
+      # `--formatter` twice is what keeps the console beside the XML report.
       - name: Suite (SQLite)
-        run: scripts/test-sqlite.sh
+        run: scripts/test-sqlite.sh --formatter ExUnit.CLIFormatter --formatter JUnitFormatter
+      - name: Test report (SQLite)
+        if: always()
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          report_paths: test-results/junit.xml
+          check_name: Tests (SQLite)
+          fail_on_parse_error: true
+          fail_on_failure: false
+          detailed_summary: true
+      - name: Upload the test report (SQLite)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-sqlite
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 14
 
   image:
     name: Image, scan, non-root, publish
