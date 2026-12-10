@@ -26,14 +26,15 @@ defmodule ConfluencePhxMirrorWeb.SitePresenceTest do
     :ok
   end
 
-  test "a plain page's footer counts the reader who asked for it", %{conn: conn} do
+  test "a plain page's footer carries the count, and answers it from the socket", %{conn: conn} do
     document = conn |> get(@page) |> html_response(200) |> LazyHTML.from_fragment()
 
+    # The page the request answers is rendered without waiting for Presence: the
+    # element is there, the number is the socket's.
     assert document
            |> LazyHTML.query("#site-presence-count")
            |> LazyHTML.text()
-           |> String.trim()
-           |> String.to_integer() >= 1
+           |> String.trim() == "–"
   end
 
   test "a LiveView page's footer counts its reader", %{conn: conn} do

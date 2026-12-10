@@ -13,7 +13,7 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
   number appearing elsewhere on the page cannot make these pass.
   """
 
-  use ConfluencePhxMirrorWeb.ConnCase, async: false
+  use ConfluencePhxMirrorWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
 
@@ -29,24 +29,30 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
     :ok
   end
 
-  test "the HTML that arrives first counts the reader who asked for it", %{conn: conn} do
+  test "the HTML that arrives first carries the widget, and answers nothing for it", %{
+    conn: conn
+  } do
     document = conn |> get(@page) |> html_response(200) |> LazyHTML.from_fragment()
 
+    # The request's own path: it draws the widget and asks Presence nothing, so
+    # there is no number and no name until the socket that follows speaks. What
+    # it must not do is guess — a count of zero would be a lie about a page
+    # somebody may well be reading.
     assert document |> LazyHTML.query("#page-presence-count") |> LazyHTML.text() |> String.trim() ==
-             "1"
+             "–"
 
-    assert document |> LazyHTML.query("#page-presence-readers li") |> Enum.count() == 1
+    assert document |> LazyHTML.query("#page-presence-readers li") |> Enum.count() == 0
   end
 
   # The rail is hidden on a narrow screen, so the page's metadata row carries
   # the count too — an icon and a number after the sync stamp, no names.
-  test "the narrow layout's count arrives with the page's metadata", %{conn: conn} do
+  test "the narrow layout's count is drawn with the page, and filled by the socket", %{conn: conn} do
     document = conn |> get(@page) |> html_response(200) |> LazyHTML.from_fragment()
 
     assert document
            |> LazyHTML.query("#page-presence-compact")
            |> LazyHTML.text()
-           |> String.trim() == "1"
+           |> String.trim() == "–"
   end
 
   test "a connected reader is on the page, named", %{conn: conn} do
@@ -109,9 +115,9 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
 
   # The page's own data — ancestors, children, files, comments — is read once
   # and kept until the content moves (`Mirror.page_view_bundle/2`). Presence is
-  # not part of it: the widget is rendered into the answer and its process tracks
-  # the reader, so a page answered from the kept bundle still counts who is here,
-  # and the rail's widget still follows them when they arrive.
+  # not part of it: the widget is rendered into the answer and its own process
+  # answers for it, so a page answered from the kept bundle still carries the
+  # widget — and the rail's still follows the readers when they arrive.
   test "a page answered from the kept bundle still carries the live widget", %{conn: conn} do
     answered = fn ->
       conn |> get(@page) |> html_response(200) |> LazyHTML.from_fragment()
@@ -121,16 +127,8 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
     second = answered.()
 
     for document <- [first, second] do
-      assert document
-             |> LazyHTML.query("#page-presence-count")
-             |> LazyHTML.text()
-             |> String.trim() ==
-               "1"
-
-      assert document
-             |> LazyHTML.query("#page-presence-compact-count")
-             |> LazyHTML.text()
-             |> String.trim() == "1"
+      assert document |> LazyHTML.query("#page-presence-count") |> Enum.count() == 1
+      assert document |> LazyHTML.query("#page-presence-compact-count") |> Enum.count() == 1
     end
 
     jane = user_fixture(%{display_name: "Jane"})

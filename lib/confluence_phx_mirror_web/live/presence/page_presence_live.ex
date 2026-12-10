@@ -13,6 +13,11 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
   subscribes but does not track: a second process tracking the same page would
   count an anonymous reader twice, since nothing but their connection tells
   one anonymous reader from another.
+
+  Neither shape asks anything while the page is being rendered. The static render
+  is the request's own path — it must not wait for the permission rule or for
+  Presence — so it draws the widget empty, and the socket that can follow the
+  page asks for the first answer once it is attached.
   """
 
   use ConfluencePhxMirrorWeb, :live_view
@@ -32,29 +37,43 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
     socket =
       assign_new(socket, :current_scope, fn _ -> Scope.for_user(socket.assigns.current_user) end)
 
-    reader = socket.assigns.current_user
-    socket = assign(socket, :compact?, session["presence_variant"] == "compact")
+    socket =
+      socket
+      |> assign(:compact?, session["presence_variant"] == "compact")
+      |> assign(:page, session["presence_page"])
 
-    case readable_page_id(session["presence_page"], socket.assigns.current_scope) do
+    if connected?(socket) do
+      {:ok, watching(socket)}
+    else
+      # Nothing about presence is on the path that renders the page: the count
+      # and the names are the socket's to answer.
+      {:ok, assign(socket, :readers, nil)}
+    end
+  end
+
+  @impl true
+  def handle_info(%Phoenix.Socket.Broadcast{event: "presence_diff", topic: topic}, socket) do
+    {:noreply, assign(socket, :readers, Presence.readers(topic))}
+  end
+
+  defp watching(socket) do
+    reader = socket.assigns.current_user
+
+    case readable_page_id(socket.assigns.page, socket.assigns.current_scope) do
       {:ok, page_id} ->
-        {:ok, watching(socket, Presence.topic(page_id), reader)}
+        topic = Presence.topic(page_id)
+        key = Presence.key(reader)
+
+        Presence.subscribe(topic)
+        unless socket.assigns.compact?, do: track(topic, key, reader)
+
+        assign(socket, :readers, Presence.readers(topic, {key, Presence.name(reader)}))
 
       :error ->
         # A page the reader cannot open is not found anywhere else either, so
         # nobody is listed: Presence names who is reading.
-        {:ok, assign(socket, :readers, [])}
+        assign(socket, :readers, [])
     end
-  end
-
-  defp watching(socket, topic, reader) do
-    key = Presence.key(reader)
-
-    if connected?(socket) do
-      Presence.subscribe(topic)
-      unless socket.assigns.compact?, do: track(topic, key, reader)
-    end
-
-    assign(socket, :readers, Presence.readers(topic, {key, Presence.name(reader)}))
   end
 
   defp track(topic, key, reader) do
@@ -62,11 +81,11 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
     :ok
   end
 
-  # Both shapes of this widget — the rail and the count on a narrow screen — are
-  # rendered into every page view, so the mount is on the page's own critical
-  # path. It needs the page's identity and one answer about it, not the row: the
-  # id in the session is the topic, and the permission rule says whether anybody
-  # may be listed under it.
+  # Both shapes of this widget are rendered into every page view, so the request
+  # pays for nothing here: this question is asked by the connected socket, in
+  # `watching/1`. It needs the page's identity and one answer about it, not the
+  # row: the id in the session is the topic, and the permission rule says
+  # whether anybody may be listed under it.
   defp readable_page_id(confluence_id, scope) do
     with {id, ""} <- Integer.parse(to_string(confluence_id)),
          true <- Authorization.can_read_page?(scope, id) do
@@ -74,11 +93,6 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
     else
       _ -> :error
     end
-  end
-
-  @impl true
-  def handle_info(%Phoenix.Socket.Broadcast{event: "presence_diff", topic: topic}, socket) do
-    {:noreply, assign(socket, :readers, Presence.readers(topic))}
   end
 
   @impl true
@@ -91,20 +105,25 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
       title="Reading now"
     >
       <.icon name="hero-users" class="size-3.5" />
-      <span id="page-presence-compact-count" class="tabular-nums">{length(@readers)}</span>
+      <span id="page-presence-compact-count" class="tabular-nums">{count(@readers)}</span>
     </span>
 
     <div :if={not @compact?}>
       <p class="flex items-baseline gap-1.5">
         <span id="page-presence-count" class="text-2xl font-semibold tabular-nums">
-          {length(@readers)}
+          {count(@readers)}
         </span>
         <span class="text-xs text-base-content/70">reading this page</span>
       </p>
       <ul id="page-presence-readers" class="mt-2 space-y-1 text-xs text-base-content/70">
-        <li :for={name <- @readers} class="truncate">{name}</li>
+        <li :for={name <- @readers || []} class="truncate">{name}</li>
       </ul>
     </div>
     """
   end
+
+  # A dash while the socket has not answered yet: the page that arrives with the
+  # request says nothing it has not been told.
+  defp count(nil), do: "–"
+  defp count(readers), do: length(readers)
 end
