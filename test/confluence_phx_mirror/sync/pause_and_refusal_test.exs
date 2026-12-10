@@ -137,6 +137,81 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
     def restrictions(_confluence_id, _opts), do: {:error, {:throttled, 42}}
   end
 
+  # The demo site whose *listing* answers the way both clients do when the pause
+  # switch is flipped while a request is sleeping through a backoff: the read
+  # ends with the switch's own sentence instead of a page.
+  defmodule PausedFetchSource do
+    @behaviour ConfluencePhxMirror.Confluence.Source
+
+    @impl true
+    defdelegate name(), to: DemoSource
+    @impl true
+    defdelegate kind(), to: DemoSource
+    @impl true
+    defdelegate pages(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate page(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate comments(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate attachments(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate restrictions(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate space_permissions(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate group_members(group_name, opts), to: DemoSource
+    @impl true
+    defdelegate user_status(account_id, opts), to: DemoSource
+    @impl true
+    defdelegate changed_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate touched_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate attachment_data(attachment, opts), to: DemoSource
+
+    @impl true
+    def spaces(_opts), do: {:error, {:paused, "the mirror was set to stop reading"}}
+  end
+
+  # The demo site whose every detail read says the token is not accepted — an
+  # expired or revoked API token, which a site answers with 401 on every call.
+  defmodule ExpiredTokenSource do
+    @behaviour ConfluencePhxMirror.Confluence.Source
+
+    @impl true
+    defdelegate name(), to: DemoSource
+    @impl true
+    defdelegate kind(), to: DemoSource
+    @impl true
+    defdelegate spaces(opts), to: DemoSource
+    @impl true
+    defdelegate pages(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate page(confluence_id, opts), to: DemoSource
+    @impl true
+    defdelegate space_permissions(space_key, opts), to: DemoSource
+    @impl true
+    defdelegate group_members(group_name, opts), to: DemoSource
+    @impl true
+    defdelegate user_status(account_id, opts), to: DemoSource
+    @impl true
+    defdelegate changed_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate touched_since(since, opts), to: DemoSource
+    @impl true
+    defdelegate attachment_data(attachment, opts), to: DemoSource
+
+    @impl true
+    def comments(_confluence_id, _opts), do: {:error, {:unauthorized, "the token has expired"}}
+    @impl true
+    def attachments(_confluence_id, _opts), do: {:error, {:unauthorized, "the token has expired"}}
+
+    @impl true
+    def restrictions(_confluence_id, _opts),
+      do: {:error, {:unauthorized, "the token has expired"}}
+  end
+
   setup do
     Settings.reload()
 
@@ -194,6 +269,34 @@ defmodule ConfluencePhxMirror.Sync.PauseAndRefusalTest do
     assert run.status == "cancelled"
     assert run.error =~ "paused: the site is throttling the mirror (429) and asked for 42s"
     assert run.error =~ "pages listed before that stay"
+  end
+
+  # A read that ends because the switch was flipped is not a failure of the
+  # site: both clients answer a paused read with the switch's own sentence, and
+  # a row reading "fetch failed: {:paused, …}" would send somebody looking for a
+  # network problem that does not exist.
+  test "a read the pause switch stopped mid-request is a paused run, not a failed one" do
+    assert {:ok, run} =
+             Sync.run(:space, space_key: "ENG", source: PausedFetchSource, force: true)
+
+    assert run.status == "cancelled"
+    assert run.error =~ "paused: the mirror was set to stop reading"
+    refute run.error =~ "fetch failed"
+  end
+
+  # The same storm, one status apart: a site that answers 401 to every read is
+  # telling the operator the token expired, and the row has to name that rather
+  # than repeat the refusal of ten pages.
+  test "a token the site no longer accepts stops the run, and the row says so" do
+    assert {:error, message} =
+             Sync.run(:space, space_key: "ENG", source: ExpiredTokenSource, force: true)
+
+    assert message =~ "refused 10 reads in a row"
+    assert message =~ "refused the token (HTTP 401 Unauthorized)"
+
+    run = last_space_run()
+    assert run.status == "failed"
+    assert run.error =~ "refused the token"
   end
 
   defp last_space_run do

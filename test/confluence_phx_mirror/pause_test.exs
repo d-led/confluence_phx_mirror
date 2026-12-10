@@ -55,6 +55,17 @@ defmodule ConfluencePhxMirror.PauseTest do
       assert {:snooze, 300} = perform_job(SnapshotWorker, %{})
     end
 
+    # A webhook and a "sync this space" press are jobs like any other: the
+    # switch holds them for five minutes and gives them back, rather than
+    # spending an attempt on a mirror that was asked to stop reading.
+    test "makes a page job wait instead of failing it" do
+      assert {:snooze, 300} = perform_job(PageWorker, %{"confluence_id" => 42})
+    end
+
+    test "makes a space job wait instead of failing it" do
+      assert {:snooze, 300} = perform_job(SpaceWorker, %{"space_key" => "ENG"})
+    end
+
     test "lets a page that already waits absorb the next request for it" do
       assert {:ok, waiting} = Sync.enqueue(PageWorker, %{"confluence_id" => 42})
       age_past_the_uniqueness_window(waiting)
