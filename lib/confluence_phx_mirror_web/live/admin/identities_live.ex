@@ -495,6 +495,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.IdentitiesLive do
             name="q"
             value={@people_query}
             phx-debounce="200"
+            autocomplete="off"
             placeholder="Search by name or account id"
             aria-label="Search identities"
             class="input input-sm min-h-11 w-full rounded-lg sm:min-h-0"
@@ -617,6 +618,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.IdentitiesLive do
                   name="q"
                   value={@account_query}
                   phx-debounce="200"
+                  autocomplete="off"
                   placeholder="Search accounts by e-mail or name"
                   aria-label="Search accounts"
                   class="input input-sm min-h-11 w-full rounded-lg sm:min-h-0"
@@ -692,6 +694,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.IdentitiesLive do
               name="q"
               value={@pick_query}
               phx-debounce="200"
+              autocomplete="off"
               placeholder="Search accounts by e-mail or name"
               aria-label="Search accounts to add an identity to"
               class="input input-sm min-h-11 w-full rounded-lg sm:min-h-0"
@@ -754,6 +757,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.IdentitiesLive do
               name="q"
               value={@identity_query}
               phx-debounce="200"
+              autocomplete="off"
               placeholder="Search identities by name or account id"
               aria-label="Search identities to link"
               class="input input-sm min-h-11 w-full rounded-lg sm:min-h-0"

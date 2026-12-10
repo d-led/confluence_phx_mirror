@@ -409,6 +409,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PermissionsLive do
           name="q"
           value={@q}
           phx-debounce="200"
+          autocomplete="off"
           placeholder="Filter spaces by name or key"
           aria-label="Filter spaces"
           class="input input-sm min-h-11 w-full rounded-lg sm:min-h-0"

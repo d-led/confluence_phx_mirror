@@ -191,6 +191,7 @@ defmodule ConfluencePhxMirrorWeb.AdminComponents do
         name="q"
         value={@value}
         phx-debounce="200"
+        autocomplete="off"
         placeholder={@placeholder}
         class="input input-sm w-full max-w-xs"
       />
@@ -450,6 +451,7 @@ defmodule ConfluencePhxMirrorWeb.AdminComponents do
             name="term"
             value={@query}
             phx-debounce="200"
+            autocomplete="off"
             placeholder="Search people and groups"
             aria-label="Search people and groups"
             class="input input-sm mt-2 min-h-11 w-full rounded-lg sm:min-h-0"

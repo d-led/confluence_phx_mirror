@@ -603,6 +603,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.UsersLive do
               name="q"
               value={@q}
               phx-debounce="200"
+              autocomplete="off"
               placeholder="Filter by e-mail or name"
               aria-label="Filter accounts"
               class="input input-sm min-h-11 w-full rounded-lg sm:min-h-0"

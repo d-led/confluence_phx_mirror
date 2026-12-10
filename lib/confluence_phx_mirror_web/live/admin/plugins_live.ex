@@ -503,6 +503,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
                 name="query"
                 id="function-query"
                 value={@function_query}
+                autocomplete="off"
                 placeholder="Floki, find, replace"
                 class="mt-1 block w-full max-w-sm rounded-lg border border-base-300/70 bg-base-100 px-2 py-1.5 text-xs"
               />
