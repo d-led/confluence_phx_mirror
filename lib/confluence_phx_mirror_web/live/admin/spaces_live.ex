@@ -274,7 +274,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
           <tbody>
             <tr :for={{key, name, synced_at, pages} <- @mirrored} class="border-t border-base-300/50">
               <td class="py-1.5 pr-3">
-                <.link navigate={~p"/spaces/#{key}"} class="link">{name}</.link>
+                <.link href={~p"/spaces/#{key}"} class="link">{name}</.link>
               </td>
               <td class="py-1.5 pr-3 font-mono text-[11px]">{key}</td>
               <td class="py-1.5 pr-3 text-right tabular-nums">{pages}</td>

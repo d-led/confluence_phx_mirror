@@ -43,7 +43,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
       class="flex min-w-0 items-center gap-1 text-xs text-base-content/70"
       aria-label="Breadcrumb"
     >
-      <.link navigate={~p"/"} class="rounded p-0.5 hover:text-primary" aria-label="Home">
+      <.link href={~p"/"} class="rounded p-0.5 hover:text-primary" aria-label="Home">
         <.icon name="hero-home" class="size-3.5" />
       </.link>
 
@@ -74,7 +74,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
             </summary>
             <ul class="menu dropdown-content z-50 mt-2 w-64 rounded-box border border-base-300 bg-base-100 p-2 text-xs shadow-lg">
               <li :for={item <- @middle}>
-                <.link navigate={item.path} class="truncate">{item.title}</.link>
+                <.link href={item.path} class="truncate">{item.title}</.link>
               </li>
             </ul>
           </details>
@@ -107,7 +107,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
 
   defp crumb(assigns) do
     ~H"""
-    <.link navigate={@item.path} class="max-w-[16rem] truncate rounded p-0.5 hover:text-primary">
+    <.link href={@item.path} class="max-w-[16rem] truncate rounded p-0.5 hover:text-primary">
       {@item.title}
     </.link>
     """
@@ -201,7 +201,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
         </button>
         <span :if={!node.page.has_children} class="size-7 shrink-0"></span>
         <.link
-          navigate={URLs.content_path(@space_key, node.page)}
+          href={URLs.content_path(@space_key, node.page)}
           aria-current={@current && @current.id == node.page.id && "page"}
           title={node.page.title}
           class={[
@@ -627,7 +627,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
     <ul :if={@pages != []} class="space-y-2">
       <li :for={page <- @pages}>
         <.link
-          navigate={URLs.page_path(@space_key || page.space.key, page.confluence_id, page.slug)}
+          href={URLs.page_path(@space_key || page.space.key, page.confluence_id, page.slug)}
           class="group flex items-start gap-2"
         >
           <.icon
@@ -803,7 +803,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
     >
       <div class="min-w-0">
         <.link
-          navigate={URLs.page_path(@result.space.key, @result.page.confluence_id, @result.page.slug)}
+          href={URLs.page_path(@result.space.key, @result.page.confluence_id, @result.page.slug)}
           data-hit-link
           class="block min-w-0 text-base font-semibold text-base-content after:absolute after:inset-0 after:content-[''] group-hover:text-primary"
         >
@@ -875,32 +875,59 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
     assigns =
       assign(assigns,
         tabs: [
-          {:overview, "Overview", URLs.space_overview_path(key)},
-          {:pages, "Pages", URLs.space_pages_path(key)},
-          {:blog, "Blog", URLs.space_blog_path(key)},
-          {:attachments, "Attachments", URLs.space_attachments_path(key)}
+          {:overview, "Overview", URLs.space_overview_path(key), :page},
+          {:pages, "Pages", URLs.space_pages_path(key), :live},
+          {:blog, "Blog", URLs.space_blog_path(key), :live},
+          {:attachments, "Attachments", URLs.space_attachments_path(key), :live}
         ]
       )
 
     ~H"""
     <nav class="-mb-px flex gap-1 overflow-x-auto" aria-label="Space sections">
-      <.link
-        :for={{id, label, path} <- @tabs}
-        navigate={path}
-        aria-current={id == @active && "page"}
-        class={[
-          "flex min-h-11 items-center border-b-2 px-3 text-sm transition sm:min-h-10",
-          if(id == @active,
-            do: "border-primary font-semibold text-primary",
-            else:
-              "border-transparent text-base-content/70 hover:border-base-300 hover:text-base-content"
-          )
-        ]}
-      >
-        {label}
-      </.link>
+      <.space_tab
+        :for={{id, label, path, kind} <- @tabs}
+        label={label}
+        path={path}
+        kind={kind}
+        active={id == @active}
+      />
     </nav>
     """
+  end
+
+  attr :label, :string, required: true
+  attr :path, :string, required: true
+  attr :kind, :atom, required: true, values: [:live, :page]
+  attr :active, :boolean, required: true
+
+  # The overview is a controller render, the other three are LiveViews: asking
+  # LiveView to navigate to a page that is not one logs a failed navigate and
+  # reloads the window anyway.
+  defp space_tab(%{kind: :live} = assigns) do
+    ~H"""
+    <.link navigate={@path} aria-current={@active && "page"} class={tab_class(@active)}>
+      {@label}
+    </.link>
+    """
+  end
+
+  defp space_tab(assigns) do
+    ~H"""
+    <.link href={@path} aria-current={@active && "page"} class={tab_class(@active)}>
+      {@label}
+    </.link>
+    """
+  end
+
+  defp tab_class(active) do
+    [
+      "flex min-h-11 items-center border-b-2 px-3 text-sm transition sm:min-h-10",
+      if(active,
+        do: "border-primary font-semibold text-primary",
+        else:
+          "border-transparent text-base-content/70 hover:border-base-300 hover:text-base-content"
+      )
+    ]
   end
 
   attr :space, :map, required: true
@@ -911,7 +938,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
   def space_card(assigns) do
     ~H"""
     <.link
-      navigate={~p"/spaces/#{@space.key}"}
+      href={~p"/spaces/#{@space.key}"}
       class="group flex min-h-14 items-center gap-3 px-4 py-3 transition hover:bg-base-200/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset"
     >
       <%= if @space.icon_blob_key do %>

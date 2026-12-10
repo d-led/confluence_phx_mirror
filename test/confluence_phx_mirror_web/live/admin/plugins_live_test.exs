@@ -174,7 +174,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
   test "the folder is read again on request", %{conn: conn} do
     # Its own folder: the click re-reads the deployment's, and a case here that
     # read the operator's own would pass on one machine and fail on the next.
-    folder = Path.join(System.tmp_dir!(), "cm-reload-#{System.unique_integer([:positive])}")
+    folder = scratch_folder("cm-reload")
     File.mkdir_p!(Path.join([folder, "acme", "html"]))
     File.write!(Path.join([folder, "acme", "html", "mark.exs"]), ~S|String.upcase(html)|)
     on_exit(fn -> File.rm_rf!(folder) end)
@@ -211,10 +211,16 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
 
     TestConfig.put(:local_files, true)
 
-    TestConfig.put(
-      :plugins_dir,
-      Path.join(System.tmp_dir!(), "cm-stub-live-#{System.unique_integer([:positive])}")
-    )
+    # Its own folder:
+    #   * random, because `System.unique_integer/1` hands the same number to a
+    #     later run of this suite, and a folder an earlier run left behind made
+    #     the press find its own stubs "already in" — the other sentence, and
+    #     the whole of this test going red twice on green commits;
+    #   * and removed again, so it cannot become that leftover.
+    folder = scratch_folder("cm-stub-live")
+    on_exit(fn -> File.rm_rf!(folder) end)
+
+    TestConfig.put(:plugins_dir, folder)
 
     {:ok, view, _html} = live(conn, ~p"/admin/plugins")
 
@@ -222,6 +228,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     view |> element("#generate-stubs") |> render_click()
 
     assert render(view) =~ "example script(s) under"
+    assert File.dir?(Path.join(folder, "example")), "the press wrote the stubs nowhere"
 
     # The press re-reads the folder, so the stubs it wrote are the scripts loaded
     # now — and the loaded set is the node's, not this file's.
@@ -296,5 +303,15 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
 
     assert render(view) =~ "Pick a page first"
     refute has_element?(view, "#playground-result")
+  end
+
+  # A folder of this run's own. `System.unique_integer/1` is not enough: a later
+  # run of the suite is handed the same numbers, so a folder an earlier run left
+  # in the temp directory comes back as this run's — and the stub press then finds
+  # the files it was about to write already there.
+  defp scratch_folder(prefix) do
+    suffix = :crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower)
+
+    Path.join(System.tmp_dir!(), "#{prefix}-#{suffix}")
   end
 end

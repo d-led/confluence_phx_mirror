@@ -118,7 +118,7 @@ defmodule ConfluencePhxMirrorWeb.CatalogComponents do
     >
       <li :for={person <- @items}>
         <.link
-          navigate={URLs.person_path(person.account_id)}
+          href={URLs.person_path(person.account_id)}
           class="group flex min-h-14 items-center gap-3 px-4 py-3 transition hover:bg-base-200/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset"
         >
           <span class="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary">
@@ -168,7 +168,7 @@ defmodule ConfluencePhxMirrorWeb.CatalogComponents do
         <article class="group relative rounded-xl border border-base-300/70 bg-base-100 p-4 transition hover:border-primary/40 hover:shadow-sm">
           <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <.link
-              navigate={URLs.content_path(@space.key, post)}
+              href={URLs.content_path(@space.key, post)}
               class="text-base font-semibold after:absolute after:inset-0 group-hover:text-primary focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/50"
             >
               {post.title}
@@ -203,7 +203,7 @@ defmodule ConfluencePhxMirrorWeb.CatalogComponents do
     <ul id="catalog-results" class="mt-4 divide-y divide-base-300/60 sm:hidden">
       <li :for={page <- @items}>
         <.link
-          navigate={URLs.content_path(@space.key, page)}
+          href={URLs.content_path(@space.key, page)}
           class="flex min-h-14 items-center gap-3 py-2"
         >
           <.icon
@@ -274,7 +274,7 @@ defmodule ConfluencePhxMirrorWeb.CatalogComponents do
           <tr :for={page <- @items} class="hover:bg-base-200/50">
             <td class="max-w-[28rem]">
               <.link
-                navigate={URLs.content_path(@space.key, page)}
+                href={URLs.content_path(@space.key, page)}
                 class="flex min-h-11 items-center gap-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 sm:min-h-8"
               >
                 <.icon
@@ -377,7 +377,7 @@ defmodule ConfluencePhxMirrorWeb.CatalogComponents do
             </td>
             <td class="hidden max-w-[22rem] text-xs md:table-cell">
               <.link
-                navigate={URLs.content_path(@space.key, attachment.page)}
+                href={URLs.content_path(@space.key, attachment.page)}
                 class="truncate text-base-content/70 hover:text-primary"
               >
                 {attachment.page.title}

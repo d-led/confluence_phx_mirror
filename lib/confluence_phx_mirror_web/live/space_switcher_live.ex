@@ -153,7 +153,7 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
             </.link>
           </li>
           <li>
-            <.link navigate={~p"/recent"} class="gap-2">
+            <.link href={~p"/recent"} class="gap-2">
               <.icon name="hero-clock" class="size-4" /> Recently updated
             </.link>
           </li>

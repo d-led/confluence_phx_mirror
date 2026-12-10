@@ -708,7 +708,7 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
             <div class="divide-y divide-base-300/60 overflow-hidden rounded-lg border border-base-300/60 bg-base-100">
               <.link
                 :for={page <- @recent_pages}
-                navigate={
+                href={
                   ConfluencePhxMirror.Mirror.URLs.page_path(
                     page.space.key,
                     page.confluence_id,

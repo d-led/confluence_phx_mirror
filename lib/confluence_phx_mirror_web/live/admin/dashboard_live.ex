@@ -1089,7 +1089,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
           <ul class="divide-y divide-base-300/60">
             <li :for={page <- @recent_pages} class="py-1.5">
               <.link
-                navigate={
+                href={
                   ConfluencePhxMirror.Mirror.URLs.page_path(
                     page.space.key,
                     page.confluence_id,

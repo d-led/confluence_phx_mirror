@@ -145,7 +145,8 @@ defmodule ConfluencePhxMirrorWeb.Layouts do
           </button>
           <.history_arrows :if={tool?()} />
           <.link
-            navigate={~p"/"}
+            href={~p"/"}
+            id="brand-home"
             class="group flex items-center gap-2.5 rounded-lg px-1 py-1 transition hover:bg-base-200/70"
           >
             <span class="grid size-8 place-items-center rounded-lg bg-primary font-bold text-primary-content shadow-sm transition group-hover:scale-105">
@@ -224,7 +225,7 @@ defmodule ConfluencePhxMirrorWeb.Layouts do
                   prints the URL the request arrived on — `http://127.0.0.1:43100/api/mcp`
                   in the window, the deployment's own name in a browser. --%>
                   <li>
-                    <.link navigate={~p"/mcp"} id="account-mcp-link">
+                    <.link href={~p"/mcp"} id="account-mcp-link">
                       <.icon name="hero-cpu-chip" class="size-4" /> Assistant (MCP)
                     </.link>
                   </li>
@@ -257,7 +258,7 @@ defmodule ConfluencePhxMirrorWeb.Layouts do
               wants in is already in. --%>
               <.link
                 :if={not Publishing.public_site?()}
-                navigate={~p"/session"}
+                href={~p"/session"}
                 class="btn btn-primary btn-sm"
               >
                 Sign in
@@ -295,7 +296,7 @@ defmodule ConfluencePhxMirrorWeb.Layouts do
             <%= if @space do %>
               <div class="mb-3 flex items-center gap-2">
                 <.link
-                  navigate={~p"/spaces/#{@space.key}"}
+                  href={~p"/spaces/#{@space.key}"}
                   class="min-w-0 flex-1 truncate text-xs font-semibold uppercase tracking-wider text-base-content/70 hover:text-primary"
                 >
                   {@space.name}
@@ -701,7 +702,7 @@ defmodule ConfluencePhxMirrorWeb.Layouts do
   # the switcher out of the menu.
   defp space_link(assigns) do
     ~H"""
-    <.link navigate={~p"/spaces/#{@space.key}"} class="flex items-center gap-2">
+    <.link href={~p"/spaces/#{@space.key}"} class="flex items-center gap-2">
       <span class="min-w-0 flex-1 truncate">{@space.name}</span>
       <.space_key :if={named?(@space)} key={@space.key} />
     </.link>

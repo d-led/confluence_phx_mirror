@@ -233,7 +233,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.GroupsLive do
                     class="flex items-center justify-between gap-3 py-1.5"
                   >
                     <.link
-                      navigate={~p"/spaces/#{space.key}/overview"}
+                      href={~p"/spaces/#{space.key}/overview"}
                       class="link font-mono text-xs"
                     >
                       {space.key}
@@ -257,7 +257,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.GroupsLive do
                     class="flex items-center justify-between gap-3 py-1.5"
                   >
                     <.link
-                      navigate={URLs.page_path(page.space, page.confluence_id, nil)}
+                      href={URLs.page_path(page.space, page.confluence_id, nil)}
                       class="min-w-0 flex-1 truncate text-xs link"
                     >
                       {page.title}
