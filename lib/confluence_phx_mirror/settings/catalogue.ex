@@ -415,7 +415,7 @@ defmodule ConfluencePhxMirror.Settings.Catalogue do
       group: :operations,
       label: "Prepare a site export before it is downloaded",
       help:
-        "Writes the archive to the deployment's temporary folder and serves that file: it says how big it is and a broken download can be resumed. Off, the archive is generated while it is sent — smaller and immediate, but a download that stops has to start again.",
+        "Writes the archive to the deployment's export folder and serves that file: it says how big it is and a broken download can be resumed. Off, the archive is generated while it is sent — smaller and immediate, but a download that stops has to start again.",
       env: "CM_EXPORT_PREPARED",
       ui: :settings
     },

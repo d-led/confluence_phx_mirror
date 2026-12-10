@@ -41,6 +41,7 @@ defmodule ConfluencePhxMirror.Export.Site do
   alias ConfluencePhxMirror.Authorization
   alias ConfluencePhxMirror.Blobs.{Key, Store}
   alias ConfluencePhxMirror.Export
+  alias ConfluencePhxMirror.Export.Folder
   alias ConfluencePhxMirror.Export.Site.{Chrome, Content, HTML, Search}
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Mirror.{Attachment, Page, Space, URLs}
@@ -254,15 +255,17 @@ defmodule ConfluencePhxMirror.Export.Site do
   # The index is written to a temporary file while the export streams, one space
   # at a time, and read back once — a site-wide index does not fit in the box
   # twice. The file goes with the read; a download that stops before it is
-  # written leaves it in the container's temporary directory, which the next
-  # restart empties.
+  # written leaves it in the export folder, which the next restart empties.
   #
   # The path is the exporter's own invention, not anything a reader sent.
   # sobelow_skip ["Traversal.FileModule"]
   defp search_index_entry(spaces, scope) do
+    folder = Folder.dir()
+    File.mkdir_p!(folder)
+
     path =
       Path.join(
-        System.tmp_dir!(),
+        folder,
         "mirror-search-#{System.unique_integer([:positive])}.json"
       )
 

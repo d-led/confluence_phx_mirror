@@ -353,9 +353,9 @@ if export_prepared = System.get_env("CM_EXPORT_PREPARED") do
   config :confluence_phx_mirror, export_prepared: export_prepared in ~w(1 true yes)
 end
 
-# Where those prepared archives are written. The OS temporary directory by
-# default, which on a Fly machine is the machine's own disk; point it at a
-# volume to keep an archive across a deploy.
+# Where those prepared archives are written. The operator's data directory by
+# default — not the OS temporary directory, which the machine empties on its own
+# schedule; point it at a volume to keep an archive across a deploy.
 if export_tmp_dir = System.get_env("CM_EXPORT_TMP_DIR") do
   config :confluence_phx_mirror, export_tmp_dir: export_tmp_dir
 end

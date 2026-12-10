@@ -41,7 +41,7 @@ defmodule ConfluencePhxMirror.Application do
       # adds one to the whitelist.
       ConfluencePhxMirror.SpaceDirectory,
       # The archives a download can be served from: one build at a time, written
-      # to the deployment's temporary folder so that a browser can resume one.
+      # to the deployment's export folder so that a browser can resume one.
       {Task.Supervisor, name: ConfluencePhxMirror.Export.TaskSupervisor},
       ConfluencePhxMirror.Export.Artifact,
       ConfluencePhxMirrorWeb.Presence,

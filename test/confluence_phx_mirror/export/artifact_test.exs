@@ -38,10 +38,13 @@ defmodule ConfluencePhxMirror.Export.ArtifactTest do
                "/tmp/a-deployment-chose-this/confluence-mirror-exports/site.zip"
     end
 
-    test "is the operating system's temporary folder otherwise" do
+    # The default is the operator's own data directory, not the OS temporary
+    # folder — `ConfluencePhxMirror.Export.FolderTest` holds that rule and why it
+    # is the rule. Here it only has to be the folder `Folder` names.
+    test "is the export folder the deployment did not name" do
       TestConfig.put(:export_tmp_dir, nil)
 
-      assert Artifact.dir() == Path.join(System.tmp_dir!(), "confluence-mirror-exports")
+      assert Artifact.dir() == ConfluencePhxMirror.Export.Folder.dir()
     end
   end
 

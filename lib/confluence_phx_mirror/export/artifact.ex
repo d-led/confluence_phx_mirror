@@ -18,17 +18,19 @@ defmodule ConfluencePhxMirror.Export.Artifact do
   button can say "being prepared by somebody else, 132 MB so far" rather than
   starting a second one.
 
-  The file lives under the deployment's temporary folder — `CM_EXPORT_TMP_DIR`,
-  the OS temporary directory by default, which on a Fly machine is the disk the
-  machine owns. It is a cache: a build that a deploy interrupts is not resumed,
-  the next ask starts again, and the folder is emptied at boot.
+  The file lives under the deployment's export folder — `CM_EXPORT_TMP_DIR`, the
+  operator's own data directory by default (see
+  `ConfluencePhxMirror.Export.Folder`), because a temporary folder is one the
+  machine may empty whenever it likes. It is a cache: a build that a deploy
+  interrupts is not resumed, the next ask starts again, and the folder is
+  emptied at boot.
   """
 
   use GenServer
 
   require Logger
 
-  @subdir "confluence-mirror-exports"
+  alias ConfluencePhxMirror.Export.Folder
 
   # A finished archive is offered for as long as the content it copied has not
   # moved (`:version`, which the caller computes). These are housekeeping: how
@@ -57,19 +59,13 @@ defmodule ConfluencePhxMirror.Export.Artifact do
   @doc """
   The folder artifacts are written to, created on demand.
 
-  `CM_EXPORT_TMP_DIR` when the deployment sets it, the OS temporary directory
-  otherwise; the archives live in a directory of their own inside it, so that
-  emptying it at boot cannot touch anything else there.
+  `ConfluencePhxMirror.Export.Folder` says where that is and why: the
+  deployment's choice, the operator's data directory otherwise. The archives
+  live in a directory of their own inside it, so that emptying it at boot cannot
+  touch anything else there.
   """
   @spec dir() :: Path.t()
-  def dir do
-    root =
-      :confluence_phx_mirror
-      |> Application.get_env(:export_tmp_dir)
-      |> Kernel.||(System.tmp_dir!())
-
-    Path.join(root, @subdir)
-  end
+  def dir, do: Folder.dir()
 
   @doc "Where the archive called `name` is written."
   @spec path(String.t()) :: Path.t()
@@ -166,7 +162,7 @@ defmodule ConfluencePhxMirror.Export.Artifact do
   def init(opts) do
     state = %{
       name: Keyword.get(opts, :name, __MODULE__),
-      dir: Path.join(Keyword.get(opts, :dir, dir_root(opts)), @subdir),
+      dir: Folder.dir_in(Keyword.get_lazy(opts, :dir, &Folder.root/0)),
       sweep_ms: Keyword.get(opts, :sweep_ms, @sweep_ms),
       stale_build_ms: Keyword.get(opts, :stale_build_ms, @stale_build_ms)
     }
@@ -179,15 +175,6 @@ defmodule ConfluencePhxMirror.Export.Artifact do
     :timer.send_interval(state.sweep_ms, :sweep)
 
     {:ok, state}
-  end
-
-  # The folder the artifacts go *in*, before the subdirectory of their own.
-  defp dir_root(opts) do
-    Keyword.get_lazy(opts, :dir, fn ->
-      :confluence_phx_mirror
-      |> Application.get_env(:export_tmp_dir)
-      |> Kernel.||(System.tmp_dir!())
-    end)
   end
 
   @impl true

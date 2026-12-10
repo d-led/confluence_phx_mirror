@@ -122,6 +122,10 @@ config :confluence_phx_mirror,
   # agent, a watcher) would otherwise delete each other's blobs mid-run, and the
   # failures look like the code rather than like the directory.
   blob_root: "tmp/mirror_test#{System.get_env("MIX_TEST_PARTITION")}",
+  # Exports are written here for the same reason, and so that the suite never
+  # writes an archive into the machine's own data directory — which is what the
+  # default would otherwise be (`ConfluencePhxMirror.Export.Folder`).
+  export_tmp_dir: "tmp/export_test#{System.get_env("MIX_TEST_PARTITION")}",
   # Argon2 is memory-hard on purpose; the suite pays for the algorithm, not for
   # the production cost of it (16 MiB and two passes per token check).
   token_hash_params: [t_cost: 1, m_cost: 3, parallelism: 1],

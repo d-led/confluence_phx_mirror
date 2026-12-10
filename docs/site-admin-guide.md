@@ -655,11 +655,12 @@ build (one at a time, whoever asked first — a second press is told whose build
 running and how far it has got), the note under the header counts the bytes as
 they land, and when the file is complete the button becomes a download of it —
 with its size, and with byte ranges, so a browser whose connection dropped
-resumes where it stopped. The file is written to the deployment's temporary
-folder (`CM_EXPORT_TMP_DIR`, the machine's own disk by default) and kept for as
-long as the mirror does not change: an updated page, space or attachment, or a
-setting that changes what an archive contains, is a new build, and until then
-the finished file is what the button hands over.
+resumes where it stopped. The file is written to the deployment's export
+folder (`CM_EXPORT_TMP_DIR`; the operator's data directory by default — not the
+OS temporary one) and kept for as long as the mirror does not change: an
+updated page, space or attachment, or a setting that changes what an archive
+contains, is a new build, and until then the finished file is what the button
+hands over.
 
 What ends a build's life is a restart, not a deploy or a filesystem: the folder
 is emptied whenever the application starts, because a half-written archive left
