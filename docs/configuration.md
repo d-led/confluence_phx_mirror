@@ -100,7 +100,7 @@ together or not at all, so a save that reports an error changed nothing.
 | `SECRET_KEY_BASE` | – | cookies/sessions (required in prod) |
 | `PORT` | `4000` | HTTP listen port |
 | `PHX_SERVER` | – | set to `true` to make a release serve HTTP |
-| `PHX_HOST` | `example.com` | external host for absolute URLs and secure cookies |
+| `PHX_HOST` | `example.com` | external host for absolute URLs, secure cookies, and the **socket's origin check**: a page served under another hostname gets a 403 on `/live/websocket`, and the parts of the shell that arrive on the socket (who is reading, the space switcher's list, the Watch control) stay empty |
 | `POOL_SIZE` | `20` | connections per pool (see [sizing](operations.md#sizing-the-connection-pool)) |
 | `POOL_COUNT` | `1` | pools per replica (each has its own queue) |
 | `POOL_TIMEOUT_MS` | `15000` | how long a request waits for a connection |

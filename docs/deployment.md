@@ -442,7 +442,15 @@ kubectl apply -f deploy/k8s/oauth2-proxy.yaml
   `app.kubernetes.io/name=oauth2-proxy` on port 4000. Do not expose the mirror's
   Service through an Ingress.
 * **`PHX_HOST`** must be the public hostname (`mirror.example.com` above),
-  because absolute URLs and secure cookies are built from it.
+  because absolute URLs and secure cookies are built from it — and because the
+  socket's origin check compares the `Origin` of every LiveView connection with
+  it. Serve the mirror under that name and nothing else: opened under another
+  hostname (a `localhost` forward, an alias CNAME), every screen answers and
+  nothing on it is live — presence, the switcher's list and the Watch control
+  arrive on the socket, and a refused socket leaves them empty with no error on
+  the page. The desktop tool is the exception and says so itself
+  (`Desktop.Application.endpoint_config/1`: `check_origin: :conn`, because
+  loopback has three spellings).
 * **Ingress.** Any controller works as long as it terminates TLS and forwards
   `X-Forwarded-Proto`; the manifest carries nginx annotations and a `mirror-tls`
   secret to point at your certificate.
