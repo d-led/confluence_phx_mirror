@@ -130,7 +130,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
     Sync.enqueue(PageWorker, %{
       "confluence_id" => page.confluence_id,
       "force" => force?,
-      "trigger" => "the page view, by #{conn.assigns[:current_user].email}"
+      "trigger" => "the page view, by #{conn.assigns.current_user.email}"
     })
 
     conn

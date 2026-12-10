@@ -108,7 +108,7 @@ defmodule ConfluencePhxMirrorWeb.SpaceController do
       # saying the copies themselves are stale, so every page is read again even
       # when the site did not move its version.
       "force" => force?,
-      "trigger" => "the space view, by #{conn.assigns[:current_user].email}"
+      "trigger" => "the space view, by #{conn.assigns.current_user.email}"
     })
 
     conn

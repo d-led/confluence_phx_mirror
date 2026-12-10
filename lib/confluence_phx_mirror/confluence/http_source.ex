@@ -1086,15 +1086,15 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   end
 
   defp content_ari(id) do
-    with {:ok, content} <- request_json("/content/" <> id, %{}),
-         ari when is_binary(ari) <- content["ari"] do
-      {:ok, ari}
-    else
-      nil -> {:error, :no_ari}
-      {:error, _reason} = error -> error
-      _unexpected -> {:error, :no_ari}
+    with {:ok, content} <- request_json("/content/" <> id, %{}) do
+      ari_of(content)
     end
   end
+
+  # The ARI is what the graph is keyed by, and nothing else in the record will
+  # do: a record without one is not a board, however it is shaped.
+  defp ari_of(%{"ari" => ari}) when is_binary(ari) and ari != "", do: {:ok, ari}
+  defp ari_of(_content), do: {:error, :no_ari}
 
   defp graphql_whiteboard(ari) do
     graphql_node(
@@ -1288,20 +1288,27 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   # written when the answer is in, which is what gives it a status and a
   # latency; a call that will be retried says so and how long it will wait.
   defp request(:get = method, url, options, attempt),
-    do: perform(method, url, options, attempt)
+    do: perform(new_call(method, url, options, attempt))
 
   defp request(:post, url, options, attempt) do
-    with :ok <- query_document?(options), do: perform(:post, url, options, attempt)
+    with :ok <- query_document?(options), do: perform(new_call(:post, url, options, attempt))
   end
 
-  defp perform(method, url, options, attempt) do
+  # One request, as the retry chain hands it back to itself: what it asks for,
+  # and which attempt this is. Together in a map because four positional
+  # arguments travelling through four functions is where the wrong one ends up.
+  defp new_call(method, url, options, attempt) do
+    %{method: method, url: url, options: options, attempt: attempt}
+  end
+
+  defp perform(call) do
     {:ok, waited_ms} = RateLimiter.acquire()
     Traffic.throttled(waited_ms)
 
-    {extra_headers, request_options} = Keyword.pop(options, :headers, [])
+    {extra_headers, request_options} = Keyword.pop(call.options, :headers, [])
 
     defaults = [
-      headers: credential_for(url) ++ extra_headers,
+      headers: credential_for(call.url) ++ extra_headers,
       receive_timeout: config()[:request_timeout_ms] || 30_000,
       connect_options: [timeout: config()[:connect_timeout_ms] || 10_000],
       redirect: false,
@@ -1312,42 +1319,35 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     # `:req_options` lets a deployment (or a test) supply transport options such
     # as a stubbed plug; anything set here wins over the defaults above.
     request =
-      [method: method, url: url] ++ defaults ++ request_options ++ (config()[:req_options] || [])
+      [method: call.method, url: call.url] ++
+        defaults ++ request_options ++ (config()[:req_options] || [])
 
     started = now_ms()
 
     case Req.request(request) do
       {:ok, %Req.Response{} = response} ->
-        settle(response, method, url, options, attempt, now_ms() - started, waited_ms)
+        settle(call, response, now_ms() - started, waited_ms)
 
       {:error, reason} ->
-        transport_failed(reason, method, url, options, attempt, waited_ms)
+        transport_failed(call, reason, waited_ms)
     end
   end
 
-  defp settle(response, method, url, options, attempt, duration_ms, waited_ms) do
+  defp settle(call, response, duration_ms, waited_ms) do
     facts = %{
       status: response.status,
       ms: duration_ms,
       bytes: body_size(response),
-      attempt: attempt,
+      attempt: call.attempt,
       waited: waited_ms,
       said: said(response)
     }
 
     Traffic.request(response.status, duration_ms, facts.bytes)
-    Traffic.slowest(call_label(method, url), duration_ms)
+    Traffic.slowest(call_label(call), duration_ms)
 
-    if retryable?(response) and attempt < max_attempts() do
-      retry(
-        method,
-        url,
-        options,
-        attempt,
-        facts,
-        RetryAfter.wait(response.headers),
-        response.status
-      )
+    if retryable?(response) and call.attempt < max_attempts() do
+      retry(call, facts, RetryAfter.wait(response.headers), response.status)
     else
       # A 404 is how the site says "no such page or group", and the sync handles
       # that as an answer, so it is not a failed call. Anything else that ends
@@ -1355,14 +1355,14 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
       if response.status >= 400 and response.status != 404,
         do: Traffic.failed(response.status)
 
-      store(response, method, url, facts)
+      store(call, response, facts)
     end
   end
 
-  defp store(response, method, url, facts) do
+  defp store(call, response, facts) do
     case check_size(response) do
       {:ok, %Req.Response{} = response} ->
-        log_call(level_for(response.status), method, url, facts, said(response))
+        log_call(level_for(response.status), call, facts, said(response))
         {:ok, response}
 
       {:error, {:body_too_large, size, limit} = reason} ->
@@ -1370,8 +1370,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
         log_call(
           :error,
-          method,
-          url,
+          call,
           facts,
           "body of #{size} bytes is over the #{limit} byte cap"
         )
@@ -1380,8 +1379,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     end
   end
 
-  defp retry(method, url, options, attempt, facts, ask, status) do
-    case retry_plan(attempt, ask) do
+  defp retry(call, facts, ask, status) do
+    case retry_plan(call.attempt, ask) do
       {:wait, wait_ms} ->
         Traffic.retry()
 
@@ -1391,10 +1390,10 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
         if status == 429, do: RateLimiter.pause(wait_ms)
 
         note =
-          "retrying in #{wait_ms} ms (attempt #{attempt + 1} of #{max_attempts()})" <>
+          "retrying in #{wait_ms} ms (attempt #{call.attempt + 1} of #{max_attempts()})" <>
             throttle_note(status, ask) <> (facts[:said] || "")
 
-        log_call(:warn, method, url, facts, note)
+        log_call(:warn, call, facts, note)
 
         # A pause that only applies to the *next* run is a pause a request
         # sleeping through a minute of backoff never notices.
@@ -1402,7 +1401,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
           {:error, {:paused, Settings.paused_sentence()}}
         else
           Process.sleep(wait_ms)
-          request(method, url, options, attempt + 1)
+          request(call.method, call.url, call.options, call.attempt + 1)
         end
 
       {:throttled, seconds} ->
@@ -1414,8 +1413,7 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
         log_call(
           :error,
-          method,
-          url,
+          call,
           facts,
           "throttled for #{seconds}s; not waiting that long inside a request" <>
             (facts[:said] || "")
@@ -1425,33 +1423,33 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     end
   end
 
-  defp transport_failed(reason, method, url, options, attempt, waited_ms) do
-    facts = %{attempt: attempt, waited: waited_ms}
+  defp transport_failed(call, reason, waited_ms) do
+    facts = %{attempt: call.attempt, waited: waited_ms}
 
-    if attempt < max_attempts() do
+    if call.attempt < max_attempts() do
       Traffic.retry()
-      wait_ms = retry_wait_ms(attempt)
+      wait_ms = retry_wait_ms(call.attempt)
 
       note =
         "transport error #{inspect(reason)}, retrying in #{wait_ms} ms " <>
-          "(attempt #{attempt + 1} of #{max_attempts()})"
+          "(attempt #{call.attempt + 1} of #{max_attempts()})"
 
-      log_call(:warn, method, url, facts, note)
+      log_call(:warn, call, facts, note)
 
       Process.sleep(wait_ms)
-      request(method, url, options, attempt + 1)
+      request(call.method, call.url, call.options, call.attempt + 1)
     else
       Traffic.failed(:transport)
-      log_call(:error, method, url, facts, "transport error #{inspect(reason)}")
+      log_call(:error, call, facts, "transport error #{inspect(reason)}")
       {:error, {:transport, reason}}
     end
   end
 
   # `GET /wiki/rest/api/content?limit=50&spaceKey=ENG&type=page 200 42 ms`
-  defp log_call(level, method, url, facts, note) do
+  defp log_call(level, call, facts, note) do
     line =
       [
-        call_label(method, url),
+        call_label(call),
         facts[:status],
         facts[:ms] && "#{facts[:ms]} ms",
         attempt_note(facts[:attempt]),
@@ -1465,8 +1463,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     details =
       %{
         kind: :http,
-        method: method,
-        url: path_of(url),
+        method: call.method,
+        url: path_of(call.url),
         status: facts[:status],
         ms: facts[:ms],
         bytes: facts[:bytes]
@@ -1484,7 +1482,8 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   defp attempt_note(attempt) when attempt > 1, do: "(#{attempt}/#{max_attempts()})"
   defp attempt_note(_attempt), do: nil
 
-  defp call_label(method, url), do: "#{method |> to_string() |> String.upcase()} #{path_of(url)}"
+  defp call_label(call),
+    do: "#{call.method |> to_string() |> String.upcase()} #{path_of(call.url)}"
 
   defp path_of(url) do
     uri = URI.parse(url)
