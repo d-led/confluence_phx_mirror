@@ -36,6 +36,7 @@ defmodule ConfluencePhxMirror.Sync.WorkOwnerTest do
 
   test "the work of a run dies with the process that asked for it" do
     parent = self()
+    before = Runs.running()
 
     caller =
       spawn(fn ->
@@ -59,11 +60,11 @@ defmodule ConfluencePhxMirror.Sync.WorkOwnerTest do
       500 -> :ok
     end
 
-    wait_until(fn -> Runs.running() != [] end)
+    wait_until(fn -> Runs.running() -- before != [] end)
+    assert [ran] = Runs.running() -- before
     Process.exit(caller, :kill)
 
-    wait_until(fn -> Runs.running() == [] end)
-    refute Runs.running() != []
+    wait_until(fn -> ran not in Runs.running() end)
   end
 
   defp wait_until(condition, attempts \\ 100) do

@@ -103,10 +103,11 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
+    before = Runs.running()
     run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, run_process}, 15_000
-    assert [run_id] = Runs.running()
+    run_id = started_run(before)
 
     Process.exit(run_process, :kill)
 
@@ -126,10 +127,11 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
+    before = Runs.running()
     run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, run_process}, 15_000
-    assert [run_id] = Runs.running()
+    run_id = started_run(before)
 
     # What a node going away gives: an exit reason with no meaning of its own.
     Process.exit(run_process, :noconnection)
@@ -148,10 +150,11 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
+    before = Runs.running()
     run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, run_process}, 15_000
-    assert [run_id] = Runs.running()
+    run_id = started_run(before)
 
     {:current_stacktrace, frames} = Process.info(self(), :current_stacktrace)
     Process.exit(run_process, {:badarg, frames})
@@ -169,10 +172,11 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
+    before = Runs.running()
     run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, run_process}, 15_000
-    assert [run_id] = Runs.running()
+    run_id = started_run(before)
 
     # What a cancel on another node does: the row is all it can touch.
     run = Repo.get!(SyncRun, run_id)
@@ -213,6 +217,15 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     run
   end
 
+  # A row another process left running is not this test's business: a test reads
+  # the run it started, and says so when it started more than one.
+  defp started_run(before) do
+    case Runs.running() -- before do
+      [run_id] -> run_id
+      other -> flunk("expected exactly one new run, found #{inspect(other)}")
+    end
+  end
+
   # The run a press cancels is not the process that answered the request: it is
   # the child doing the reading (see `run_work/4`), and it is in the middle of a
   # page when the press lands. The press has to reach that child and stop it
@@ -222,10 +235,11 @@ defmodule ConfluencePhxMirror.Sync.StopTest do
     :persistent_term.put({AskingSource, :test_process}, self())
     on_exit(fn -> :persistent_term.erase({AskingSource, :test_process}) end)
 
+    before = Runs.running()
     run_task = Task.async(fn -> Sync.run(:page, confluence_id: 1002, source: AskingSource) end)
 
     assert_receive {:in_comments, _reading}, 15_000
-    assert [run_id] = Runs.running()
+    run_id = started_run(before)
     assert [{work, _value}] = Registry.lookup(Runs, run_id)
     ref = Process.monitor(work)
 
