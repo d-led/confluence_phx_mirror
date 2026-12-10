@@ -172,10 +172,29 @@ defmodule ConfluencePhxMirror.Sync.Emoticons do
 
   def html(text) when is_binary(text) do
     text
-    |> replace(~r{<ac:emoticon\b([^>]*)>(?:\s*</ac:emoticon>)?}i, &from_attributes/1, "")
-    |> replace(~r{<img\b([^>]*?)>}i, &from_image/1, :keep)
+    |> emoticons()
     |> characters()
   end
+
+  # Each pass below is a scan of the whole body, and three of them cost 1.8 ms
+  # on a page of four hundred paragraphs — paid by every page that carries no
+  # emoticon at all. So the passes run only when there is something to find.
+  # The spellings are Confluence's own: its serializer writes elements and
+  # attributes lowercase.
+  @emoticon_markup ["<ac:emoticon", "<AC:EMOTICON", "<img", "<IMG"]
+
+  defp emoticons(text) do
+    if emoticon_markup?(text) do
+      text
+      |> replace(~r{<ac:emoticon\b([^>]*)>(?:\s*</ac:emoticon>)?}i, &from_attributes/1, "")
+      |> replace(~r{<img\b([^>]*?)>}i, &from_image/1, :keep)
+    else
+      text
+    end
+  end
+
+  defp emoticon_markup?(text),
+    do: Enum.any?(@emoticon_markup, &(:binary.match(text, &1) != :nomatch))
 
   @doc """
   `html` with the characters Confluence wrote as escapes given back.
@@ -191,12 +210,16 @@ defmodule ConfluencePhxMirror.Sync.Emoticons do
   def characters(nil), do: nil
 
   def characters(html) when is_binary(html) do
-    @verbatim
-    |> Regex.split(html, include_captures: true, trim: false)
-    |> Enum.map(fn part ->
-      if String.starts_with?(part, "<"), do: part, else: decode_runs(part)
-    end)
-    |> IO.iodata_to_binary()
+    if :binary.match(html, "\\u") == :nomatch do
+      html
+    else
+      @verbatim
+      |> Regex.split(html, include_captures: true, trim: false)
+      |> Enum.map(fn part ->
+        if String.starts_with?(part, "<"), do: part, else: decode_runs(part)
+      end)
+      |> IO.iodata_to_binary()
+    end
   end
 
   @doc """
@@ -264,9 +287,13 @@ defmodule ConfluencePhxMirror.Sync.Emoticons do
   def from_storage(nil, _storage), do: nil
 
   def from_storage(html, storage) when is_binary(html) and is_binary(storage) do
-    storage
-    |> replaced_shortcodes()
-    |> Enum.reduce(html, fn {shortcode, glyph}, text -> swap(text, shortcode, glyph) end)
+    if emoticon_markup?(storage) do
+      storage
+      |> replaced_shortcodes()
+      |> Enum.reduce(html, fn {shortcode, glyph}, text -> swap(text, shortcode, glyph) end)
+    else
+      html
+    end
   end
 
   def from_storage(html, _storage), do: html
