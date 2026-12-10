@@ -1037,6 +1037,8 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   end
 
   # The repo reads `:database` when it starts, so the path is written here first.
+  # The pool is the fallback for a build config that set none: readers read beside
+  # the ingest under WAL, so one connection is a queue nobody needs.
   defp put_repo_config do
     current = Application.get_env(@app, ConfluencePhxMirror.Repo, [])
 
@@ -1046,7 +1048,7 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
       current
       |> Keyword.put(:database, database())
       |> Keyword.put_new(:journal_mode, :wal)
-      |> Keyword.put_new(:pool_size, 1)
+      |> Keyword.put_new(:pool_size, 4)
     )
   end
 

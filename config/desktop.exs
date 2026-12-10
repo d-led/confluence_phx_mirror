@@ -31,9 +31,12 @@ config :confluence_phx_mirror,
 config :confluence_phx_mirror, ConfluencePhxMirror.Repo,
   database: Path.join(data_dir, "catalogue.db"),
   journal_mode: :wal,
-  # One connection. SQLite has one writer, the ingest is the only writer, and a
-  # pool that allowed a second connection would only find the lock later.
-  pool_size: 1
+  # Four connections: one writer is all SQLite has, and WAL lets every reader read
+  # beside it. With one connection the reader path queued behind the sync and
+  # behind itself — 16 concurrent statement streams measured 12,300 per second on
+  # one connection, 36,000 on four, and 38,000 on eight, so four is where the
+  # curve flattens (docs/performance.md).
+  pool_size: 4
 
 # Attachments, as files, under the same folder. `LocalStore` is a module behind
 # this dispatch, not a process, so nothing extra is supervised. `Paths` sets both
