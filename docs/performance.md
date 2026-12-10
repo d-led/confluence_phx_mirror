@@ -260,25 +260,26 @@ releases and development to development.
 Two kinds of number. **Statement counts are budgets the suite enforces** —
 `query_budget_test.exs` over the demo snapshot on every `mix test`, and
 `scale_test.exs` with a thousand spaces behind it. **rps and p95 are one
-development server**, 50 concurrent readers: shapes to compare against, not
+machine on one day**, concurrent readers: shapes to compare against, not
 capacities.
 
-| screen | statements (pinned) | response | 50 readers, 30 000 pages |
-| --- | --- | --- | --- |
-| a page view | 25 | ~48 KB | 720 rps, p95 84 ms |
-| space landing (`/spaces/:key`) | 24 | ~35 KB | — |
-| space overview | 17 | ~35 KB | 215 rps, p95 341 ms |
-| space catalog | 13 | ≤150 KB | 352 rps, p95 203 ms |
-| home page | 16 | ~36 KB | 516 rps, p95 187 ms |
-| search (`q=rate`) | 24 | ~93 KB | 170 rps, p95 464 ms |
-| people directory | 12 | — | — |
+| screen | statements (pinned) |
+| --- | --- |
+| a page view | 3 (an administrator), 5 (a reader) |
+| space landing (`/spaces/:key`) | 17 |
+| space overview (`/spaces/:key/overview`) | 14 |
+| home page | 9 |
+| search (`q=rate`) | 17 |
+| people directory | 6 |
 
-The page view and the landing carry the same cost because they are the same
-screen: the reader's rail and the compact readers badge are two mounts of
-`PagePresenceLive`, and the second one repeats three statements.
+The landing is the space's home page, so it pays for a page view plus the
+space's own chrome; a page view on its own is the three the controller spends.
+The reader's rail and the compact readers badge are two mounts of
+`PagePresenceLive` and ask nothing on the request path.
 
-The rps/p95 column predates those islands. Re-run `scripts/load-test.sh` rather
-than trusting it; the statement counts are the contract.
+Throughput is not in this table, because a load figure dates the machine it ran
+on. Run `scripts/load-test.sh` to compare a change; the statement counts are the
+contract.
 
 `k6`'s 200-reader journey over the same content is the profile to compare a
 change with — run it rather than trusting a stored number. (The harness fetches
@@ -377,7 +378,19 @@ per rendered component into the markup (`config/dev.exs` — twice the bytes, an
 the rendering behind them), the code reloader `stat`s every static path on the
 way to the router, and every request writes a log line. The first is
 compile-time and cannot be switched off at boot; the third is `LOG_LEVEL`
-(`LOG_LEVEL=warning` for a run). Capacity belongs to the release either way.
+(`LOG_LEVEL=warning` for a run).
+
+There is a fourth that does not look like a plug in the stack trace, and on a
+screen with nothing to render it is the largest of them. `endpoint.ex` adds
+`Phoenix.Ecto.CheckRepoStatus` when `code_reloading?` is true, and that plug
+**creates the migrations table and reads the applied versions on every
+request** — `CREATE TABLE IF NOT EXISTS schema_migrations`, then `SELECT version
+FROM schema_migrations`. Against the Docker Postgres it measured 4.6–6.3 ms per
+request on a quiet box, and it is two of the four statements `/health` runs on a
+dev server; the same endpoint answers `/health` in 30–47 ms where the release
+answers in 1 ms. The statements themselves cost the same in both (0.3–0.6 ms),
+so a dev server can show a shape but cannot rank two versions fairly. Capacity
+belongs to the release either way.
 
 What is left on that screen is five LiveView islands (the rail's presence, its
 count, the Watch button, the space switcher, the header search), each resolving
@@ -414,6 +427,37 @@ Throughput followed the statements: this page answered 854 rps at c50 before the
 folding and **1,012 rps at c25** after it, with 3.2 ms of CPU per request (3.15
 of 8 cores) and `/health` at 3,900 rps — so the HTTP layer and the renderer are
 not the wall.
+
+### What the release answers now (2026-12-11)
+
+The round that took presence off the request path, kept the skin registry, let
+the Watch island use the request's own rows and decided administration from the
+groups the request already read was measured on SQLite first (a page view
+2.176 → 1.546 ms in-process). The server edition is where statements cost, so
+the same screens were measured again against the Docker Postgres, `MIX_ENV=prod`,
+over the demo space:
+
+| screen | first request in the VM | steady | in-process, steady | `hey -n 800 -c 25` |
+| --- | --- | --- | --- | --- |
+| page view, 48 KB | 14 | **3** | 3.1 ms | 0.8–1.8k rps |
+| page view, 34 KB | 11 | **3** | 2.5 ms | 1.8k rps |
+| space landing, 57 KB | 15 | **5** | 2.8 ms | 0.7–1.0k rps |
+| `/health` | 3 | **2** | 1.0 ms | 2.9–4.9k rps |
+
+A page view's three statements are the counters probe (which is the content
+version), the sync-run window the footer names, and the page itself. The landing
+adds the space's own two. The first request in a VM is the expensive one because
+it fills the bundle, the counters and the version with it.
+
+The rps column is `hey` with `CM_READER_RATE_LIMIT_PER_MINUTE` raised, and every
+run in it answered **800 × 200**: a page view under the default limit (240 HTML
+requests a minute) answers 429 to almost all of 800, and `hey` then reports a
+number that is the limiter's speed, not the mirror's. Read the status
+distribution before the requests/sec. Even so the figure moves with the machine
+— the long page measured 821 and then 1,803 rps minutes apart on a box at load
+9–11 — so the statement column is the one to keep. What it says is that a page
+view asks the database one question about the page; everything else the screen
+draws comes from the shell, whose answers are kept against the content version.
 
 ### The pool is not a knob to turn up
 
