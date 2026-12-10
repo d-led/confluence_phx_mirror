@@ -2,7 +2,13 @@ defmodule ConfluencePhxMirrorWeb.Plugs.SiteContext do
   @moduledoc """
   Loads the data every page needs: mirror name, spaces and last sync.
 
-  Kept as a plug so controllers stay free of layout concerns.
+  The space window is the exception, because it is not what a page is *about*.
+  A screen that shows a space draws that space's tree in the sidebar, and the
+  only other reader of the shell's list is the top bar's switcher — a menu, whose
+  contents are asked for when it opens. So those screens leave the window to the
+  switcher's own socket (`SpaceSwitcherLive`), and the request reads nothing for
+  the shell's navigation. A screen with no space draws the list itself, and gets
+  it here.
   """
 
   import Plug.Conn
@@ -24,12 +30,12 @@ defmodule ConfluencePhxMirrorWeb.Plugs.SiteContext do
   def switcher_limit, do: @switcher_limit
 
   def call(conn, _opts) do
-    scope = Scope.from_assigns(conn.assigns)
-    # One list, two names: the sidebar draws this window, and the switcher in the
-    # top bar offers it. A screen that replaces `:spaces` with its own catalog
-    # (the home page's cards, search's matches) leaves the switcher's copy alone,
-    # so the menu keeps offering the shell's spaces.
-    spaces = Authorization.readable_spaces(scope, limit: @switcher_limit)
+    # One list, two names: the sidebar draws this window on the screens that have
+    # no space to show, and the switcher in the top bar offers it. A screen that
+    # replaces `:spaces` with its own catalog (the home page's cards, search's
+    # matches) leaves the switcher's copy alone, so the menu keeps offering the
+    # shell's spaces.
+    spaces = if shows_a_space?(conn), do: [], else: space_window(conn)
 
     conn
     |> assign(:mirror_name, Sites.name())
@@ -41,4 +47,13 @@ defmodule ConfluencePhxMirrorWeb.Plugs.SiteContext do
     |> assign(:last_sync_run, Sync.last_successful_run())
     |> assign(:mirror_source, ConfluencePhxMirror.Confluence.Source.source())
   end
+
+  defp space_window(conn) do
+    conn.assigns |> Scope.from_assigns() |> Authorization.readable_spaces(limit: @switcher_limit)
+  end
+
+  # `/spaces/<key>` and everything below it is a screen about one space: its own
+  # tree is the sidebar. `/spaces` alone is the directory, which lists them.
+  defp shows_a_space?(%Plug.Conn{path_info: ["spaces", key | _rest]}), do: key != ""
+  defp shows_a_space?(%Plug.Conn{}), do: false
 end

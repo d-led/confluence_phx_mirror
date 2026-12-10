@@ -32,19 +32,20 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
 
   @impl true
   def mount(_params, session, socket) do
-    # `Plugs.SiteContext` resolves the reader and the window of spaces the shell
-    # offers on the request that rendered this page, and a static render hands
-    # the LiveView the conn's assigns: `assign_new` is how an island asks for
-    # them, so the page pays for neither. A websocket mount has no conn and is
-    # the one that reads them.
+    # `Plugs.SiteContext` resolves the reader on the request that rendered this
+    # page, and a static render hands the LiveView the conn's assigns:
+    # `assign_new` is how an island asks for them, so the page pays for neither.
+    # The window of spaces is the exception — the screens that show a space leave
+    # it to this socket, because a menu's contents are not what a page is about —
+    # so a static render draws the closed button and a connected mount reads.
     socket =
       assign_new(socket, :current_scope, fn _ ->
         Scope.for_user(LiveUserAuth.reader(session))
       end)
 
     scope = socket.assigns.current_scope
-    socket = assign_new(socket, :switcher_spaces, fn _ -> readable(scope) end)
-    spaces = socket.assigns.switcher_spaces
+    socket = assign_new(socket, :switcher_spaces, fn _ -> nil end)
+    spaces = spaces(socket, scope)
 
     {:ok,
      assign(socket,
@@ -55,6 +56,12 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
        options: options(spaces)
      )}
   end
+
+  defp spaces(%{assigns: %{switcher_spaces: nil}} = socket, scope) do
+    if connected?(socket), do: readable(scope), else: []
+  end
+
+  defp spaces(%{assigns: %{switcher_spaces: spaces}}, _scope), do: spaces
 
   defp readable(scope),
     do: Authorization.readable_spaces(scope, limit: SiteContext.switcher_limit())

@@ -59,15 +59,17 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # the request's own reader, handed in through `assign_new`, so none reads an
   # account the request already loaded. The Watch island is handed this page and
   # its space the same way, and whether the reader already watches them is the
-  # socket's question — nothing about the two controls is in the answer. A
-  # constant handful, not one per row on the screen.
+  # socket's question — nothing about the two controls is in the answer. The
+  # shell's space window is a menu's contents, so the screen's own tree is what
+  # the sidebar draws and the switcher asks for its list when it connects. What
+  # is left is the content version, the page, and the rule for it.
   test "deep page rendering stays bounded", %{conn: conn} do
     get(conn, "/spaces/ENG/pages/1002/Architecture+Overview")
 
     queries =
       QueryCounter.count(fn -> get(conn, "/spaces/ENG/pages/1002/Architecture+Overview") end)
 
-    assert queries <= 4, "page view issued #{queries} queries"
+    assert queries <= 3, "page view issued #{queries} queries"
   end
 
   # "rate" is a word the mirror knows few of, which is the case the fragment pass
@@ -88,7 +90,7 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   # consulted once: the controller decides whether to answer at all. The readers
   # badge used to ask it too, once per shape (the rail's and the count on a
   # narrow screen), for a page the request had already opened — two statements on
-  # the request's own path, which is why this budget is 6 and not the 14 it was.
+  # the request's own path, which is why this budget is 5 and not the 14 it was.
   # The one answer is a statement — the rule the listings narrow with, asked of
   # the page's Confluence id — where deciding it from the row took four: the
   # page's space, that space's permissions, the page's restrictions, and the
@@ -102,6 +104,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 6, "a reader's page view issued #{queries} queries"
+    assert queries <= 5, "a reader's page view issued #{queries} queries"
   end
 end
