@@ -363,6 +363,22 @@ The budgets in `test/confluence_phx_mirror_web/query_budget_test.exs` are pinned
 to the new counts, including a reader's page view, which is the screen the rule
 is consulted on.
 
+### A dev server is not a capacity number
+
+The same page, the same `hey -n` and the same database, measured on both:
+
+| | requests/sec | p50 | bytes on the wire |
+| --- | --- | --- | --- |
+| `mix phx.server` (dev) | 109 | 384 ms | 93,177 |
+| the release (`MIX_ENV=prod`) | 346 | 128 ms | 45,923 |
+
+Three dev-only things account for it: `debug_heex_annotations` puts a comment
+per rendered component into the markup (`config/dev.exs` — twice the bytes, and
+the rendering behind them), the code reloader `stat`s every static path on the
+way to the router, and every request writes a log line. The first is
+compile-time and cannot be switched off at boot; the third is `LOG_LEVEL`
+(`LOG_LEVEL=warning` for a run). Capacity belongs to the release either way.
+
 What is left on that screen is five LiveView islands (the rail's presence, its
 count, the Watch button, the space switcher, the header search), each resolving
 its reader in its own process: that is a scope per island, and the next step

@@ -47,6 +47,13 @@ mix ecto.setup              # create this site's database, take a first snapshot
 scripts/start-mirrored.sh   # serve that site
 ```
 
+The Confluence in `deploy/confluence-dc` needs nothing exported first:
+
+```bash
+scripts/start-for-dc-local.sh                 # :4011, no reader rate limit
+LOG_LEVEL=warning scripts/start-for-dc-local.sh   # quieter, for a load test
+```
+
 **Done when** `mix confluence.probe` names your account and `/admin` shows a
 finished sync with pages.
 
