@@ -691,6 +691,36 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     end
   end
 
+  @doc """
+  The same question about a connection that is not saved yet.
+
+  The tool's connection form asks *does what I typed work, and as whom?* before
+  it writes anything, so these settings are handed to this client for the length
+  of this call and nowhere else: a probe must never be the credentials a sync
+  running beside the form is sending.
+  """
+  @spec probe(keyword()) :: {:ok, map()} | {:error, term()}
+  def probe(settings) when is_list(settings), do: for_one_call(settings, &probe/0)
+
+  # The calling process holds the settings, not the environment: the client
+  # reads `config/0` per request, and this is the one caller whose request is
+  # about another site.
+  defp for_one_call(settings, fun) do
+    key = {__MODULE__, :config}
+    previous = Process.get(key)
+
+    Process.put(
+      key,
+      Keyword.merge(Application.get_env(:confluence_phx_mirror, __MODULE__, []), settings)
+    )
+
+    try do
+      fun.()
+    after
+      if previous, do: Process.put(key, previous), else: Process.delete(key)
+    end
+  end
+
   defp configured_base_url do
     case config()[:base_url] do
       url when is_binary(url) and url != "" -> {:ok, url}
@@ -1650,5 +1680,12 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
   # reaches for another module's configuration — see `WebAddress`.
   defp base_url, do: config()[:base_url]
 
-  defp config, do: Application.get_env(:confluence_phx_mirror, __MODULE__, [])
+  # The workspace's settings, or the ones `probe/1` is asking about: those live
+  # in the calling process for the length of that call.
+  defp config do
+    Process.get(
+      {__MODULE__, :config},
+      Application.get_env(:confluence_phx_mirror, __MODULE__, [])
+    )
+  end
 end

@@ -96,6 +96,24 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
     end
   end
 
+  # The form's *Test connection*: does what is typed here reach that site, and as
+  # whom? Asked before anything is written, because a token that does not work is
+  # one answer now and a failed first sync tomorrow.
+  #
+  # JSON, because the window writes the sentence under the button: an answer that
+  # navigates would take the form — and everything typed into it — away.
+  post "/__tool/setup/test" do
+    answer =
+      case Settings.probe(conn.params) do
+        {:ok, who} -> %{"ok" => true, "detail" => answered(who)}
+        {:error, reason} -> %{"ok" => false, "detail" => explain_test(reason)}
+      end
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, JSON.encode!(answer))
+  end
+
   # Another workspace: the catalogue is reopened on that folder, so the press
   # lands on the mirror it just switched to — or on the connection form, for a
   # folder that has never held a site.
@@ -495,6 +513,54 @@ defmodule ConfluencePhxMirror.Desktop.Web.Tool do
   defp attachment do
     ~s(attachment; filename="#{Export.site_archive_name()}")
   end
+
+  # Who the site says the connection is, in one sentence a person can check
+  # against what they typed. The door is the client's own word for what it sent —
+  # "a session cookie" — because a `401` from a cookie and a `401` from a token
+  # read alike and are repaired differently.
+  defp answered(who) do
+    name = who[:display_name] || who[:email] || who[:account_id] || "an unnamed account"
+
+    case who[:door] do
+      nil -> "Signed in as #{name}."
+      door -> "Signed in as #{name}, with #{door}."
+    end
+  end
+
+  # What the connection test can be told, in the words the client used. A site
+  # refusal is not a configuration mistake — everything was present and the site
+  # said no — which is why it is not folded into the clauses above.
+  defp explain_test({:unauthorized, detail}) do
+    "The site refused the credential (401 Unauthorized). A token that was revoked " <>
+      "and a session cookie whose session ended are refused the same way." <> quoted(detail)
+  end
+
+  defp explain_test({:forbidden, detail}) do
+    "The site accepted the credential but does not allow it to read its own account " <>
+      "(403 Forbidden)." <> quoted(detail)
+  end
+
+  defp explain_test({:transport, reason}),
+    do: "The site could not be reached (#{inspect(reason)}). Check the address."
+
+  defp explain_test({:http, status, detail}),
+    do: "The site answered #{status}." <> quoted(detail)
+
+  defp explain_test(:invalid_json),
+    do: "The address answered, but not with Confluence's API — check that the site is right."
+
+  # The form's own refusals read as they do when the form is submitted.
+  defp explain_test(:site_required), do: explain(:site_required)
+  defp explain_test({:invalid_site, _site} = refusal), do: explain(refusal)
+  defp explain_test({:secret_required, _kind} = refusal), do: explain(refusal)
+
+  # A provider that would not issue a token: the provider's answer, in its own
+  # words, is the repair ("the required field 'scope' is missing").
+  defp explain_test(reason), do: ConfluencePhxMirror.Auth.ClientCredentials.describe(reason)
+
+  defp quoted(nil), do: ""
+  defp quoted(detail) when is_binary(detail), do: " The site said: #{detail}"
+  defp quoted(_other), do: ""
 
   # The reason as a sentence, because the form shows it to a person.
   #

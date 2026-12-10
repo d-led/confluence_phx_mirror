@@ -193,6 +193,10 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           </small>
         </label>
         <button type="submit">Save and continue</button>
+        <button type="button" id="test-connection" class="secondary">
+          Test connection
+        </button>
+        <p id="connection-test" class="note" role="status" hidden></p>
       </form>
       <script>
         // The form asks one set of questions per way of signing in, and the
@@ -218,6 +222,41 @@ defmodule ConfluencePhxMirror.Desktop.Web.Page do
           auth.addEventListener("change", apply);
           edition.addEventListener("change", apply);
           apply();
+        })();
+
+        // *Test connection* asks the site who these fields sign in as, before
+        // anything is saved. The answer lands under the button: a dialog would
+        // cover the fields it is about, and a page would lose them.
+        (function () {
+          var form = document.querySelector('form[action="/__tool/setup"]');
+          var button = document.getElementById("test-connection");
+          var answer = document.getElementById("connection-test");
+          if (!form || !button || !answer) return;
+          var label = button.textContent;
+          function say(ok, text) {
+            answer.textContent = text;
+            answer.className = ok ? "note" : "error";
+            answer.hidden = false;
+          }
+          button.addEventListener("click", function () {
+            button.disabled = true;
+            button.textContent = "Testing…";
+            answer.hidden = true;
+            fetch("/__tool/setup/test", {
+              method: "POST",
+              body: new URLSearchParams(new FormData(form)),
+              headers: { "content-type": "application/x-www-form-urlencoded" }
+            })
+              .then(function (response) { return response.json(); })
+              .then(function (result) { say(result.ok, result.detail); })
+              .catch(function () {
+                say(false, "The test could not be asked. Try it again.");
+              })
+              .finally(function () {
+                button.disabled = false;
+                button.textContent = label;
+              });
+          });
         })();
       </script>
       """,

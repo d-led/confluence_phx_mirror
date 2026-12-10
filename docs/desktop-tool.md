@@ -394,6 +394,16 @@ all.
 Unconfigured, `/` answers with the connection form rather than redirecting: a
 first run has one screen worth showing, and the form is a page, not a detour.
 
+The form carries *Test connection* beside *Save and continue*. It asks the site
+`…/rest/api/user/current` with the fields as they stand — the token typed, or
+the one already stored for that address — and answers with who those fields sign
+in as, or with the refusal and the site's own words for it. Nothing is written:
+the address and the credential go to the same client a sync uses, for the length
+of that one call (`probe/1` on the client), so a mirror syncing beside the form
+keeps sending what it was sending. The answer is JSON because the window writes
+it under the button; a page would take the form, and everything typed into it,
+away. A connection that tests green is the connection the first sync will use.
+
 ## Boot
 
 `Desktop.Application` is the server's list, less what has nothing to coordinate

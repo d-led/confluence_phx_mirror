@@ -113,6 +113,31 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   end
 
   @doc """
+  The same question about a connection that is not saved yet.
+
+  The tool's connection form asks *does what I typed work, and as whom?* before
+  it writes anything, so these settings are handed to this client for the length
+  of this call and nowhere else: a probe must never be the credentials a sync
+  running beside the form is sending.
+  """
+  @spec probe(keyword()) :: {:ok, map()} | {:error, term()}
+  def probe(settings) when is_list(settings) do
+    key = {__MODULE__, :config}
+    previous = Process.get(key)
+
+    Process.put(
+      key,
+      Keyword.merge(Application.get_env(:confluence_phx_mirror, __MODULE__, []), settings)
+    )
+
+    try do
+      probe()
+    after
+      if previous, do: Process.put(key, previous), else: Process.delete(key)
+    end
+  end
+
+  @doc """
   What this client signs a request with, in words — "a session cookie", "a
   personal access token", "a username and password", "no credential at all".
 
@@ -980,5 +1005,12 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   # hand to the shared parser, so a record's address is the install's.
   defp base_url, do: config()[:base_url]
 
-  defp config, do: Application.get_env(:confluence_phx_mirror, __MODULE__, [])
+  # The settings for this call, or the workspace's: `probe/1` hands a connection
+  # that is not saved yet to the calling process for the length of that call.
+  defp config do
+    Process.get(
+      {__MODULE__, :config},
+      Application.get_env(:confluence_phx_mirror, __MODULE__, [])
+    )
+  end
 end

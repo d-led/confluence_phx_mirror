@@ -599,6 +599,58 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
     end
   end
 
+  @doc """
+  Who the site says this connection signs in as — asked, not saved.
+
+  The connection form's *Test connection*: a token that was revoked, an address
+  that is not a Confluence, an application whose provider refuses. Each of them
+  is one answer, and the moment to hear it is before the fields are stored
+  rather than on the first sync of the next morning.
+
+  Nothing is written here: the address and the credential go to the client for
+  the length of this call (`probe/1` on the client), so a sync running beside the
+  form keeps sending what it was already sending. The credential is the one typed
+  into the form, or — for a blank field, exactly as *Save and continue* reads it
+  — the one stored for this address and this way of signing in.
+  """
+  @spec probe(map()) :: {:ok, map()} | {:error, term()}
+  def probe(attrs) when is_map(attrs) do
+    with {:ok, site} <- validate_site(attrs),
+         {:ok, secret} <- secret(attrs, secret_account(attrs, site)),
+         {:ok, credential} <- probe_credential(attrs, secret) do
+      edition = edition(attrs[:edition] || attrs["edition"])
+
+      source_module(edition).probe([base_url: site] ++ credential)
+    end
+  end
+
+  # The header the client will send, as settings rather than as a secret put
+  # where every other request would find it.
+  defp probe_credential(attrs, secret) do
+    case blank(attrs[:auth_mode] || attrs["auth_mode"]) do
+      "client_credentials" ->
+        with {:ok, %{token: token}} <-
+               ConfluencePhxMirror.Auth.ClientCredentials.fetch(client_settings(attrs), secret) do
+          {:ok, [api_token: token]}
+        end
+
+      "cookie" ->
+        {:ok, [cookie: secret]}
+
+      _token ->
+        {:ok, [api_token: secret] ++ probe_email(attrs)}
+    end
+  end
+
+  # A Cloud token is an account's API token and needs the account beside it; a
+  # Data Center personal access token has no account, so it is not offered one.
+  defp probe_email(attrs) do
+    case edition(attrs[:edition] || attrs["edition"]) do
+      "data_center" -> []
+      _cloud -> [email: blank(attrs[:email] || attrs["email"])]
+    end
+  end
+
   # A credential store that refuses is a thing a person can fix — a locked login
   # keychain, a machine where the tool was never given access — and a refused
   # write is not a reason to take the window down with a `MatchError`. The site
@@ -922,9 +974,12 @@ defmodule ConfluencePhxMirror.Desktop.Settings do
   def client_credentials?, do: auth_mode() == "client_credentials"
 
   @doc "What the token endpoint is told, as `Auth.ClientCredentials` wants it."
-  @spec client_settings() :: map()
-  def client_settings do
-    auth = read()["auth"] || %{}
+  @spec client_settings(map() | nil) :: map()
+  def client_settings(named \\ nil) do
+    # The settings file and the form spell the provider's fields the same way,
+    # so a connection that is not saved yet answers the same question from what
+    # is in the form (`probe/1`) and one that is answers it from the file.
+    auth = named || read()["auth"] || %{}
 
     %{
       issuer: blank(auth["issuer"]),
