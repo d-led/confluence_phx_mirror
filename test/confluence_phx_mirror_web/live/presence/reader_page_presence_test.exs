@@ -21,11 +21,20 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
 
   alias ConfluencePhxMirror.Accounts
   alias ConfluencePhxMirror.Demo
+  alias ConfluencePhxMirrorWeb.Presence
 
   @page "/spaces/ENG/pages/1002/Architecture+Overview"
 
+  # Presence is one table for the whole node, and two things about it are not
+  # instantaneous: a view that closes leaves the table a moment later (the
+  # tracker hears the socket die, then broadcasts), and a reader arriving reaches
+  # another reader's process through Presence rather than through a call. So a
+  # test that counts readers starts from a page nobody is reading, and the tests
+  # about an arrival wait for the widget instead of demanding it on the first
+  # render. Both use `soon/1`, which asks the question the widget asks.
   setup do
     demo_snapshot!()
+    await_nobody_reading(@page)
     :ok
   end
 
@@ -72,7 +81,12 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
     {:ok, _sam_view, _html} =
       conn |> init_test_session(%{"user_id" => sam.id}) |> open_page(@page)
 
-    assert has_element?(jane_view, "#page-presence-count", "2")
+    # Sam's arrival is a diff Presence sends to Jane's process, so what is being
+    # tested is that the widget follows it — not that the first render after the
+    # call already knew.
+    assert soon(fn -> has_element?(jane_view, "#page-presence-count", "2") || nil end),
+           "the first reader's widget never showed the second reader"
+
     assert has_element?(jane_view, "#page-presence-readers li", "Sam")
   end
 
@@ -137,7 +151,9 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
     sam = user_fixture(%{display_name: "Sam"})
     {:ok, _sam, _html} = conn |> init_test_session(%{"user_id" => sam.id}) |> open_page(@page)
 
-    assert has_element?(rail, "#page-presence-count", "2")
+    assert soon(fn -> has_element?(rail, "#page-presence-count", "2") || nil end),
+           "a page answered from the kept bundle never showed the second reader"
+
     assert has_element?(rail, "#page-presence-readers li", "Sam")
   end
 
@@ -176,6 +192,28 @@ defmodule ConfluencePhxMirrorWeb.ReaderPagePresenceTest do
   end
 
   defp page_number(path), do: path |> String.split("/") |> Enum.at(4)
+
+  # What the widget asks, asked until the answer is the one a test starts from.
+  defp await_nobody_reading(path) do
+    topic = Presence.topic(page_number(path))
+
+    soon(fn -> if Presence.readers(topic) == [], do: :quiet, else: nil end) ||
+      raise "somebody is still reading #{path} when the test starts: " <>
+              inspect(Presence.readers(topic))
+  end
+
+  defp soon(fun, tries \\ 200) do
+    Enum.reduce_while(1..tries, nil, fn _attempt, _acc ->
+      case fun.() do
+        nil ->
+          Process.sleep(10)
+          {:cont, nil}
+
+        value ->
+          {:halt, value}
+      end
+    end)
+  end
 
   defp restricted_page_path do
     "/spaces/ENG/pages/#{Demo.restricted_page()}/#{Demo.restricted_page_slug()}"
