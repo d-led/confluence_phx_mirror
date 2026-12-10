@@ -279,8 +279,13 @@ jobs:
         run: mix cover --formatter ExUnit.CLIFormatter --formatter JUnitFormatter
       - name: Complexity (CRAP) ranking
         run: mix complexity
-      # `always()`, because the report is worth most on a red run: the failure
-      # annotations point at the assertion, and the summary lists what failed.
+      # `always()`, because the report is worth most on a red run. What the run's
+      # summary gets is the whole suite — every test, passed or not, with its
+      # duration — because a report that names only the failures sends the reader
+      # back to the log to see what else ran. Failures also come as annotations on
+      # the commit and, with their error output, in the table's "Failed tests"
+      # section.
+      #
       # On a pull request from a fork the token is read-only, so the action warns
       # and keeps the job summary rather than failing the gate over a report.
       - name: Test report
@@ -294,7 +299,12 @@ jobs:
           # Whether the suite failed is `mix cover`'s answer above; this step's
           # job is to say which test.
           fail_on_failure: false
+          # Every test, not just the ones that went wrong, and how long it took,
+          # grouped by test module.
+          include_passed: true
+          include_time_in_summary: true
           detailed_summary: true
+          group_suite: true
       - name: Upload the test report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -368,7 +378,11 @@ jobs:
           check_name: Tests (SQLite)
           fail_on_parse_error: true
           fail_on_failure: false
+          # The same table as the Postgres job: every test, with its duration.
+          include_passed: true
+          include_time_in_summary: true
           detailed_summary: true
+          group_suite: true
       - name: Upload the test report (SQLite)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
