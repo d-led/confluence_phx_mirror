@@ -33,6 +33,7 @@ defmodule ConfluencePhxMirror.Mirror do
   alias ConfluencePhxMirror.Mirror.{PageRestriction, Search, SpacePermission}
   alias ConfluencePhxMirror.Publishing
   alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Sync.SpaceScope
 
   # ---------------------------------------------------------------------------
   # Spaces
@@ -52,6 +53,7 @@ defmodule ConfluencePhxMirror.Mirror do
       where: is_nil(s.deleted_at),
       order_by: [asc: s.name]
     )
+    |> SpaceScope.in_scope()
     |> named_like(Keyword.get(opts, :query, ""))
     |> paged(Keyword.get(opts, :limit), Keyword.get(opts, :offset, 0))
     |> Repo.all()
@@ -60,6 +62,7 @@ defmodule ConfluencePhxMirror.Mirror do
   @doc "How many live spaces the directory holds, under the filter it is showing."
   def count_listed_spaces(opts \\ []) do
     from(s in Space, where: is_nil(s.deleted_at), select: count(s.id))
+    |> SpaceScope.in_scope()
     |> named_like(Keyword.get(opts, :query, ""))
     |> Repo.one()
   end
@@ -2004,9 +2007,16 @@ defmodule ConfluencePhxMirror.Mirror do
     |> Repo.one()
   end
 
-  @doc "How many live spaces the mirror holds — what a check has to get through."
+  @doc """
+  How many live spaces the mirror holds — what a check has to get through.
+
+  Counted over the spaces this mirror is configured to keep, like every listing:
+  a row waiting for the run that trashes it is not a space the mirror holds.
+  """
   def count_spaces do
-    Repo.aggregate(from(s in Space, where: is_nil(s.deleted_at)), :count)
+    from(s in Space, where: is_nil(s.deleted_at))
+    |> SpaceScope.in_scope()
+    |> Repo.aggregate(:count)
   end
 
   @doc """
@@ -2918,6 +2928,7 @@ defmodule ConfluencePhxMirror.Mirror do
       offset: ^Keyword.get(opts, :offset, 0),
       select: {s.key, s.name, s.synced_at, count(p.id)}
     )
+    |> SpaceScope.in_scope()
     |> named_like(Keyword.get(opts, :query, ""))
     |> Repo.all()
   end
@@ -2932,6 +2943,7 @@ defmodule ConfluencePhxMirror.Mirror do
       where: is_nil(s.deleted_at) and is_nil(p.deleted_at),
       select: count(s.id, :distinct)
     )
+    |> SpaceScope.in_scope()
     |> named_like(Keyword.get(opts, :query, ""))
     |> Repo.one()
   end

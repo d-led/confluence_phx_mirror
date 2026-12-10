@@ -21,6 +21,8 @@ defmodule ConfluencePhxMirror.Sync.SpaceScope do
   again brings them back). The settings screen says so where the field is.
   """
 
+  import Ecto.Query, only: [from: 2]
+
   alias ConfluencePhxMirror.Audit
   alias ConfluencePhxMirror.Mirror.Space
   alias ConfluencePhxMirror.Settings
@@ -58,6 +60,26 @@ defmodule ConfluencePhxMirror.Sync.SpaceScope do
   @doc "Whether space `key` may be imported."
   @spec import?(String.t()) :: boolean()
   def import?(key), do: import?(wanted(), key)
+
+  @doc """
+  A space query narrowed to the spaces this mirror is configured to keep.
+
+  A space outside the sync set — one neither `CM_SPACES` nor the spaces screen
+  names — is not part of this mirror: the next run that meets it trashes it, and
+  until that run the row is still here. A list that showed it would offer a
+  reader a space the sync is about to take away, so every listing of spaces asks
+  this, not only the run.
+
+  `:all` — nobody named anything — keeps everything, which is how a mirror open
+  to its whole site behaves.
+  """
+  @spec in_scope(Ecto.Queryable.t()) :: Ecto.Queryable.t()
+  def in_scope(query) do
+    case wanted() do
+      :all -> query
+      keys -> from(s in query, where: s.key in ^keys)
+    end
+  end
 
   defp tool?, do: Application.get_env(:confluence_phx_mirror, :desktop_tool, false)
 

@@ -26,6 +26,7 @@ defmodule ConfluencePhxMirror.Catalog do
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.Mirror.{Attachment, Counters, GroupMember, Label, Page, Space}
   alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Sync.SpaceScope
 
   @default_limit 50
   @max_limit 200
@@ -76,6 +77,7 @@ defmodule ConfluencePhxMirror.Catalog do
   @spec spaces(Scope.t(), keyword()) :: page()
   def spaces(%Scope{} = scope, opts \\ []) do
     from(s in Space, as: :space)
+    |> SpaceScope.in_scope()
     |> Authorization.restrict_spaces(scope)
     |> with_content_counts()
     |> matching(opts[:q], &space_contains/2)

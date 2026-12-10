@@ -17,7 +17,9 @@ defmodule ConfluencePhxMirror.CatalogTest do
   alias ConfluencePhxMirror.Accounts.User
   alias ConfluencePhxMirror.Authorization
   alias ConfluencePhxMirror.Catalog
+  alias ConfluencePhxMirror.Confluence.HttpSource
   alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.TestConfig
 
   describe "what a reader types" do
     test "is split into one token per word, whatever the case and spacing" do
@@ -114,6 +116,19 @@ defmodule ConfluencePhxMirror.CatalogTest do
 
       assert keys(second) == ["Catalog Gamma"]
       refute second.more?
+    end
+
+    # The mirror keeps a space only while it is configured to: a key neither the
+    # deployment nor the spaces screen names is trashed by the next run, and a
+    # directory that showed it meanwhile offered a reader a space about to
+    # disappear.
+    test "leaves out a space the mirror is not configured to keep" do
+      space_fixture(%{key: "ENG", name: "Engineering Handbook"})
+      space_fixture(%{key: "OPS", name: "Operations"})
+
+      TestConfig.put(HttpSource, spaces: ["ENG"])
+
+      assert keys(Catalog.spaces(reader())) == ["Engineering Handbook"]
     end
   end
 
