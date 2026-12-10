@@ -26,15 +26,23 @@ defmodule ConfluencePhxMirror.Sync.LeaseTest do
   end
 
   test "a second start while one run is in flight is refused" do
-    start_blocked_run()
+    %{caller: caller} = start_blocked_run()
 
     assert Sync.run(:snapshot) == {:error, :already_running}
+
+    # The run was left blocked on purpose, which is what the refusal needed —
+    # and it is stopped before the test ends. A process left registered under
+    # its id is one the next test's stop would reach instead of its own run:
+    # ids come from a sequence, and a rolled-back transaction issues the same
+    # number again (the sandbox rolls every test back).
+    assert {:ok, %SyncRun{status: "cancelled"}} = stop(caller, current_run_id())
   end
 
   test "a stop gives the lease back at once, so the next run does not wait it out" do
-    start_blocked_run()
+    %{caller: caller} = start_blocked_run()
 
     assert {:ok, %SyncRun{}} = Sync.cancel(current_run_id(), {:system, "test"})
+    assert {:ok, %SyncRun{status: "cancelled"}} = Task.await(caller, 2_000)
 
     # The stop kills the work; the run's own process records the stop and gives
     # the lease back as it ends — no lease left for the next press to find.
@@ -70,6 +78,13 @@ defmodule ConfluencePhxMirror.Sync.LeaseTest do
     assert_receive {:slow_source_asked, run_id}, 2_000
 
     %{caller: caller, run_id: run_id}
+  end
+
+  # Stopped, not abandoned: the caller is awaited so the run's own process has
+  # recorded the stop — and ended — before the test does.
+  defp stop(caller, run_id) do
+    assert {:ok, %SyncRun{}} = Sync.cancel(run_id, {:system, "test"})
+    Task.await(caller, 2_000)
   end
 
   defp current_run_id do
