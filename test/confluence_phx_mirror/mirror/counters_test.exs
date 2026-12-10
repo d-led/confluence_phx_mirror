@@ -12,6 +12,7 @@ defmodule ConfluencePhxMirror.Mirror.CountersTest do
 
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.QueryCounter
+  alias ConfluencePhxMirror.TestConfig
 
   test "a quiet mirror answers from memory after the first question" do
     space = space_fixture()
@@ -41,6 +42,16 @@ defmodule ConfluencePhxMirror.Mirror.CountersTest do
     page_fixture(space)
 
     assert [{^space, 2}] = Mirror.spaces_with_counts()
+  end
+
+  test "a table that fills is dropped rather than grown" do
+    TestConfig.put(:counters_max_entries, 3)
+
+    for i <- 1..6, do: Mirror.Counters.fetch({:probe, i}, fn -> i end)
+
+    assert :ets.info(Mirror.Counters, :size) <= 3
+    # A dropped entry is read again, not lost: the same question is answered.
+    assert Mirror.Counters.fetch({:probe, 1}, fn -> :read_again end) == :read_again
   end
 
   test "permissions arriving are noticed without a page or space changing" do

@@ -31,6 +31,13 @@ defmodule ConfluencePhxMirror.Mirror.Counters do
 
   @table __MODULE__
 
+  # A page bundle is a few kilobytes, and a mirror that has been up for months
+  # has served every page it holds: the table is a convenience, not a store. When
+  # it reaches the bound it is dropped whole — the next reader pays for what they
+  # ask for, which is what a cold start is — and nothing is lost that cannot be
+  # read again. `:counters_max_entries` is a test's lever on the bound.
+  @max_entries 10_000
+
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
@@ -107,9 +114,19 @@ defmodule ConfluencePhxMirror.Mirror.Counters do
   # Only this key's stale value goes: other keys may still be valid, and a key
   # is fetched again the next time that screen asks for it.
   defp store(key, version, value) do
+    ensure_table()
+    drop_when_full()
     :ets.match_delete(@table, {key, :_, :_})
     :ets.insert(@table, {key, version, value})
     value
+  end
+
+  defp drop_when_full do
+    if :ets.info(@table, :size) >= max_entries(), do: :ets.delete_all_objects(@table)
+  end
+
+  defp max_entries do
+    Application.get_env(:confluence_phx_mirror, :counters_max_entries, @max_entries)
   end
 
   # A script or a test may ask before the application has started the owner;
