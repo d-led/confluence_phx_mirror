@@ -34,8 +34,14 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
 
   @impl true
   def mount(_params, session, socket) do
-    scope = session |> LiveUserAuth.reader() |> Scope.for_user()
-    spaces = Authorization.readable_spaces(scope, limit: @window)
+    # The request that rendered this page already resolved the reader and the
+    # window of spaces it offers (`Plugs.SiteContext`), and handed both to the
+    # static render. A websocket mount has neither and is the one that reads
+    # them — asking again on every page would be a round trip per view.
+    scope =
+      Map.get(socket.assigns, :current_scope) || Scope.for_user(LiveUserAuth.reader(session))
+
+    spaces = Map.get(socket.assigns, :spaces) || readable(scope)
 
     {:ok,
      assign(socket,
@@ -46,6 +52,8 @@ defmodule ConfluencePhxMirrorWeb.SpaceSwitcherLive do
        options: options(spaces)
      )}
   end
+
+  defp readable(scope), do: Authorization.readable_spaces(scope, limit: @window)
 
   @impl true
   def handle_event("toggle_switcher", _params, socket) do

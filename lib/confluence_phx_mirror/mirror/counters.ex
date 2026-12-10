@@ -30,6 +30,7 @@ defmodule ConfluencePhxMirror.Mirror.Counters do
   alias ConfluencePhxMirror.Repo
 
   @table __MODULE__
+  @request_version {__MODULE__, :request_version}
 
   # A page bundle is a few kilobytes, and a mirror that has been up for months
   # has served every page it holds: the table is a convenience, not a store. When
@@ -50,7 +51,7 @@ defmodule ConfluencePhxMirror.Mirror.Counters do
 
   @doc "The value cached under `key`, computed on a miss and kept until the content moves."
   def fetch(key, compute) do
-    version = version()
+    version = current_version()
     ensure_table()
 
     case :ets.lookup(@table, key) do
@@ -63,6 +64,31 @@ defmodule ConfluencePhxMirror.Mirror.Counters do
         value
     end
   end
+
+  @doc """
+  Answers every total asked for in this request against one reading of the
+  version.
+
+  Each `fetch/2` probes the version, and a page asks twice (whether the reader
+  is shown what everybody sees, and then the page itself) — two round trips
+  where one answer would do. A request begins the sharing and finishes it before
+  the response goes out (`Plugs.ContentVersion`); a process that never began one
+  probes for itself, which is what a script and a LiveView mount do.
+  """
+  @spec begin_request() :: :ok
+  def begin_request do
+    Process.put(@request_version, version())
+    :ok
+  end
+
+  @doc "Forgets the reading `begin_request/0` took, so the next question probes again."
+  @spec end_request() :: :ok
+  def end_request do
+    Process.delete(@request_version)
+    :ok
+  end
+
+  defp current_version, do: Process.get(@request_version) || version()
 
   @doc """
   The content version the cached totals were computed from.
@@ -87,7 +113,8 @@ defmodule ConfluencePhxMirror.Mirror.Counters do
           {max(p.id), max(p.updated_at),
            fragment("(SELECT count(*) FROM spaces WHERE deleted_at IS NULL)"),
            fragment("(SELECT max(id) FROM space_permissions)"),
-           fragment("(SELECT max(id) FROM page_restrictions)")}
+           fragment("(SELECT max(id) FROM page_restrictions)"),
+           fragment("(SELECT max(id) FROM sync_runs)")}
     )
   end
 

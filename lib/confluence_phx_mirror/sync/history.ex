@@ -22,6 +22,7 @@ defmodule ConfluencePhxMirror.Sync.History do
   import Ecto.Query
 
   alias ConfluencePhxMirror.Csv
+  alias ConfluencePhxMirror.Mirror.Counters
   alias ConfluencePhxMirror.Repo
   alias ConfluencePhxMirror.Sync.SyncRun
 
@@ -95,12 +96,14 @@ defmodule ConfluencePhxMirror.Sync.History do
   """
   @spec last_successful() :: SyncRun.t() | nil
   def last_successful do
-    Repo.one(
-      from r in SyncRun,
-        where: r.status in ["succeeded", "partial"],
-        order_by: [desc: r.finished_at],
-        limit: 1
-    )
+    Counters.fetch(:last_successful_run, fn ->
+      Repo.one(
+        from r in SyncRun,
+          where: r.status in ["succeeded", "partial"],
+          order_by: [desc: r.finished_at],
+          limit: 1
+      )
+    end)
   end
 
   @doc "The default window size, for the document and for clients that omit it."

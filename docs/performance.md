@@ -399,14 +399,41 @@ Statements per page view, warm (the first request after a change still reads):
 
 | | before | after |
 | --- | --- | --- |
-| a stranger | 19 | 9 |
-| an administrator | 22 | 14 |
-| a signed-in reader on a site with permissions | 38 | 30 |
+| a stranger | 19 | 7 |
+| an administrator | 22 | 13 |
+| a signed-in reader on a site with permissions | 38 | 28 |
 
-What is left is the shell: the switcher's space list, the footer's last sync,
-the page's own lookup, and — for a signed-in reader — the scope each LiveView
-island resolves. Those are the next round trips to fold, and after them the
-render itself, not the database, is what a page costs.
+Three more round trips went with the same reasoning: the content version is now
+read **once per request** (`Plugs.ContentVersion`, dropped before the response
+leaves) instead of once per `Counters.fetch`; the footer's last successful run
+is kept against that same version, which now counts the newest `sync_runs` row,
+so a finished run is the one it names; and the space switcher uses the window the
+request already resolved instead of reading it again.
+
+Throughput followed the statements: this page answered 854 rps at c50 before the
+folding and **1,012 rps at c25** after it, with 3.2 ms of CPU per request (3.15
+of 8 cores) and `/health` at 3,900 rps — so the HTTP layer and the renderer are
+not the wall.
+
+### The pool is not a knob to turn up
+
+With seven statements per page and 15 connections, the database delivers about
+7,000 statements/s. More connections do not add to that:
+
+| `POOL_SIZE` | c25 | c50 | c100 |
+| --- | --- | --- | --- |
+| 8 | 695 | 1,004 | 975 |
+| 15 | **1,012** | 966 | 975 |
+| 30 | 897 | 833 | 933 |
+
+Eight starves the room, fifteen is the plateau, thirty is contention. The
+ceiling is the aggregate round-trip throughput of a Postgres behind a VM, which
+is why the only lever left is the number of questions.
+
+What is left is the shell: the page's own lookup, the permission question asked
+by the page and by each of the two presence badges, and the switcher's list.
+Those are the next round trips to fold, and after them the render itself, not the
+database, is what a page costs.
 
 Nothing live is in the bundle. Presence, the Watch button and a page's live
 embeds keep their own processes and are rendered into every answer, so a page

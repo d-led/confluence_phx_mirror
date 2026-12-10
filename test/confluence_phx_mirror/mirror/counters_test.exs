@@ -12,6 +12,9 @@ defmodule ConfluencePhxMirror.Mirror.CountersTest do
 
   alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirror.QueryCounter
+  alias ConfluencePhxMirror.Repo
+  alias ConfluencePhxMirror.Sync
+  alias ConfluencePhxMirror.Sync.SyncRun
   alias ConfluencePhxMirror.TestConfig
 
   test "a quiet mirror answers from memory after the first question" do
@@ -42,6 +45,19 @@ defmodule ConfluencePhxMirror.Mirror.CountersTest do
     page_fixture(space)
 
     assert [{^space, 2}] = Mirror.spaces_with_counts()
+  end
+
+  test "the footer's last run is kept, and a finished run is the one it names" do
+    finished = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    assert QueryCounter.count(fn -> Sync.last_successful_run() end) > 1
+    assert QueryCounter.count(fn -> Sync.last_successful_run() end) == 1
+
+    %SyncRun{source: "test", mode: "page", scope: "one page", trigger: "a test"}
+    |> SyncRun.changeset(%{status: "succeeded", started_at: finished, finished_at: finished})
+    |> Repo.insert!()
+
+    assert %SyncRun{status: "succeeded"} = Sync.last_successful_run()
   end
 
   test "a table that fills is dropped rather than grown" do

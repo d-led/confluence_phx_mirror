@@ -34,7 +34,7 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   test "the home page loads its content in a bounded number of queries", %{conn: conn} do
     queries = QueryCounter.count(fn -> get(conn, ~p"/") end)
 
-    assert queries <= 14, "home page issued #{queries} queries"
+    assert queries <= 12, "home page issued #{queries} queries"
   end
 
   # The space landing (`/spaces/:key`) is the space home page — the screen the
@@ -71,7 +71,7 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     queries =
       QueryCounter.count(fn -> get(conn, "/spaces/ENG/pages/1002/Architecture+Overview") end)
 
-    assert queries <= 14, "page view issued #{queries} queries"
+    assert queries <= 13, "page view issued #{queries} queries"
   end
 
   # "rate" is a word the mirror knows few of, which is the case the fragment pass
@@ -84,7 +84,7 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     search = QueryCounter.count(fn -> get(conn, ~p"/search?q=rate") end)
     people = QueryCounter.count(fn -> get(conn, ~p"/people") end)
 
-    assert search <= 22, "search issued #{search} queries"
+    assert search <= 19, "search issued #{search} queries"
     assert people <= 12, "people directory issued #{people} queries"
   end
 
@@ -102,6 +102,6 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
     queries = QueryCounter.count(fn -> get(conn, page) end)
 
-    assert queries <= 30, "a reader's page view issued #{queries} queries"
+    assert queries <= 28, "a reader's page view issued #{queries} queries"
   end
 end

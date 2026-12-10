@@ -72,5 +72,8 @@ defmodule ConfluencePhxMirrorWeb.Endpoint do
   plug Plug.MethodOverride
   plug Plug.Head
   plug Plug.Session, @session_options
+  # One reading of the content version per request, so the totals a page asks
+  # for are all kept against the same answer.
+  plug ConfluencePhxMirrorWeb.Plugs.ContentVersion
   plug ConfluencePhxMirrorWeb.Router
 end
