@@ -9,8 +9,6 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   """
 
   use ConfluencePhxMirrorWeb, :live_view
-
-  import Ecto.Query
   import ConfluencePhxMirrorWeb.UIComponents
   import ConfluencePhxMirrorWeb.AdminComponents
 
@@ -21,7 +19,6 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   alias ConfluencePhxMirror.Export
   alias ConfluencePhxMirror.Export.{Artifact, Zip}
   alias ConfluencePhxMirror.Mirror
-  alias ConfluencePhxMirror.Repo
   alias ConfluencePhxMirror.Resources
   alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync
@@ -51,6 +48,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   # The "sync one space" panel narrows in the database and takes a window: a
   # site with hundreds of spaces should not feel like a list of hundreds.
   @space_window 20
+
+  # How many finished runs the table lists: enough to see the shape of a day,
+  # few enough to read at a glance. The queue above it has its own window.
+  @runs_shown 8
 
   @impl true
   def mount(_params, _session, socket) do
@@ -488,14 +489,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
   # list, because what waits is what an operator can still stop and it reads
   # next to what already ran.
   defp assign_rows(socket) do
-    runs =
-      Repo.all(
-        from r in SyncRun,
-          order_by: [desc: r.started_at],
-          limit: 8
-      )
-
-    assign(socket, rows: sync_rows(Sync.queued(), runs))
+    assign(socket, rows: sync_rows(Sync.queued(), Mirror.recent_sync_runs(@runs_shown)))
   end
 
   defp upstream_pages do
@@ -525,13 +519,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
     # one indexed select while none does.
     Sync.abandon_abandoned_runs()
 
-    running =
-      Repo.one(
-        from r in SyncRun,
-          where: r.status == "running",
-          order_by: [desc: r.started_at],
-          limit: 1
-      )
+    running = Sync.current_run()
 
     assign(socket, running: running, progress: progress(running))
     |> assign_export()

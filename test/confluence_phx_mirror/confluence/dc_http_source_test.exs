@@ -53,6 +53,20 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
     )
   end
 
+  # One file as the install lists it: `when` is version's own timestamp, which
+  # is where a file's age comes from.
+  defp attachment_json(opts) do
+    id = Keyword.fetch!(opts, :id)
+
+    %{
+      "id" => id,
+      "title" => "diagram.svg",
+      "extensions" => %{"mediaType" => "image/svg+xml", "fileSize" => 2048},
+      "version" => %{"number" => 2, "when" => Keyword.get(opts, :when)},
+      "_links" => %{"download" => "/download/attachments/1002/#{id}/diagram.svg"}
+    }
+  end
+
   describe "where the requests go" do
     test "the install's own URL plus /rest/api, with no /wiki anywhere" do
       stub(fn conn ->
@@ -517,6 +531,31 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       stub(fn conn -> Req.Test.json(conn, %{"results" => []}) end)
 
       assert {:error, :no_total} = DcHttpSource.counts("ds", [])
+    end
+  end
+
+  describe "a page's files" do
+    # The install states when a file was last replaced, and the mirror keeps
+    # that answer: a file's age is what decides whether it is read again.
+    test "a file carries the time the install says it was uploaded" do
+      stub(fn conn ->
+        Req.Test.json(conn, %{
+          "results" => [
+            attachment_json(id: "att1", when: "2026-12-09T20:15:30.000Z"),
+            attachment_json(id: "att2", when: "not a date at all")
+          ]
+        })
+      end)
+
+      assert {:ok, [readable, unreadable]} = DcHttpSource.attachments(1002, [])
+
+      assert readable.updated_at == ~U[2026-12-09 20:15:30.000Z]
+
+      # An answer the client cannot read is a file without an age, not a page
+      # that fails: the file is still there, and its bytes are still worth
+      # having.
+      assert unreadable.updated_at == nil
+      assert unreadable.filename == "diagram.svg"
     end
   end
 

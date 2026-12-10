@@ -102,6 +102,22 @@ defmodule ConfluencePhxMirror.Mail.BudgetTest do
     assert Budget.remaining() == 2 - spent_today
   end
 
+  # The screen that lists the day's rows asks the budget: the day and the
+  # ordering are the same decision the allowance counts, so they live together
+  # rather than in a query inside a LiveView.
+  test "the ledger lists today's messages newest first, and only as many as it is asked for" do
+    assert {:ok, older} = Budget.claim("watcher:1")
+    assert {:ok, newer} = Budget.claim("watcher:2")
+    backdate(older)
+
+    assert {:ok, newest} = Budget.claim("watcher:3")
+
+    assert Enum.map(Budget.ledger(10), & &1.id) == [newest.id, newer.id]
+
+    assert [%Send{id: id}] = Budget.ledger(1)
+    assert id == newest.id
+  end
+
   # The day is UTC, so a row from before midnight belongs to the day before.
   defp backdate(send) do
     yesterday = Date.add(Date.utc_today(), -1)

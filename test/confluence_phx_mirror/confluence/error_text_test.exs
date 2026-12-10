@@ -40,6 +40,23 @@ defmodule ConfluencePhxMirror.Confluence.ErrorTextTest do
     assert sentence =~ "/wiki"
   end
 
+  # An answer the client did not name gets the same treatment: the status, what
+  # it is called, and where to look — a person reading a row must not have to
+  # look up a number.
+  test "any other HTTP answer still names the status and where to look" do
+    assert ErrorText.describe({:http, 400, ""}) =~ "HTTP 400 (unexpected answer)"
+    assert ErrorText.describe({:http, 401, ""}) =~ "HTTP 401 (Unauthorized)"
+    assert ErrorText.describe({:http, 403, ""}) =~ "HTTP 403 (Forbidden)"
+    assert ErrorText.describe({:http, 404, ""}) =~ "HTTP 404 (Not Found)"
+    assert ErrorText.describe({:http, 429, ""}) =~ "HTTP 429 (Too Many Requests)"
+    assert ErrorText.describe({:http, 502, ""}) =~ "HTTP 502 (server error)"
+  end
+
+  test "a server error says there is nothing to fix here, and a throttle says what stops it" do
+    assert ErrorText.describe({:http, 502, ""}) =~ "the site's own trouble"
+    assert ErrorText.describe({:http, 429, ""}) =~ "rate-limiting this machine"
+  end
+
   test "a timeout says where to look, because it is not the site saying no" do
     sentence = ErrorText.describe(%Req.TransportError{reason: :timeout})
 

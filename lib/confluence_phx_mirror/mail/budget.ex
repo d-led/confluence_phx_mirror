@@ -214,6 +214,23 @@ defmodule ConfluencePhxMirror.Mail.Budget do
   @spec handed_over() :: non_neg_integer()
   def handed_over, do: Repo.aggregate(Send, :count)
 
+  @doc """
+  The day's rows, newest first — the ledger a screen lists.
+
+  The day is the one `used/0` counts, so a row shown and a row counted cannot
+  disagree; the window is the caller's, because how many rows fit a screen is
+  the screen's business.
+  """
+  @spec ledger(pos_integer()) :: [Send.t()]
+  def ledger(limit) do
+    from(s in Send,
+      where: s.day == ^Date.utc_today(),
+      order_by: [desc: s.id],
+      limit: ^limit
+    )
+    |> Repo.all()
+  end
+
   @doc "What is left of today's allowance, for a screen that says so."
   @spec remaining() :: non_neg_integer()
   def remaining, do: max(limit() - used(), 0)

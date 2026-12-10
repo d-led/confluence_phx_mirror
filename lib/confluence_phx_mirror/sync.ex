@@ -530,6 +530,25 @@ defmodule ConfluencePhxMirror.Sync do
   end
 
   @doc """
+  The run the overview draws as being in flight: the newest row still marked
+  `running`, or `nil`.
+
+  One row, because the gate lets one run at a time; the newest, because the row
+  a dead node left behind is older than the run that replaced it. The screen
+  reads this on its tick, so the rule about which row that is lives here rather
+  than in a query inside the screen.
+  """
+  @spec current_run() :: SyncRun.t() | nil
+  def current_run do
+    Repo.one(
+      from r in SyncRun,
+        where: r.status == "running",
+        order_by: [desc: r.started_at],
+        limit: 1
+    )
+  end
+
+  @doc """
   Marks `running` rows as failed when no one holds the sync lock.
 
   A run outlives its row only while its node holds the advisory lock (see

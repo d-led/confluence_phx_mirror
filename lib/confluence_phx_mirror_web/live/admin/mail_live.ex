@@ -32,11 +32,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.MailLive do
 
   use ConfluencePhxMirrorWeb, :live_view
 
-  import Ecto.Query
   import ConfluencePhxMirrorWeb.AdminComponents
 
-  alias ConfluencePhxMirror.Mail.{Budget, Send}
-  alias ConfluencePhxMirror.{Notifications, Repo, Settings}
+  alias ConfluencePhxMirror.Mail.Budget
+  alias ConfluencePhxMirror.{Notifications, Settings}
   alias ConfluencePhxMirrorWeb.Admin.SettingsRefusal
   alias ConfluencePhxMirrorWeb.Time
 
@@ -290,20 +289,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.MailLive do
       used_today: Budget.used(),
       sent_ever: Budget.handed_over(),
       allowance: Budget.limit(),
-      sends: today_sends(),
+      sends: Budget.ledger(@ledger_limit),
       queue_limit: @queue_limit,
       delivered_limit: @delivered_limit
     )
-  end
-
-  # The ledger belongs to `Mail.Budget`; the screen reads it and decides nothing.
-  defp today_sends do
-    from(s in Send,
-      where: s.day == ^Date.utc_today(),
-      order_by: [desc: s.id],
-      limit: ^@ledger_limit
-    )
-    |> Repo.all()
   end
 
   # A row names its message rather than carrying its text, so the key is what
