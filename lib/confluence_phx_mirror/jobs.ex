@@ -66,7 +66,11 @@ defmodule ConfluencePhxMirror.Jobs do
   def list(state \\ "all", opts \\ []) do
     Job
     |> by_state(state)
-    |> order_by([j], desc: j.id)
+    # A job that is executing is the one row an operator comes to this page to
+    # stop, and it is also the row with the oldest insert: a busy queue pushes a
+    # two-hour run off the first page and, with it, the only button that ends it.
+    # So running first, then newest first as everything else.
+    |> order_by([j], desc: j.state == ^"executing", desc: j.id)
     |> limit(^Keyword.get(opts, :limit, @limit))
     |> offset(^Keyword.get(opts, :offset, 0))
     |> Repo.all()
@@ -77,6 +81,20 @@ defmodule ConfluencePhxMirror.Jobs do
   def count(state \\ "all") do
     Job
     |> by_state(state)
+    |> Repo.aggregate(:count)
+  end
+
+  @doc """
+  How many jobs have reached no outcome — over the whole table, not one page.
+
+  The page says this in a sentence ("2 jobs have not finished"), and a sentence
+  counted over the twenty-five rows on screen said "nothing is running" while a
+  sync was reading the site, because its job was older than the window.
+  """
+  @spec unfinished_count() :: non_neg_integer()
+  def unfinished_count do
+    Job
+    |> where([j], j.state in ^@unfinished)
     |> Repo.aggregate(:count)
   end
 

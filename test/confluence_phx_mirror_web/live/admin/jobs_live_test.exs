@@ -28,10 +28,37 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLiveTest do
     assert has_element?(view, "#stop-job-#{job.id}")
 
     view |> element("#stop-job-#{job.id}") |> render_click()
+    view |> element("#confirm-accept") |> render_click()
 
     assert state_of(job) == "cancelled"
     assert render(view) =~ "Cancelled job ##{job.id}"
     refute has_element?(view, "#stop-job-#{job.id}")
+  end
+
+  # A stop is asked in the page's own box, not by the browser: the system's
+  # confirm is the operating system's frame, one line of text, and no part of
+  # the page a screen reader reads.
+  test "stopping a job asks in the page's own dialog, and cancels nothing until it is answered",
+       %{
+         conn: conn
+       } do
+    job = sync_job("MFS") |> with_state("executing")
+
+    {:ok, view, html} = live(conn, ~p"/admin/jobs")
+
+    refute html =~ "data-confirm"
+    refute has_element?(view, "#confirm")
+
+    view |> element("#stop-job-#{job.id}") |> render_click()
+
+    assert has_element?(view, "#confirm")
+    assert view |> element("#confirm") |> render() =~ "Stop job ##{job.id}?"
+    assert state_of(job) == "executing"
+
+    view |> element("#confirm-cancel") |> render_click()
+
+    refute has_element?(view, "#confirm")
+    assert state_of(job) == "executing"
   end
 
   test "stopping a job is recorded with who did it", %{conn: conn, ops: ops} do
@@ -39,6 +66,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/admin/jobs")
     view |> element("#stop-job-#{job.id}") |> render_click()
+    view |> element("#confirm-accept") |> render_click()
 
     entry =
       from(e in Event, where: e.action == "job.cancelled", order_by: [desc: e.id])
@@ -79,6 +107,24 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLiveTest do
     # very row the operator came to stop.
     assert Repo.get!(SyncRun, run.id).status == "running"
     assert has_element?(view, "#stop-job-#{job.id}")
+  end
+
+  # A busy queue is normal — every webhook is a job — and the running sync's row
+  # is the oldest of them. Listed by age alone it falls off the first page, and
+  # with it the only button that ends the run.
+  test "the job that is running is listed first, however busy the queue", %{conn: conn} do
+    running = sync_job("ENG") |> with_state("executing")
+
+    for n <- 1..30 do
+      sync_job("BUSY#{n}", queue: "unworked-#{n}") |> with_state("completed")
+    end
+
+    {:ok, view, _html} = live(conn, ~p"/admin/jobs")
+
+    assert has_element?(view, "#stop-job-#{running.id}")
+
+    # The sentence counts the table, not the twenty-five rows on screen.
+    assert render(view) =~ "1 job has not finished."
   end
 
   test "a job says what it acts on and who asked, without knowing the worker by name", %{

@@ -61,6 +61,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
        page_title: "Jobs",
        state: "all",
        open_menu: nil,
+       confirm: nil,
        page: 1,
        state_options: state_options(),
        now: DateTime.utc_now()
@@ -95,7 +96,30 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
     {:noreply, assign(socket, :open_menu, nil)}
   end
 
+  # A stop is a question about a press, and the page asks it in its own box: the
+  # browser's confirm is the operating system's, cannot be read by a screen
+  # reader that reads the page, and can say one line.
+  def handle_event("ask_cancel", %{"id" => id}, socket) do
+    job = Enum.find(socket.assigns.rows, &(to_string(&1.job.id) == id))
+
+    {:noreply,
+     assign(socket, :confirm, %{
+       title: "Stop job ##{id}?",
+       body: confirm_body(job),
+       label: "Stop it",
+       event: "cancel",
+       params: %{"id" => id},
+       danger?: true
+     })}
+  end
+
+  def handle_event("dismiss_confirm", _params, socket) do
+    {:noreply, assign(socket, :confirm, nil)}
+  end
+
   def handle_event("cancel", %{"id" => id}, socket) do
+    socket = assign(socket, :confirm, nil)
+
     case Jobs.cancel(String.to_integer(id), {:user, socket.assigns.current_user}) do
       {:ok, job} ->
         {:noreply,
@@ -131,7 +155,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
 
     assign(socket,
       rows: rows(jobs, work),
-      unfinished: Enum.count(jobs, &(&1.state in Jobs.unfinished_states())),
+      unfinished: Jobs.unfinished_count(),
       jobs_total: Jobs.count(state),
       per_page: @per_page
     )
@@ -349,15 +373,9 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
                 :if={job.state in Jobs.unfinished_states()}
                 type="button"
                 id={"stop-job-#{job.id}"}
-                phx-click="cancel"
+                phx-click="ask_cancel"
                 phx-value-id={job.id}
-                phx-disable-with="Stopping…"
-                data-confirm={
-                  "Cancel job ##{job.id} (#{worker_name(job.worker)}, #{job.state})?\n\n" <>
-                    "It will not run again. A running job is stopped where it is; whatever it " <>
-                    "already wrote stays."
-                }
-                title="Cancel this job: it will not run again"
+                title="Stop this job: it will not run again"
                 class="btn btn-warning btn-outline btn-xs gap-1"
               >
                 <.icon name="hero-stop" class="size-4" /> Stop
@@ -376,8 +394,29 @@ defmodule ConfluencePhxMirrorWeb.Admin.JobsLive do
           params={%{"state" => @state}}
         />
       </.section>
+
+      <.confirm_dialog
+        :if={@confirm}
+        title={@confirm.title}
+        body={@confirm.body}
+        label={@confirm.label}
+        event={@confirm.event}
+        params={@confirm.params}
+        danger?={@confirm.danger?}
+      />
     </Layouts.app>
     """
+  end
+
+  defp confirm_body(nil),
+    do:
+      "It will not run again. A running sync is stopped where it is, and what it already wrote stays."
+
+  defp confirm_body(row) do
+    job = row.job
+
+    "#{worker_name(job.worker)} · #{job.state}. It will not run again: a running sync is " <>
+      "stopped where it is, the page in flight rolls back, and what it already wrote stays."
   end
 
   defp open_sentence(0), do: "Nothing is waiting or running."
