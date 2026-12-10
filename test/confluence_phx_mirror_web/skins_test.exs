@@ -52,6 +52,20 @@ defmodule ConfluencePhxMirrorWeb.SkinsTest do
       refute Skins.style() =~ "#ff0000"
     end
 
+    # The registry is built once per set of declarations, because a page asks for
+    # it three times over and every one of them was writing the pack's CSS again.
+    # What makes that safe is the key: a pack a deployment stops declaring has to
+    # leave the stylesheet, not linger in it.
+    test "a pack that is no longer declared takes its rules with it" do
+      TestConfig.put(:skin_packs, [TestPack])
+      assert Skins.style() =~ ~s([data-theme="pack-theme"])
+
+      TestConfig.put(:skin_packs, [])
+
+      refute Skins.theme?("pack-theme")
+      refute Skins.style() =~ "pack-theme"
+    end
+
     test "drops unknown keys and unsafe values" do
       TestConfig.put(:skins, [
         %{

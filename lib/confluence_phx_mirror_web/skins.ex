@@ -151,12 +151,7 @@ defmodule ConfluencePhxMirrorWeb.Skins do
   config themes are emitted. Returns an empty string when none are declared.
   """
   @spec style() :: String.t()
-  def style do
-    custom()
-    |> Enum.map(& &1.css)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-  end
+  def style, do: registry().css
 
   @doc """
   Fails fast when the configured seed names a theme this site does not offer.
@@ -189,12 +184,41 @@ defmodule ConfluencePhxMirrorWeb.Skins do
     end
   end
 
-  defp custom do
-    declarations()
-    |> Enum.map(&normalise/1)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq_by(& &1.name)
+  # Turning a declaration into a theme means validating that every colour is a
+  # plain CSS value and writing its rules out as a string, and one request asks
+  # for the registry three times over: the theme's name, the attributes `<html>`
+  # wears, and the `<style>` it emits. So the work is done once per set of
+  # declarations and kept — they are configuration, and the cache is keyed by the
+  # declarations themselves, which makes a changed pack or a changed config
+  # impossible to miss.
+  defp registry do
+    declarations = declarations()
+
+    case :persistent_term.get({__MODULE__, :registry}, nil) do
+      {^declarations, registry} -> registry
+      _other -> build(declarations)
+    end
   end
+
+  defp build(declarations) do
+    custom =
+      declarations
+      |> Enum.map(&normalise/1)
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq_by(& &1.name)
+
+    css =
+      custom
+      |> Enum.map(& &1.css)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join("\n")
+
+    registry = %{custom: custom, css: css}
+    :persistent_term.put({__MODULE__, :registry}, {declarations, registry})
+    registry
+  end
+
+  defp custom, do: registry().custom
 
   defp declarations do
     site = Application.get_env(:confluence_phx_mirror, :skins, [])
