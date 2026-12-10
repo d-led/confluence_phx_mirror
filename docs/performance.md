@@ -321,6 +321,69 @@ k6 run -e PROFILE=throughput -e RPS=300 -e DURATION=60s \
   -e BASE_URL=http://localhost:4000 k6-load-tests/reader.js
 ```
 
+### The per-statement floor, measured (2026-12-10)
+
+A reader's page view did 28 statements and took 15-19 ms; a space landing, 23 ms
+and 194 rps at `-c50`. Counting the statements was enough to find out why: on
+this development box every statement costs 0.3-0.6 ms, whatever it asks.
+
+```
+Repo.query!("SELECT 1")                        0.464 ms
+Repo.query!("SELECT max(id) FROM pages")       0.598 ms
+Repo.one(max(p.id)) (prepared, cached)         0.286 ms
+```
+
+That is a round trip across the Docker Desktop boundary —
+`confluence_phx_mirror-postgres-1` publishes 5432 from a Linux VM — so no pool
+setting or query plan reaches it. **The only lever is the number of statements a
+screen spends**, and the same statement is microseconds on SQLite (81 µs
+measured), which is why the desktop build is not slow for the same reason.
+
+Two things spent more statements than the screen needed:
+
+* **The permission question was asked of the row.** `can_read_page?/2` loaded the
+  page's space, that space's permissions and the page's restrictions — four
+  statements — and repeated the answer for the controller and for both readers
+  badges. It now asks the rule the listings narrow with (`restrict_pages/2`) by
+  the page's Confluence id: **one statement**, one implementation of the rule.
+* **The reader's groups were read per statement built.** `restrict_pages/2`
+  consults them inside every query it narrows, and it read them from the
+  database each time: 20 statements of `group_members` per reader request. They
+  are resolved once, when the `Scope` is built, and an administrator's scope
+  carries none because nothing asks.
+
+Measured before and after, in-process and through `hey -n 10000 -c 50`:
+
+| | statements | in-process | `hey` |
+| --- | --- | --- | --- |
+| page view | 28 → 18 | 18.2 → 9.2 ms | 284 → 358 rps (p50 169 → 112 ms) |
+| space landing | — | 23.0 → 15.7 ms | unchanged within run-to-run noise |
+
+The budgets in `test/confluence_phx_mirror_web/query_budget_test.exs` are pinned
+to the new counts, including a reader's page view, which is the screen the rule
+is consulted on.
+
+What is left on that screen is five LiveView islands (the rail's presence, its
+count, the Watch button, the space switcher, the header search), each resolving
+its reader in its own process: that is a scope per island, and the next step
+there is caching the reader's resolution rather than the statements.
+
+### SQLite: a pool of one is a queue
+
+The desktop build reads a catalogue file, and it ran with `pool_size: 1` on the
+theory that SQLite has one writer. It does — but under WAL a reader does not wait
+for the ingest, and with one connection every reader waited for every other one:
+
+```
+16 concurrent statement streams, cheapest query there is
+pool_size=1: 12,303 statements/s
+pool_size=2: 23,088
+pool_size=4: 35,925
+pool_size=8: 37,895
+```
+
+Four is where the curve flattens, and it is what `config/desktop.exs` sets.
+
 ## Things that look like performance problems and are not
 
 * **The first request after a sync** on the home page used to be seconds at a

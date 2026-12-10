@@ -34,7 +34,7 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
   test "the home page loads its content in a bounded number of queries", %{conn: conn} do
     queries = QueryCounter.count(fn -> get(conn, ~p"/") end)
 
-    assert queries <= 16, "home page issued #{queries} queries"
+    assert queries <= 14, "home page issued #{queries} queries"
   end
 
   # The space landing (`/spaces/:key`) is the space home page — the screen the
@@ -57,10 +57,9 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
 
   # A page renders the readers badge twice: the rail names who is here, and the
   # metadata row repeats the count where the rail is hidden. The second
-  # `PagePresenceLive` mounts with the rail's, and it repeats the rail's three
-  # statements — the reader's scope, the page, whether it may be read — so the
-  # ceiling below moved by exactly those three, not by three per page on the
-  # screen.
+  # `PagePresenceLive` mounts with the rail's, and each mount asks one question —
+  # whether the reader may read the page with the id it was handed — so the
+  # ceiling below carries one extra statement for the second badge, not three.
   #
   # The rail's Watch island is the other fixed cost: it mounts in a process of
   # its own and does not take the render's word for what the reader may watch —
@@ -70,7 +69,7 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     queries =
       QueryCounter.count(fn -> get(conn, "/spaces/ENG/pages/1002/Architecture+Overview") end)
 
-    assert queries <= 26, "page view issued #{queries} queries"
+    assert queries <= 22, "page view issued #{queries} queries"
   end
 
   # "rate" is a word the mirror knows few of, which is the case the fragment pass
@@ -83,7 +82,24 @@ defmodule ConfluencePhxMirrorWeb.QueryBudgetTest do
     search = QueryCounter.count(fn -> get(conn, ~p"/search?q=rate") end)
     people = QueryCounter.count(fn -> get(conn, ~p"/people") end)
 
-    assert search <= 24, "search issued #{search} queries"
+    assert search <= 22, "search issued #{search} queries"
     assert people <= 12, "people directory issued #{people} queries"
+  end
+
+  # A reader's page view is where the permission rule is consulted, and it is
+  # consulted three times: the controller decides whether to answer at all, and
+  # the readers badge is rendered twice (the rail's and the count on a narrow
+  # screen). Each answer is one statement — the rule the listings narrow with,
+  # asked of the page's Confluence id — where deciding it from the row took four:
+  # the page's space, that space's permissions, the page's restrictions, and the
+  # space again.
+  test "a reader's page view asks the permission rule in one statement a piece", %{conn: conn} do
+    conn = log_in(conn, user_fixture(%{email: "reader@example.com"}))
+    page = "/spaces/ENG/pages/1002/Architecture+Overview"
+    get(conn, page)
+
+    queries = QueryCounter.count(fn -> get(conn, page) end)
+
+    assert queries <= 40, "a reader's page view issued #{queries} queries"
   end
 end

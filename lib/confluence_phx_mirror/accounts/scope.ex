@@ -15,17 +15,41 @@ defmodule ConfluencePhxMirror.Accounts.Scope do
   """
 
   alias ConfluencePhxMirror.Accounts.{Admins, User}
+  alias ConfluencePhxMirror.Mirror
 
-  defstruct user: nil, admin?: false
+  defstruct user: nil, admin?: false, groups: []
 
-  @type t :: %__MODULE__{user: User.t() | nil, admin?: boolean()}
+  @type t :: %__MODULE__{user: User.t() | nil, admin?: boolean(), groups: [String.t()]}
 
   def for_user(nil), do: %__MODULE__{}
-  def for_user(%User{} = user), do: %__MODULE__{user: user, admin?: Admins.admin?(user)}
+
+  def for_user(%User{} = user) do
+    admin? = Admins.admin?(user)
+    %__MODULE__{user: user, admin?: admin?, groups: if(admin?, do: [], else: read_groups(user))}
+  end
 
   def user(%__MODULE__{user: user}), do: user
 
   def admin?(%__MODULE__{admin?: admin?}), do: admin?
+
+  @doc """
+  Every group the reader carries, lower case: the ones an administrator granted
+  in the admin screen, plus the memberships the sync read from Confluence.
+
+  Resolved once, when the scope is built, because the permission rule asks for
+  them inside every statement it narrows: a page view asks half a dozen times,
+  and answering from the database each time cost twenty statements per request
+  for one reader. Confluence ignores case in a group name, so the list is lower
+  case and every comparison against it is too.
+  """
+  @spec groups(t()) :: [String.t()]
+  def groups(%__MODULE__{groups: groups}), do: groups
+
+  defp read_groups(%User{} = user) do
+    ((user.groups || []) ++ Mirror.groups_of(User.identity_keys(user)))
+    |> Enum.map(&(&1 |> to_string() |> String.trim() |> String.downcase()))
+    |> Enum.uniq()
+  end
 
   @doc """
   The scope a request or socket already carries, or a fresh one for its user.

@@ -19,7 +19,6 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
 
   alias ConfluencePhxMirror.Accounts.Scope
   alias ConfluencePhxMirror.Authorization
-  alias ConfluencePhxMirror.Mirror
   alias ConfluencePhxMirrorWeb.LiveUserAuth
   alias ConfluencePhxMirrorWeb.Presence
 
@@ -28,9 +27,9 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
     reader = LiveUserAuth.reader(session)
     socket = assign(socket, :compact?, session["presence_variant"] == "compact")
 
-    case readable_page(session["presence_page"], Scope.for_user(reader)) do
-      {:ok, page} ->
-        {:ok, watching(socket, Presence.topic(page.confluence_id), reader)}
+    case readable_page_id(session["presence_page"], Scope.for_user(reader)) do
+      {:ok, page_id} ->
+        {:ok, watching(socket, Presence.topic(page_id), reader)}
 
       :error ->
         # A page the reader cannot open is not found anywhere else either, so
@@ -55,11 +54,15 @@ defmodule ConfluencePhxMirrorWeb.PagePresenceLive do
     :ok
   end
 
-  defp readable_page(confluence_id, scope) do
+  # Both shapes of this widget — the rail and the count on a narrow screen — are
+  # rendered into every page view, so the mount is on the page's own critical
+  # path. It needs the page's identity and one answer about it, not the row: the
+  # id in the session is the topic, and the permission rule says whether anybody
+  # may be listed under it.
+  defp readable_page_id(confluence_id, scope) do
     with {id, ""} <- Integer.parse(to_string(confluence_id)),
-         {:ok, page} <- Mirror.find_page(id),
-         true <- Authorization.can_read_page?(scope, page) do
-      {:ok, page}
+         true <- Authorization.can_read_page?(scope, id) do
+      {:ok, id}
     else
       _ -> :error
     end

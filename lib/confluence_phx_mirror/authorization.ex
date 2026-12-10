@@ -41,7 +41,7 @@ defmodule ConfluencePhxMirror.Authorization do
   alias ConfluencePhxMirror.Accounts.Scope
   alias ConfluencePhxMirror.Accounts.User
   alias ConfluencePhxMirror.Mirror
-  alias ConfluencePhxMirror.Mirror.{PageRestriction, Space, SpacePermission}
+  alias ConfluencePhxMirror.Mirror.{Page, PageRestriction, Space, SpacePermission}
   alias ConfluencePhxMirror.Publishing
   alias ConfluencePhxMirror.Repo
 
@@ -55,11 +55,32 @@ defmodule ConfluencePhxMirror.Authorization do
          listed_for_strangers?(scope, space))
   end
 
-  @doc "Whether the reader may open a page or blog post."
-  @spec can_read_page?(Scope.t(), ConfluencePhxMirror.Mirror.Page.t()) :: boolean()
-  def can_read_page?(%Scope{} = scope, page) do
-    Scope.admin?(scope) or
-      (space_readable?(scope, page.space_id) and page_allows?(scope, page.confluence_id))
+  @doc """
+  Whether the reader may open a page or blog post.
+
+  Asked by the page itself or by its Confluence id — a caller that has nothing
+  but the id (the presence widget has it from its session) needs no row back.
+
+  The answer comes from the database, by the same rule the listings narrow with
+  (`restrict_pages/2`), so the rule exists once. Deciding it from the struct
+  instead took four lookups — the page's space, that space's permissions, the
+  page's restrictions, and the space again — and each of them is a round trip.
+  """
+  @spec can_read_page?(Scope.t(), Page.t() | integer()) :: boolean()
+  def can_read_page?(%Scope{} = scope, %Page{confluence_id: confluence_id}),
+    do: can_read_page?(scope, confluence_id)
+
+  def can_read_page?(%Scope{} = scope, confluence_id) when is_integer(confluence_id) do
+    Scope.admin?(scope) or page_readable?(scope, confluence_id)
+  end
+
+  defp page_readable?(scope, confluence_id) do
+    from(p in Page,
+      as: :page,
+      where: p.confluence_id == ^confluence_id and is_nil(p.deleted_at)
+    )
+    |> restrict_pages(scope)
+    |> Repo.exists?()
   end
 
   @doc """
@@ -328,10 +349,10 @@ defmodule ConfluencePhxMirror.Authorization do
 
   defp user_subject(_scope), do: nil
 
-  # The groups the reader carries; `subject_matches?/2` decides a
+  # The groups the reader carries, from the scope: `subject_matches?/2` decides a
   # single space from the same list, so the two stay in step.
-  defp group_subject(%Scope{user: %User{} = user}) do
-    case reader_group_names(user) do
+  defp group_subject(%Scope{} = scope) do
+    case Scope.groups(scope) do
       [] ->
         nil
 
@@ -345,22 +366,6 @@ defmodule ConfluencePhxMirror.Authorization do
           sp.subject_type == "group" and fragment("lower(?)", sp.subject_key) in ^groups
         )
     end
-  end
-
-  defp group_subject(_scope), do: nil
-
-  # Every group the reader carries, lower case: the ones an administrator granted
-  # in the admin screen, plus the memberships the sync read from Confluence. Both
-  # belong here — a reader the site put in a group is the ordinary case on a real
-  # site, and a catalogue that consulted only the hand-granted half would deny a
-  # space the reader can open by link.
-  defp reader_group_names(%User{} = user) do
-    granted = user.groups || []
-    synced = Mirror.groups_of(User.identity_keys(user))
-
-    (granted ++ synced)
-    |> Enum.map(&downcased/1)
-    |> Enum.uniq()
   end
 
   # Confluence ignores case in a group name, so every comparison here does too.
@@ -565,16 +570,6 @@ defmodule ConfluencePhxMirror.Authorization do
     end
   end
 
-  # A page is readable when its space is, so the rule for personal spaces has to
-  # be asked of the space the page lives in — the page itself says nothing but
-  # its space's local id.
-  defp space_readable?(scope, space_id) do
-    case Mirror.find_space_by_id(space_id) do
-      {:ok, space} -> can_read_space?(scope, space)
-      {:error, :not_found} -> false
-    end
-  end
-
   # The spaces among `space_ids` that are somebody's own, by the account id
   # their key names. A space whose key is not an account id cannot be one.
   defp personal_spaces_by(space_ids) do
@@ -616,13 +611,6 @@ defmodule ConfluencePhxMirror.Authorization do
   defp owner_identity(key) when is_binary(key),
     do: key |> String.trim_leading("~") |> String.downcase()
 
-  defp page_allows?(scope, confluence_id) do
-    case Mirror.page_restrictions(confluence_id) do
-      [] -> true
-      subjects -> Enum.any?(subjects, &subject_matches?(scope, &1))
-    end
-  end
-
   defp subject_matches?(_scope, %{revoked_by_id: id}) when not is_nil(id), do: false
   defp subject_matches?(_scope, %{revoked: true}), do: false
   defp subject_matches?(_scope, %{subject_type: "anonymous"}), do: true
@@ -632,11 +620,8 @@ defmodule ConfluencePhxMirror.Authorization do
     same_email?(user, key) or user.confluence_account_id == key
   end
 
-  defp subject_matches?(%Scope{user: %User{} = user}, %{subject_type: "group", subject_key: key}) do
-    group = downcased(key)
-
-    group in Enum.map(user.groups || [], &downcased/1) or
-      Mirror.member_of_group?(User.identity_keys(user), group)
+  defp subject_matches?(%Scope{} = scope, %{subject_type: "group", subject_key: key}) do
+    downcased(key) in Scope.groups(scope)
   end
 
   defp subject_matches?(_scope, _subject), do: false
