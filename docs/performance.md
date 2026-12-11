@@ -545,13 +545,43 @@ Three findings came out of counting it:
   and removed in one `delete_all`. Pruning is now one statement whatever the page
   lost.
 
+* **A page whose labels did not change was relabelled anyway.** A body edit moves
+  the version and leaves the labels alone, which is what an incremental run is
+  mostly made of, and the label write is five statements: delete the join rows,
+  read the label ids, insert them back, set the array (and the `labels` insert
+  for a name the mirror does not have yet). The sync now compares the site's list
+  with the one the row already carries — the chunk lookup reads that column — and
+  writes nothing when they agree. The join rows and the array are written
+  together by the last sync of the page, and nothing else in the mirror writes
+  either, so equal names mean equal rows. On a run where 39 of 40 pages changed
+  upstream and none of them changed labels: **1 024 → 829** statements, five per
+  changed page. `sync_test.exs` holds both sides ("a page whose labels the site
+  changed is relabelled", "a re-read page whose labels did not change writes no
+  label rows").
+
+* **A page the mirror had never held was asked to clear what it cannot have.**
+  Every page's first write opened with four statements that remove what is no
+  longer listed — the label joins, the properties, the comments, and the read a
+  file prune starts with — and a page inserted by this run has none of them: its
+  own rows are the ones this write creates, and both tables cascade with the page.
+  The sync passes `fresh`/`new_page?` down for the pages it creates (a page that
+  comes back from the trash is an update, so it is not "fresh"), and the property
+  rows are one `insert_all` instead of one insert per key. On the initial
+  snapshot: **1 215 → 1 053** statements.
+
 What is left is structural: two transactions per page (the page row and its
 details, which must be able to fail apart), and the details pass reading and
 rewriting a page's comments, restrictions and attachments one page at a time.
 Batching either is a change to what a crash leaves behind, not a query rewrite.
 
-The rounds together: **1 386 → 1 215 statements** for the same 40 pages, 34.6 →
-**30.4 per page**, with a label-clearing bug fixed on the way.
+The rounds together, for the same 40 demo pages:
+
+| run | statements before | after | per page |
+| --- | --- | --- | --- |
+| an initial snapshot | 1 386 | 1 053 | 34.6 → 26.3 |
+| an incremental run, 39 pages changed, no label changes | 1 024 | 827 | 26.2 → 21.2 |
+
+with a label-clearing bug fixed on the way.
 
 ### The directory prices the page, not the mirror (2026-12-11)
 

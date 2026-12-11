@@ -17,6 +17,7 @@ defmodule ConfluencePhxMirror.SyncTest do
     EmptyListingSource,
     HttpSource,
     NoAddressSource,
+    RelabelledSource,
     RestrictedListingSource,
     SpaceDroppingSource,
     SpaceIconSource,
@@ -29,6 +30,7 @@ defmodule ConfluencePhxMirror.SyncTest do
   alias ConfluencePhxMirror.Mirror.{Attachment, Comment, Link, Page, Space}
   alias ConfluencePhxMirror.Notifications
   alias ConfluencePhxMirror.Notifications.{EmailWorker, Notification}
+  alias ConfluencePhxMirror.QueryCounter
   alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync
   alias ConfluencePhxMirror.Sync.Log
@@ -122,6 +124,25 @@ defmodule ConfluencePhxMirror.SyncTest do
       assert page.external_url =~ "/wiki/spaces/ENG/pages/1002/"
       assert page.body_export =~ "/attachments/ENG/1002/9001/diagram.svg"
       assert page.body_text =~ "poll"
+    end
+
+    test "a first snapshot writes no DELETE for rows a page it inserts cannot have" do
+      {_run, statements} = QueryCounter.collect(fn -> Sync.run(:snapshot) end)
+
+      written = Enum.map_join(statements, "\n", & &1.sql)
+
+      # Labels, properties and comments of a page the mirror has just inserted
+      # cascade away with it, so the statements that replace them have nothing to
+      # clear on an initial import (docs/performance.md).
+      refute written =~ ~s(DELETE FROM "page_labels")
+      refute written =~ ~s(DELETE FROM "page_properties")
+      refute written =~ ~s(DELETE FROM "comments")
+
+      # And the pages are whole: the rows those writes would have cleared are
+      # the ones this run wrote.
+      page = Repo.get_by!(Page, confluence_id: 1002)
+      assert page.labels == ["architecture", "design"]
+      assert Repo.aggregate(from(c in Comment, where: c.page_id == ^page.id), :count) > 0
     end
 
     test "a body that names a mirrored space links into the mirror" do
@@ -623,6 +644,34 @@ defmodule ConfluencePhxMirror.SyncTest do
     test "returns an error when the page does not exist" do
       assert {:error, message} = Sync.run(:page, confluence_id: 999_999)
       assert message =~ "not_found"
+    end
+
+    test "a page whose labels the site changed is relabelled, and its listing follows" do
+      demo_snapshot!()
+
+      assert {:ok, _run} = Sync.run(:snapshot, source: RelabelledSource)
+
+      assert Repo.get_by!(Page, confluence_id: 1002).labels == RelabelledSource.labels()
+
+      listing = Mirror.labels_in_space(Mirror.get_space_by_key("ENG").id)
+      assert {"release", 1} in listing
+      # The label the page no longer carries went with it: no page here has it.
+      refute Enum.any?(listing, fn {name, _count} -> name == "design" end)
+    end
+
+    test "a re-read page whose labels did not change writes no label rows" do
+      demo_snapshot!()
+
+      {_run, statements} =
+        QueryCounter.collect(fn -> Sync.run(:page, confluence_id: 1002, force: true) end)
+
+      written = fn table_and_verb ->
+        Enum.any?(statements, &String.contains?(&1.sql, table_and_verb))
+      end
+
+      refute written.("DELETE FROM \"page_labels\"")
+      refute written.("INSERT INTO \"page_labels\"")
+      assert Repo.get_by!(Page, confluence_id: 1002).labels == ["architecture", "design"]
     end
   end
 

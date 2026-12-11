@@ -1935,13 +1935,23 @@ defmodule ConfluencePhxMirror.Mirror do
     |> Repo.update()
   end
 
-  @doc "Replaces the page's label set and keeps the denormalised array in sync."
-  def replace_labels(page, label_names) do
+  @doc """
+  Writes a page's label set: the join rows, the label rows they name, and the
+  denormalised array the queries narrow by.
+
+  `:fresh` is the sync saying this page was inserted by the same run, so it has
+  no join rows to clear — they cascade with the page (`page_labels` is
+  `on_delete: :delete_all` on both sides), and a page of the sort an initial
+  import is made of paid a DELETE per page to remove nothing.
+  """
+  def replace_labels(page, label_names, opts \\ []) do
     names = prepare_labels(label_names)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.transaction(fn ->
-      from(pl in "page_labels", where: pl.page_id == ^page.id) |> Repo.delete_all()
+      unless Keyword.get(opts, :fresh, false) do
+        from(pl in "page_labels", where: pl.page_id == ^page.id) |> Repo.delete_all()
+      end
 
       # One statement per page, not three per label. A page of two labels was an
       # insert, a read for the id it might already have had, and a join row —
@@ -1975,7 +1985,17 @@ defmodule ConfluencePhxMirror.Mirror do
     end)
   end
 
-  defp prepare_labels(label_names) do
+  @doc """
+  The label names as the mirror spells them: trimmed, down-cased, blanks
+  dropped, no repeats, one order.
+
+  Confluence counts `Runbook` and `runbook` as one label, and the sync compares
+  the list it just read with the one the row already carries to decide whether
+  there is anything to write — so both sides of that comparison are this
+  function's output rather than the site's spelling.
+  """
+  @spec prepare_labels([String.t()]) :: [String.t()]
+  def prepare_labels(label_names) do
     label_names
     |> Enum.map(&Label.normalise/1)
     |> Enum.reject(&(&1 == ""))
@@ -4026,17 +4046,30 @@ defmodule ConfluencePhxMirror.Mirror do
   defp json_list(list), do: list |> JSON.encode_to_iodata!() |> IO.iodata_to_binary()
 
   @doc "Replaces the page's extracted `pageproperties` rows."
-  def replace_properties(%Page{id: page_id}, properties) do
-    Repo.transaction(fn ->
-      Repo.delete_all(from p in PageProperty, where: p.page_id == ^page_id)
+  def replace_properties(%Page{id: page_id}, properties, opts \\ []) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
 
-      Enum.each(properties, fn property ->
-        Repo.insert!(%PageProperty{
-          page_id: page_id,
-          key: property.key,
-          value: property.value
-        })
-      end)
+    Repo.transaction(fn ->
+      # `:fresh` — see `replace_labels/3`: a page inserted by this run has no
+      # property rows to clear, and its own rows cascade away with it.
+      unless Keyword.get(opts, :fresh, false) do
+        Repo.delete_all(from p in PageProperty, where: p.page_id == ^page_id)
+      end
+
+      # One statement for the set, not one per key: a page carries a handful of
+      # properties and each insert was a round trip of its own.
+      Repo.insert_all(
+        PageProperty,
+        Enum.map(properties, fn property ->
+          %{
+            page_id: page_id,
+            key: property.key,
+            value: property.value,
+            inserted_at: now,
+            updated_at: now
+          }
+        end)
+      )
     end)
 
     {:ok, properties}

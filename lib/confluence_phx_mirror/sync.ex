@@ -2266,11 +2266,11 @@ defmodule ConfluencePhxMirror.Sync do
       select:
         {p.confluence_id, p.version_number, p.title, p.type, not is_nil(p.body_export),
          p.deleted_at, p.deleted_reason, p.absent_since, p.subtype, p.synced_at,
-         p.render_revision, p.live_embeds, p.external_url, p.id}
+         p.render_revision, p.live_embeds, p.external_url, p.id, p.labels}
     )
     |> Repo.all()
     |> Map.new(fn {id, version, title, type, rendered?, deleted_at, reason, absent_since, subtype,
-                   synced_at, render_revision, live_embeds, external_url, db_id} ->
+                   synced_at, render_revision, live_embeds, external_url, db_id, labels} ->
       current? = is_nil(absent_since) and (is_nil(deleted_at) or reason == "manual")
 
       {id,
@@ -2287,7 +2287,11 @@ defmodule ConfluencePhxMirror.Sync do
          live_embeds: live_embeds,
          synced_at: synced_at,
          render_revision: render_revision,
-         external_url: external_url
+         external_url: external_url,
+         # Read so that the label write can be skipped when the site's list is
+         # the one the row already carries; the column is a page's labels, not
+         # its body, so it costs the chunk a name or two.
+         labels: labels
        })}
     end)
   end
@@ -2340,7 +2344,8 @@ defmodule ConfluencePhxMirror.Sync do
       live_embeds: page.live_embeds,
       synced_at: page.synced_at,
       render_revision: page.render_revision,
-      external_url: page.external_url
+      external_url: page.external_url,
+      labels: page.labels
     })
   end
 
@@ -2355,6 +2360,12 @@ defmodule ConfluencePhxMirror.Sync do
         {:ok, readdress(dto, previous, attrs)}
 
       change ->
+        # A page the mirror has never held has nothing to replace: its label
+        # joins, properties, comments and files are the ones this run writes, so
+        # the DELETE each writer would open with cannot remove a row. On an
+        # initial import that is four round trips a page.
+        fresh? = change == :created
+
         Repo.transaction(fn ->
           # The version moved, so the details are stale by definition, and the
           # mark is cleared by the page's own write: `pages_awaiting_details`
@@ -2362,10 +2373,12 @@ defmodule ConfluencePhxMirror.Sync do
           # the next run instead of keeping a new body beside old comments. A
           # second UPDATE of the row just written was a round trip a page.
           page = must!(Mirror.upsert_page(space, attrs, page: previous, details_stale: true))
-          page = must!(Mirror.replace_labels(page, dto.labels))
+          page = replace_labels_if_changed(page, dto, previous, fresh?)
           # Labels and properties are stored before any page renders, so label
           # listings and property reports in a snapshot see the whole run.
-          must!(Mirror.replace_properties(page, PageProperties.parse(dto.body.storage)))
+          must!(
+            Mirror.replace_properties(page, PageProperties.parse(dto.body.storage), fresh: fresh?)
+          )
 
           %{
             space: space,
@@ -2375,6 +2388,22 @@ defmodule ConfluencePhxMirror.Sync do
             previous_version: previous && previous.version_number
           }
         end)
+    end
+  end
+
+  # A page whose labels the site did not change needs nothing written: the last
+  # sync of this page wrote the join rows and the array together, and both are
+  # this mirror's only writers. Which matters because rewriting them is four
+  # statements — delete the join rows, read the label ids, insert them back, set
+  # the array — and a page that changed its body is the ordinary incremental
+  # page (docs/performance.md).
+  defp replace_labels_if_changed(page, dto, previous, fresh?) do
+    wanted = Mirror.prepare_labels(dto[:labels] || [])
+
+    if previous && previous.labels == wanted do
+      page
+    else
+      must!(Mirror.replace_labels(page, dto.labels, fresh: fresh?))
     end
   end
 
@@ -2669,6 +2698,11 @@ defmodule ConfluencePhxMirror.Sync do
     {attachments, attachment_errors} = mirror_attachments(source, space, page)
     attachment_map = Map.new(attachments, &attachment_ref(space, page, &1))
 
+    # What the detail pass is allowed to assume: a page inserted by this run has
+    # no comments and no file rows of its own yet, so the two statements that
+    # clear what is no longer listed there cannot remove anything.
+    opts = Keyword.put(opts, :new_page?, change == :created)
+
     context = %{
       page: page,
       space_key: space.key,
@@ -2753,10 +2787,10 @@ defmodule ConfluencePhxMirror.Sync do
       must!(Mirror.replace_links(page, read.rendered.links))
       :ok = apply_restrictions(page, read.restrictions)
 
-      comments = must!(store_comments(read.comments, source, space, page, context))
+      comments = must!(store_comments(read.comments, source, space, page, context, opts))
 
       kept = Enum.map(read.attachments, & &1.confluence_id) ++ comments.attachment_ids
-      pruned = delete_attachments(page, kept)
+      pruned = delete_attachments(page, kept, opts)
 
       :ok = Mirror.mark_details_synced(page)
       {page, comments, pruned}
@@ -2914,7 +2948,19 @@ defmodule ConfluencePhxMirror.Sync do
   # One statement for the whole prune, whatever the page lost: a page that dropped
   # four files spent four round trips deleting rows the read above had just named.
   # The read takes the columns the caller logs and discards blobs by, not the row.
-  defp delete_attachments(page, kept_confluence_ids) do
+  #
+  # A page this run inserted is asked nothing at all: every file row carrying its
+  # id was written by this write (the rows cascade with the page), so the answer
+  # is empty by construction.
+  defp delete_attachments(page, kept_confluence_ids, opts) do
+    if Keyword.get(opts, :new_page?, false) do
+      []
+    else
+      prune_attachments(page, kept_confluence_ids)
+    end
+  end
+
+  defp prune_attachments(page, kept_confluence_ids) do
     stale =
       Repo.all(
         from a in Attachment,
@@ -3016,7 +3062,7 @@ defmodule ConfluencePhxMirror.Sync do
   # files are known because the body refers to them.
   # Called inside the page's transaction: the comment rows and bodies, like the
   # page body they annotate, are all-or-nothing.
-  defp store_comments(comment_dtos, source, space, page, context) do
+  defp store_comments(comment_dtos, source, space, page, context, opts) do
     Repo.transaction(fn ->
       {kept, attachment_errors} =
         Enum.reduce(comment_dtos, {[], []}, fn dto, {kept, errors} ->
@@ -3028,7 +3074,12 @@ defmodule ConfluencePhxMirror.Sync do
            errors ++ file_errors}
         end)
 
-      delete_stale_comments(page, comment_dtos)
+      # A page this run inserted has no comments to compare with, so the
+      # statement that removes the ones the site no longer lists has nothing to
+      # find.
+      unless Keyword.get(opts, :new_page?, false) do
+        delete_stale_comments(page, comment_dtos)
+      end
 
       %{count: length(comment_dtos), attachment_ids: kept, errors: attachment_errors}
     end)
