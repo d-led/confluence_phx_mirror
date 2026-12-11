@@ -2814,7 +2814,7 @@ defmodule ConfluencePhxMirror.Sync do
       check_cancelled!(opts)
 
       page = must!(store_rendered_page(page, read.rendered, space, read.attachments))
-      must!(Mirror.replace_links(page, read.rendered.links))
+      must!(Mirror.replace_links(page, read.rendered.links, index: context.pages))
       :ok = apply_restrictions(page, read.restrictions)
 
       comments = must!(store_comments(read.comments, source, space, page, context, opts))

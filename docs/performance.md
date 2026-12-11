@@ -594,9 +594,34 @@ The rounds together, for the same 40 demo pages:
 | run | statements before | after | per page |
 | --- | --- | --- | --- |
 | an initial snapshot | 1 386 | 1 055 | 34.6 → 26.4 |
-| an incremental run, 39 pages changed, no label changes | 1 024 | 712 | 26.2 → 18.3 |
+| an incremental run, 39 pages changed, no label changes | 1 024 | 673 | 26.2 → 17.3 |
 
 with a label-clearing bug fixed on the way.
+
+### The page index was rebuilt for every page (2026-12-11)
+
+`Mirror.replace_links/2` resolves a rendered link's target through
+`page_index/0` — a map of **every live page**, keyed by the site's id. It asked
+for that map itself, once for every page whose links were rewritten, so a 40-page
+run read it 41 times: once per phase and once per page.
+
+On the developer mirror that read is not a cheap one:
+
+```
+130 057 rows, 10 206 buffers, 1 361 ms    (one page_index on the 173 MB mirror)
+```
+
+so a run's link work was quadratic in rows read — invisible at 40 pages, and at
+40 000 pages it is forty thousand rebuilds of a map of forty thousand rows. It is
+the clear example of the rule this document keeps meeting: statements are the
+lever, but a statement whose *plan* reads the whole table is not a small
+statement, and putting one inside a per-page loop is not a statement at all.
+
+The details pass already builds the map once per batch — every entry's render
+context carries it, because that is what resolves titles and URLs. `replace_links/3`
+takes it as `index:`, and asking `page_index/0` itself is now only the fallback
+for a caller that has none. The demo run: **712 → 673** statements, and the index
+is read **once** instead of 41 times.
 
 ### A comment is looked up once, not once per comment (2026-12-11)
 

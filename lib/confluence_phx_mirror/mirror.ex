@@ -2003,9 +2003,16 @@ defmodule ConfluencePhxMirror.Mirror do
     |> Enum.sort()
   end
 
-  @doc "Replaces the outgoing links of a page and resolves targets already in the mirror."
-  def replace_links(page, links) do
-    index = page_index()
+  @doc """
+  Replaces the outgoing links of a page and resolves targets already in the
+  mirror.
+
+  `:index` is `page_index/0` as the caller already has it — the details pass holds
+  one for the whole batch, and a sync that rebuilt the map per page read every
+  page of the mirror once per changed page. Without it the map is read here.
+  """
+  def replace_links(page, links, opts \\ []) do
+    index = Keyword.get(opts, :index) || page_index()
 
     rows =
       links
