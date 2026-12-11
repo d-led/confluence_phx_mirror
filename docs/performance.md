@@ -470,6 +470,13 @@ counts attachments and labels over the whole space (3.6 ms and 3.2 ms on 200
 pages, and it grows), and the space catalog's own page read is now 1.9 ms of a
 25-90 ms screen — the rest of that screen is the shell and the tree.
 
+The same shape turned up in two more places, both of them lists of the last few
+pages that moved (`Mirror.recent_pages/1`, read by the search screen's empty
+state and by the dashboard): whole rows and a `preload(:space)` for six or eight
+cards. Eight rows of that read were **36 kB** on the 130 000-page mirror and came
+with a second statement for the spaces; the fields the cards draw are **1 kB**,
+with the space key in the same join.
+
 ### The directory prices the page, not the mirror (2026-12-11)
 
 Every card in the space directory says what its space holds, and that was

@@ -1141,14 +1141,14 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
               <.link
                 href={
                   ConfluencePhxMirror.Mirror.URLs.page_path(
-                    page.space.key,
+                    page.space_key,
                     page.confluence_id,
                     page.slug
                   )
                 }
                 class="flex items-baseline gap-2 text-xs hover:text-primary"
               >
-                <span class="badge badge-ghost badge-xs">{page.space.key}</span>
+                <span class="badge badge-ghost badge-xs">{page.space_key}</span>
                 <span class="min-w-0 flex-1 truncate">{page.title}</span>
                 <span class="shrink-0 text-[11px] text-base-content/70">
                   {Time.ago(page.external_updated_at)}

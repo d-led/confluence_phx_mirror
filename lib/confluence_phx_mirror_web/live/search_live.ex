@@ -710,7 +710,7 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
                 :for={page <- @recent_pages}
                 href={
                   ConfluencePhxMirror.Mirror.URLs.page_path(
-                    page.space.key,
+                    page.space_key,
                     page.confluence_id,
                     page.slug
                   )
@@ -719,7 +719,7 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
               >
                 <.icon name="hero-document-text" class="size-4 shrink-0 text-base-content/70" />
                 <span class="min-w-0 flex-1 truncate text-sm group-hover:text-primary">{page.title}</span>
-                <span class="shrink-0 text-[10px] text-base-content/70">{page.space.key}</span>
+                <span class="shrink-0 text-[10px] text-base-content/70">{page.space_key}</span>
               </.link>
             </div>
           </section>

@@ -111,4 +111,21 @@ defmodule ConfluencePhxMirrorWeb.Live.SearchAdvancedTest do
     view |> open_menu("#creator-filter")
     assert has_element?(view, "#creator-filter button[phx-value-creator='Jane Doe']")
   end
+
+  # A search nobody has typed into yet offers the last few pages that moved, and
+  # each has to link into its own space: the list is read across the mirror, so a
+  # link built for one space names a page another space does not have.
+  test "the recently updated pages link into their own spaces", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/search")
+
+    hrefs =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("a[href*='/pages/']")
+      |> LazyHTML.attribute("href")
+
+    assert Enum.any?(hrefs, &String.starts_with?(&1, "/spaces/ENG/pages/"))
+    assert Enum.any?(hrefs, &String.starts_with?(&1, "/spaces/PROD/pages/"))
+  end
 end

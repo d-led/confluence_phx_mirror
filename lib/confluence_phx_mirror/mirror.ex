@@ -3444,12 +3444,34 @@ defmodule ConfluencePhxMirror.Mirror do
     end
   end
 
+  @doc """
+  The last few pages that moved, newest first, as the rows a card draws.
+
+  Two screens show these — the search box's empty state and the dashboard's
+  "recent" list — and both draw a title, a space badge, a kind and an age. A whole
+  page row is 36 kB of columns for eight of them on the mirror this was measured
+  on, and it came with a second statement to preload the spaces; the card fields
+  are 1 kB and the space key rides along in the same join.
+  """
   def recent_pages(limit \\ 10) do
     from(p in Page,
+      join: s in Space,
+      on: s.id == p.space_id,
       where: is_nil(p.deleted_at),
       order_by: [desc: p.external_updated_at],
       limit: ^limit,
-      preload: [:space]
+      select: %{
+        id: p.id,
+        space_id: p.space_id,
+        space_key: s.key,
+        space_name: s.name,
+        confluence_id: p.confluence_id,
+        type: p.type,
+        title: p.title,
+        slug: p.slug,
+        author_name: p.author_name,
+        external_updated_at: p.external_updated_at
+      }
     )
     |> Repo.all()
   end
