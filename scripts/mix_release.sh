@@ -31,8 +31,11 @@ mix compile
 echo "--== What this build is ==--"
 mix build.info
 
-# `npm ci`, tailwind, esbuild, digest: the alias in mix.exs, so a step added
-# there is a step added here.
+# `npm ci`, tailwind, esbuild, then `phx.digest`: the alias in mix.exs, so a step
+# added there is a step added here. The digest is part of this call and not a
+# step before it — it hashes the files tailwind and esbuild have just written,
+# and a `mix phx.digest` ahead of them would only hash the previous build's
+# output (or, in the image, nothing: `.dockerignore` drops `priv/static/assets`).
 echo "--== Assets ==--"
 mix assets.deploy
 
