@@ -153,7 +153,18 @@ CM_SCALE_SPACES=20 CM_SCALE_PAGES=1000 MIX_TEST_PARTITION=scale mix test --only 
 # One case, plus cprof (call counts) and eprof (time per function) of a page view:
 CM_PROFILE=1 MIX_TEST_PARTITION=scale mix test --only scale \
   test/confluence_phx_mirror_web/scale_test.exs
+
+# The administrator's screens, same fixture:
+CM_SCALE_SPACES=20 CM_SCALE_PAGES=100 MIX_TEST_PARTITION=scale mix test --only scale \
+  test/confluence_phx_mirror_web/scale/admin_scale_test.exs
 ```
+
+`scale_test.exs` pins a reader's screens; `scale/admin_scale_test.exs` mounts
+every admin LiveView over the same fixture and pins what each spends (41 for the
+dashboard, 7 for the settings screen, and so on). Every one of those counts held
+still between a 1 000-page fixture and a 10 000-page one, which is the property
+the budgets stand for — a count that moves with the content is a screen reading
+its whole table.
 
 The suite is tagged `:scale` and excluded from `mix test`; `MIX_TEST_PARTITION=scale`
 gives it its own database (`confluence_phx_mirror_testscale`) so it cannot
