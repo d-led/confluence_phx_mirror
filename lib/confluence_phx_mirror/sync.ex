@@ -2356,15 +2356,16 @@ defmodule ConfluencePhxMirror.Sync do
 
       change ->
         Repo.transaction(fn ->
-          page = must!(Mirror.upsert_page(space, attrs, page: previous))
+          # The version moved, so the details are stale by definition, and the
+          # mark is cleared by the page's own write: `pages_awaiting_details`
+          # reads NULL, so a page whose detail pass was stopped is read again by
+          # the next run instead of keeping a new body beside old comments. A
+          # second UPDATE of the row just written was a round trip a page.
+          page = must!(Mirror.upsert_page(space, attrs, page: previous, details_stale: true))
           page = must!(Mirror.replace_labels(page, dto.labels))
           # Labels and properties are stored before any page renders, so label
           # listings and property reports in a snapshot see the whole run.
           must!(Mirror.replace_properties(page, PageProperties.parse(dto.body.storage)))
-          # The version moved, so the details are stale by definition. Clearing
-          # the mark in the same transaction is what makes an interrupted
-          # detail pass readable again: `pages_awaiting_details` looks for NULL.
-          :ok = Mirror.mark_details_stale(page)
 
           %{
             space: space,
@@ -2910,14 +2911,22 @@ defmodule ConfluencePhxMirror.Sync do
   # rows go in the page's transaction; the blob is removed after it commits, so
   # a crash can only leave an unreferenced file, never a row pointing at a
   # missing one.
+  # One statement for the whole prune, whatever the page lost: a page that dropped
+  # four files spent four round trips deleting rows the read above had just named.
+  # The read takes the columns the caller logs and discards blobs by, not the row.
   defp delete_attachments(page, kept_confluence_ids) do
     stale =
       Repo.all(
         from a in Attachment,
-          where: a.page_id == ^page.id and a.confluence_id not in ^kept_confluence_ids
+          where: a.page_id == ^page.id and a.confluence_id not in ^kept_confluence_ids,
+          select: struct(a, [:id, :confluence_id, :filename, :blob_key, :page_id])
       )
 
-    Enum.each(stale, fn attachment -> {:ok, _} = Repo.delete(attachment) end)
+    ids = Enum.map(stale, & &1.id)
+
+    if ids != [] do
+      Repo.delete_all(from a in Attachment, where: a.id in ^ids)
+    end
 
     stale
   end

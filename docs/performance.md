@@ -523,13 +523,35 @@ Three findings came out of counting it:
   site lists again is revived unless a person trashed it. The run went **1 295 →
   1 256** statements.
 
+* **The details mark was written twice, and one of the writes bought nothing.**
+  A page whose version moved is stale by definition, so the sync cleared
+  `details_synced_at` with an `UPDATE` of the row it had just inserted — and then
+  the details pass set it again after writing the body. The first write is now a
+  column of the upsert itself (`details_stale: true`), which is also what the
+  design comment in `Sync.run_work/4` already claimed: *the version change and
+  the mark are one transaction*. **1 256 → 1 215** statements.
+
+  It has to be `force_change/3`, not `put_change/3`. The sync hands the upsert a
+  row carrying three fields, so its `details_synced_at` is nil in memory whether
+  or not the stored row has one — a plain `put_change` drops a change that looks
+  like no change at all and leaves the old mark on a page whose version just
+  moved. `stop_test.exs` is the test that noticed, and it was red until the
+  `force_change/3` went in.
+
+* **Pruning a page's files was one `DELETE` a file.** A page that lost four
+  attachments cost four round trips after the read that had just named them.
+  The stale rows are read once — `id`, `confluence_id`, `filename`, `blob_key`,
+  `page_id`, which is what the log line and the blob delete need, not the row —
+  and removed in one `delete_all`. Pruning is now one statement whatever the page
+  lost.
+
 What is left is structural: two transactions per page (the page row and its
 details, which must be able to fail apart), and the details pass reading and
 rewriting a page's comments, restrictions and attachments one page at a time.
 Batching either is a change to what a crash leaves behind, not a query rewrite.
 
-The three rounds together: **1 386 → 1 256 statements** for the same 40 pages,
-34.6 → **31.4 per page**, with a label-clearing bug fixed on the way.
+The rounds together: **1 386 → 1 215 statements** for the same 40 pages, 34.6 →
+**30.4 per page**, with a label-clearing bug fixed on the way.
 
 ### The directory prices the page, not the mirror (2026-12-11)
 

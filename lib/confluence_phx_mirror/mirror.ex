@@ -1818,6 +1818,17 @@ defmodule ConfluencePhxMirror.Mirror do
     end
   end
 
+  @doc """
+  Inserts a page, or updates the one the mirror already holds for its Confluence
+  id.
+
+  Options:
+
+    * `:page` — the row this write is for, when the caller has just looked it up
+      (see `page_to_write/2`), or `nil` when the caller knows the mirror has none
+    * `:details_stale` — clear `details_synced_at` in the same statement, for a
+      page whose version moved: its comments and files are stale by definition
+  """
   def upsert_page(space, attrs, opts \\ []) do
     page = page_to_write(attrs, opts)
 
@@ -1828,8 +1839,21 @@ defmodule ConfluencePhxMirror.Mirror do
     # insert. A title with nothing ASCII in it has the empty segment, which is
     # what the URLs and `slug_match?/2` already read as "serve by id".
     |> Ecto.Changeset.put_change(:slug, slug_of(attrs))
+    |> clear_details_if_stale(opts)
     |> revive_page()
     |> Repo.insert_or_update()
+  end
+
+  # `force_change/3`, not `put_change/3`: a row handed over by the sync carries
+  # three fields, so its `details_synced_at` is nil in memory whether or not the
+  # stored row has one, and `put_change` would drop a change that looks like no
+  # change at all — leaving the old mark on a page whose version just moved.
+  defp clear_details_if_stale(changeset, opts) do
+    if Keyword.get(opts, :details_stale, false) do
+      Ecto.Changeset.force_change(changeset, :details_synced_at, nil)
+    else
+      changeset
+    end
   end
 
   # A caller that has just looked the row up hands it over (`page:`) — the sync
@@ -3581,20 +3605,6 @@ defmodule ConfluencePhxMirror.Mirror do
         set: [details_synced_at: DateTime.utc_now() |> DateTime.truncate(:second)]
       )
 
-    :ok
-  end
-
-  @doc """
-  Says a page's details are stale — its version moved, so its comments, files
-  and restrictions are whatever the sync is about to read.
-
-  Clearing the mark is what makes an interrupted detail pass recoverable: the
-  backlog (`pages_awaiting_details/1`) reads NULL, so a page whose work was
-  stopped is read again by the next run instead of keeping a new body beside
-  old comments forever.
-  """
-  def mark_details_stale(%Page{id: id}) do
-    Repo.update_all(from(p in Page, where: p.id == ^id), set: [details_synced_at: nil])
     :ok
   end
 
