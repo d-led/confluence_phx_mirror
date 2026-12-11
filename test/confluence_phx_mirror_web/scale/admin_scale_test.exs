@@ -47,33 +47,38 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
   @moduletag :scale
   @moduletag timeout: :infinity
 
-  # Every screen, and what each of its two renders may spend. A LiveView route
-  # is drawn twice — the request's static render, then the socket's connected
-  # mount a moment later — so the two are pinned apart: a change to either half
-  # has to show up as a change in that half. A screen with a pager or a window
-  # keeps its numbers whatever the mirror holds; one that reads "all of it"
-  # moves here first.
+  # Every screen, and what drawing it may spend. A LiveView route is drawn
+  # twice — the request paints it, then the socket mounts it — but the budget is
+  # the page's total, measured after a warm-up: the split between the two halves
+  # moves with what the run has already warmed (the dashboard measured 20 + 19
+  # cold and 18 + 21 warm), so a per-half number would be a number about the
+  # run. A screen with a pager or a window keeps its total whatever the mirror
+  # holds; one that reads "all of it" moves here first.
   @screens [
-    {"/admin", {20, 19}},
-    {"/admin/jobs", {9, 10}},
-    {"/admin/mail", {11, 12}},
-    {"/admin/webhooks", {9, 10}},
-    {"/admin/users", {17, 18}},
-    {"/admin/identities", {11, 12}},
-    {"/admin/groups", {6, 7}},
-    {"/admin/permissions", {6, 7}},
-    {"/admin/audit", {6, 7}},
-    {"/admin/trash", {13, 14}},
-    {"/admin/spaces", {7, 8}},
-    {"/admin/upstream", {19, 20}},
-    {"/admin/sync-log", {3, 4}},
-    {"/admin/plugins", {3, 4}},
-    {"/admin/settings", {3, 4}}
+    {"/admin", 39},
+    {"/admin/jobs", 19},
+    {"/admin/mail", 23},
+    {"/admin/webhooks", 19},
+    {"/admin/users", 35},
+    {"/admin/identities", 23},
+    {"/admin/groups", 13},
+    {"/admin/permissions", 13},
+    {"/admin/audit", 13},
+    {"/admin/trash", 27},
+    {"/admin/spaces", 15},
+    {"/admin/upstream", 39},
+    {"/admin/sync-log", 7},
+    {"/admin/plugins", 7},
+    {"/admin/settings", 7}
   ]
 
   # One space's permission screen asks the same questions as the list beside it,
   # plus that space's own rows.
-  @space_screen {9, 10}
+  @space_screen 19
+
+  # A statement count is exact; a stopwatch is not, so this ceiling only catches
+  # a plan that went from an index probe to a scan of a million rows.
+  @sanity_ms 3_000
 
   setup_all do
     # The same long-lived owner the reader suite uses: seeding is minutes of
@@ -101,26 +106,19 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
     screens = @screens ++ [{"/admin/permissions/#{space_key}", @space_screen}]
 
     measurements =
-      for {path, {request_budget, socket_budget}} <- screens do
-        %{request: request, socket: socket} = measure(admin, path)
-
-        %{
-          path: path,
-          request: request,
-          socket: socket,
-          request_budget: request_budget,
-          socket_budget: socket_budget
-        }
+      for {path, budget} <- screens do
+        %{count: count, ms: ms} = measure(admin, path)
+        %{path: path, count: count, ms: ms, budget: budget}
       end
 
     report(measurements)
 
     for %{path: path} = measurement <- measurements do
-      assert measurement.request <= measurement.request_budget,
-             "#{path} issued #{measurement.request} statements to render, budget #{measurement.request_budget}"
+      assert measurement.count <= measurement.budget,
+             "#{path} issued #{measurement.count} statements, budget #{measurement.budget}"
 
-      assert measurement.socket <= measurement.socket_budget,
-             "#{path} issued #{measurement.socket} statements on the socket, budget #{measurement.socket_budget}"
+      assert measurement.ms <= @sanity_ms,
+             "#{path} spent #{round(measurement.ms)} ms to be drawn"
     end
   end
 
@@ -131,22 +129,29 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
   # Two renders, counted: the request that paints the page, and the mount behind
   # it. The socket half is what `live/2` spends beyond the request, which is the
   # mount and nothing else — `live/2` fetches the page and then connects.
+  # One screen, warmed first and then counted: the first request of a run
+  # compiles the templates it meets, and the numbers reported are the ones after
+  # that, which is what a person ever waits for.
   defp measure(admin, path) do
     conn = build_conn() |> init_test_session(%{user_id: admin.id})
+    _ = get(conn, path)
 
-    {_result, request_queries} = QueryCounter.collect(fn -> get(conn, path) end)
+    {us, {result, queries}} =
+      :timer.tc(fn -> QueryCounter.collect(fn -> live(conn, path) end) end)
 
-    {result, live_queries} = QueryCounter.collect(fn -> live(conn, path) end)
     assert {:ok, _view, _html} = result
 
-    %{request: length(request_queries), socket: length(live_queries) - length(request_queries)}
+    %{count: length(queries), ms: us / 1000}
   end
 
   defp report(measurements) do
-    IO.puts("\n  an admin screen: the request's render, then the socket's mount")
+    IO.puts(
+      "\n  an admin screen, drawn over the synthetic mirror " <>
+        "(the milliseconds are the whole `live/2`: the request, then the socket)"
+    )
 
-    for %{path: path, request: request, socket: socket} <- measurements do
-      IO.puts("    #{String.pad_trailing(path, 34)} #{request} + #{socket} statements")
+    for %{path: path, count: count, ms: ms} <- measurements do
+      IO.puts("    #{String.pad_trailing(path, 34)} #{count} statements, #{round(ms)} ms")
     end
   end
 

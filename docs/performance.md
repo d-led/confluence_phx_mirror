@@ -160,12 +160,15 @@ CM_SCALE_SPACES=20 CM_SCALE_PAGES=100 MIX_TEST_PARTITION=scale mix test --only s
 ```
 
 `scale_test.exs` pins a reader's screens; `scale/admin_scale_test.exs` draws
-every admin LiveView over the same fixture and pins what each spends — the
-dashboard 20 statements to render the request and 19 more when the socket mounts
-it, the settings screen 3 + 4, and so on. A LiveView route is drawn twice, so
-the halves are pinned apart. Every one of those counts held still between a
-1 000-page fixture and a 10 000-page one, which is the property the budgets stand
-for — a count that moves with the content is a screen reading its whole table.
+every admin LiveView over the same fixture and pins what a page costs — the
+dashboard 39 statements, the settings screen 7, and so on — after a warm-up,
+because the first screen of a run pays for the templates it compiles. A LiveView
+route is drawn twice (the request, then the socket), but the budget is the
+page's total: the split between the two halves moved by two statements when the
+run had warmed something, so a per-half number would describe the run. Every
+count held still between a 1 000-page fixture and a 10 000-page one, which is
+the property the budgets stand for — a count that moves with the content is a
+screen reading its whole table.
 
 The suite is tagged `:scale` and excluded from `mix test`; `MIX_TEST_PARTITION=scale`
 gives it its own database (`confluence_phx_mirror_testscale`) so it cannot
