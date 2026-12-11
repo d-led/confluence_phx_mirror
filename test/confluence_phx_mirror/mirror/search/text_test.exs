@@ -113,6 +113,23 @@ defmodule ConfluencePhxMirror.Mirror.Search.TextTest do
     assert hd(titles("escalation")) == "Escalation policy"
   end
 
+  # The tier is "the words the reader typed are in the title", not "one of them
+  # is". A page whose title holds one word of a two-word query is a body match
+  # like any other — even one that says both words thirty times.
+  test "the title tier is the whole query, not one of its words" do
+    space = space_fixture(%{key: "TIER", name: "Tier"})
+    page_fixture(space, %{title: "Escalation runbook", confluence_id: 97_030})
+
+    partial = page_fixture(space, %{title: "Escalation policy", confluence_id: 97_031})
+
+    {:ok, _} =
+      ConfluencePhxMirror.Mirror.update_rendered(partial, %{
+        search_text: String.duplicate("runbook escalation ", 30)
+      })
+
+    assert hd(titles("escalation runbook")) == "Escalation runbook"
+  end
+
   test "a comment a deployment does not publish is not searchable either" do
     space = space_fixture(%{key: "HID", name: "Hidden comments"})
     page = page_fixture(space, %{title: "Release notes", confluence_id: 97_050})

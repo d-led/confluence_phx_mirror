@@ -909,4 +909,23 @@ trust for the small changes; throughput is for the sum of them.
 * **Search that finds everything.** Generated content shares a vocabulary, so a
   query for a common word matches most pages and looks slow; that is the ranking
   cost of a large result set, and a query for a page-specific phrase is the fair
-  comparison.
+  comparison. The cost is proportional to the text the ranking has to read, not
+  to the page of results: on the synthetic fixture (30 000 pages with long
+  bodies) a query matching every page is **202–229 ms**, and on the 130 000-page
+  mirror a term matching 98 % of it was **126 ms** — both almost entirely
+  `ts_rank_cd` over the matching vectors.
+* **The stored title vector that looked obvious and was 2× worse.** The title
+  tier of the ranking built `setweight(to_tsvector(…, title), 'A')` per matching
+  row, which is work per row, so storing it as a generated column looked like a
+  free win. Measured on the same fixture, interleaved, same results: the stored
+  column took **229 ms** where the expression from the title string took
+  **126 ms**. A stored `tsvector` is bigger than the title it came from (it
+  carries lexeme positions), so a ranking pass that reads every row now detoasts
+  and parses more bytes than it saved in CPU. It is not there; the migration was
+  written, measured, and rolled back.
+* **A plan chosen from statistics that predate the fixture.** The scale fixture is
+  seeded inside a sandbox transaction, so `pages` statistics describe the
+  database *before* it; the same search measured 130, 340, 229 and 259 ms across
+  four identical runs on the same 30 000-page fixture. The harness now runs
+  `ANALYZE` after seeding, which is what makes a number comparable to another
+  one — and even then, read a search number beside the statement it came from.

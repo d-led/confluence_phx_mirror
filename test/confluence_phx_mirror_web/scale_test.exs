@@ -76,6 +76,14 @@ defmodule ConfluencePhxMirrorWeb.ScaleTest do
     opts = options()
     %{spaces: spaces, pages: pages} = Synthetic.seed!(opts)
 
+    # The fixture is written inside the test's transaction, so the planner has
+    # never seen it: without this every plan below is chosen from statistics that
+    # describe the database *before* the fixture. ANALYZE changes only
+    # statistics, and with them a search measured 229 and 259 ms on the same
+    # fixture in two runs instead of 130 and 340 — a number here is worth reading
+    # only beside the statement it came from.
+    ConfluencePhxMirror.Repo.query!("ANALYZE")
+
     report("scale fixture", [
       {"spaces", spaces},
       {"pages", pages},
