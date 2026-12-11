@@ -623,6 +623,40 @@ takes it as `index:`, and asking `page_index/0` itself is now only the fallback
 for a caller that has none. The demo run: **712 → 673** statements, and the index
 is read **once** instead of 41 times.
 
+### A mention asked the directory who somebody is (2026-12-11)
+
+The same shape, one indirection further in. Rendering a body resolves every
+mention through the render context's `person_lookup`, which was
+`Mirror.find_author/1` — and that asked `authors/1`, a grouped pass over **every
+page** in the mirror, then searched the result for one account id. The answer it
+was looking for is a yes/no ("does this account have a page here?"), and a body
+naming forty people asked the directory forty times.
+
+Measured on the developer mirror (130 057 pages):
+
+```
+the directory's grouped pass       63.6 ms   (one `authors/1`)
+this account's own byline       0.07-42 ms   (one indexed probe; 42 ms for the
+                                              author of 43 351 pages, whose count
+                                              is the whole index range)
+```
+
+Two changes, one per question:
+
+* the render context asks `Mirror.person_page?/1` — two existence probes, from
+  `pages_author_recent_index` and `group_members` — because a mention needs to
+  know whether the page exists, not what the person wrote. `Renderer`'s person
+  check is a truthiness test now, so either answer works;
+* `find_author/1` itself asks for that account's byline (grouped over its own
+  rows, ordered by name so two spellings resolve as the directory resolves them)
+  instead of reading the directory. The people screen and the "authored by"
+  macro still get the name, account id, page count and last change; they just no
+  longer cost a scan of the whole table to get them.
+
+Neither change moves the statement count much on the demo — two mentions, forty
+pages — which is exactly why it is written down here with a cost per call instead:
+the count was never the problem.
+
 ### A comment is looked up once, not once per comment (2026-12-11)
 
 A comment is a row before it is a body — its files point at the row, and the

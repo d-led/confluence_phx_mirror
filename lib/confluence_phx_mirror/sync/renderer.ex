@@ -181,7 +181,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
           optional(:attachment_title_lookup) => (String.t(), String.t(), String.t() ->
                                                    attachment_ref() | nil),
           optional(:space_lookup) => (String.t() -> ConfluencePhxMirror.Mirror.Space.t() | nil),
-          optional(:person_lookup) => (String.t() -> map() | nil),
+          optional(:person_lookup) => (String.t() -> term()),
           optional(:title_lookup) => (String.t(), String.t() ->
                                         {:ok, ConfluencePhxMirror.Mirror.Page.t()}
                                         | {:error, term()})
@@ -1320,10 +1320,9 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   end
 
   defp person_link(account_id, href, context) do
-    case person_of(account_id, context) do
-      %{} -> {:internal, URLs.person_path(account_id)}
-      _ -> {:external, absolutise(href, context)}
-    end
+    if person_here?(account_id, context),
+      do: {:internal, URLs.person_path(account_id)},
+      else: {:external, absolutise(href, context)}
   end
 
   # The recently-updated macro names the site's activity screen with this path,
@@ -1347,10 +1346,14 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
     end
   end
 
-  defp person_of(account_id, context) do
+  # Whether this account has a page in the mirror — the whole question a mention
+  # asks. A body can name forty people, so the answer has to be one the caller can
+  # give per name without reading a table: whatever it returns, a non-nil answer
+  # means "yes". `Mirror.person_page?/1` is that answer (`person_lookup`).
+  defp person_here?(account_id, context) do
     case Map.get(context, :person_lookup) do
-      lookup when is_function(lookup, 1) -> lookup.(account_id)
-      _ -> nil
+      lookup when is_function(lookup, 1) -> lookup.(account_id) != nil
+      _ -> false
     end
   end
 

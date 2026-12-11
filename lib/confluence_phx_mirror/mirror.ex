@@ -3830,14 +3830,59 @@ defmodule ConfluencePhxMirror.Mirror do
   A group's member list is how the mirror learns about the people who never
   authored anything — the readers waiting to sign in — so their entry in the
   directory opens a page that says so rather than a 404.
-  """
-  def find_author(account_id) do
-    found = Enum.find(authors(), &(&1.account_id == account_id))
 
-    found ||
-      Enum.find(authors(), &(is_nil(&1.account_id) and &1.name == account_id)) ||
-      group_member_identity(account_id)
+  The question is asked of that account's own rows, not of `authors/1`: the
+  directory's grouped pass over every page answers it for every author at once,
+  and a body reading a handful of "authored by" macros paid for the whole
+  directory once per macro (docs/performance.md).
+  """
+  @spec find_author(term()) :: map() | nil
+  def find_author(account_id) do
+    byline_identity(account_id) || named_identity(account_id) || group_member_identity(account_id)
   end
+
+  # One author's byline as the directory would group it: the same two keys, the
+  # same count, read from the index on `author_account_id` instead of a scan of
+  # the pages table. Ordered by name so a person with two spellings of their
+  # name resolves to the one the directory lists first.
+  defp byline_identity(account_id) when is_binary(account_id) do
+    from(p in Page,
+      where:
+        p.author_account_id == ^account_id and is_nil(p.deleted_at) and
+          not is_nil(p.author_name),
+      group_by: [p.author_name, p.author_account_id],
+      order_by: [asc: p.author_name],
+      limit: 1,
+      select: %{
+        name: p.author_name,
+        account_id: p.author_account_id,
+        pages: count(p.id),
+        updated_at: max(p.external_updated_at)
+      }
+    )
+    |> Repo.one()
+  end
+
+  defp byline_identity(_no_account_id), do: nil
+
+  # What an older site writes when it has no account ids at all, and a caller may
+  # then arrive with the name where an id would be.
+  defp named_identity(name) when is_binary(name) do
+    from(p in Page,
+      where: is_nil(p.author_account_id) and p.author_name == ^name and is_nil(p.deleted_at),
+      group_by: [p.author_name, p.author_account_id],
+      limit: 1,
+      select: %{
+        name: p.author_name,
+        account_id: p.author_account_id,
+        pages: count(p.id),
+        updated_at: max(p.external_updated_at)
+      }
+    )
+    |> Repo.one()
+  end
+
+  defp named_identity(_no_name), do: nil
 
   defp group_member_identity(account_id) do
     from(m in GroupMember,
@@ -3889,11 +3934,13 @@ defmodule ConfluencePhxMirror.Mirror do
   @doc """
   Whether `/people/:account_id` answers for this account.
 
-  That page needs a byline on mirrored content or a group the sync read, which
-  is exactly what `find_author/1` looks for — asked here as two existence checks
-  instead, because a still can name forty people in one render and `authors/1`
-  is a grouped pass over every page. Both ways in are listed, so the two
-  functions cannot drift apart silently.
+  That page needs a byline on mirrored content or a group the sync read — the
+  same two ways in `find_author/1` takes. Asked as existence checks because this
+  is what a body's mentions are resolved with: a still can name forty people in
+  one render, and `authors/1` is a grouped pass over every page. On the
+  development mirror one mention answered from the directory cost 63 ms and one
+  answered here costs 0.07 ms. Both ways in are listed, so the two functions
+  cannot drift apart silently.
   """
   def person_page?(account_id) when is_binary(account_id) and account_id != "" do
     Repo.exists?(

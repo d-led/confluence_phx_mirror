@@ -2743,7 +2743,7 @@ defmodule ConfluencePhxMirror.Sync do
       attachment_title_lookup: &Mirror.attachment_ref_on_page/3,
       title_lookup: &Mirror.find_page_by_title/2,
       space_lookup: &Mirror.get_space_by_key/1,
-      person_lookup: &Mirror.find_author/1,
+      person_lookup: &Mirror.person_page?/1,
       storage: dto.body.storage
     }
 
