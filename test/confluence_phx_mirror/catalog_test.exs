@@ -67,6 +67,24 @@ defmodule ConfluencePhxMirror.CatalogTest do
       assert [%{pages: 2, blog_posts: 1}] = Catalog.spaces(reader()).items
     end
 
+    # The counts are priced for the spaces on the page — a card's numbers, not
+    # the mirror's — so the shapes this has to keep are the ones a card shows: a
+    # space's live pages and posts, nothing a space no longer lists, and a card
+    # for a space with nothing in it rather than no card.
+    test "counts what each space holds, and keeps the empty ones" do
+      full = space_fixture(%{key: "FULL", name: "Full"})
+      page_fixture(full, %{confluence_id: 90_001})
+      page_fixture(full, %{confluence_id: 90_002, type: "blogpost"})
+      gone = page_fixture(full, %{confluence_id: 90_003, title: "Gone"})
+      {:ok, _} = Mirror.mark_deleted(gone.confluence_id)
+      space_fixture(%{key: "EMPTY", name: "Empty"})
+
+      cards = Map.new(Catalog.spaces(admin()).items, &{&1.space.name, &1})
+
+      assert %{pages: 1, blog_posts: 1} = cards["Full"]
+      assert %{pages: 0, blog_posts: 0, updated_at: nil} = cards["Empty"]
+    end
+
     test "shows a reader only the spaces they may open" do
       open_space()
       private_space()

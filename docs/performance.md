@@ -470,6 +470,33 @@ counts attachments and labels over the whole space (3.6 ms and 3.2 ms on 200
 pages, and it grows), and the space catalog's own page read is now 1.9 ms of a
 25-90 ms screen — the rest of that screen is the shell and the tree.
 
+### The directory prices the page, not the mirror (2026-12-11)
+
+Every card in the space directory says what its space holds, and that was
+answered by one `GROUP BY` over `pages`: the whole catalogue read to draw a
+screenful of cards. On the 130 000-page mirror, warm, in the database:
+
+```
+group-by over every page        48-68 ms   (780 ms on the first, cold run)
+counted per listed space        ~5 ms      (264 ms cold)
+```
+
+The second shape is `Catalog.spaces/2` now: the page of spaces is chosen first —
+restricted, filtered, ordered, cut to a page — and one statement counts the
+spaces that page holds (`WHERE space_id IN (…) GROUP BY space_id`, an index scan
+per space on `pages_live_by_space_index`). It is **one statement more** and two
+orders of magnitude cheaper, and its cost follows the page rather than the site.
+
+The trade is the one this document keeps making: statements are the lever on a
+remote database, but a statement whose *plan* reads every row is not a small
+statement. A count that grows with the content is still the smell it was; what
+changed is that the count is now asked of the rows on screen.
+
+A space with nothing live in it is still a card with zeros — the counts are
+joined onto the spaces, not the other way round — and a trashed page is still
+not counted. `catalog_test.exs` holds both, and the scale harness now draws the
+directory too (7 statements, 6 ms on a 300-space fixture).
+
 ### Where the wall is
 
 Latency at a fixed concurrency says nothing about capacity. The `throughput`

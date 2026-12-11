@@ -48,6 +48,7 @@ defmodule ConfluencePhxMirrorWeb.ScaleTest do
   @page_view_budget 16
   @space_overview_budget 13
   @catalog_budget 13
+  @directory_budget 10
   @home_budget 15
   @search_budget 18
 
@@ -130,6 +131,19 @@ defmodule ConfluencePhxMirrorWeb.ScaleTest do
     report("a space overview", measurement)
 
     assert measurement.queries.count <= @space_overview_budget
+    assert measurement.max_ms <= @sanity_ms
+  end
+
+  # The directory's cards show what each space holds. That used to be a group-by
+  # over every page in the mirror — 48-68 ms warm on the 130 000-page one — and it
+  # is now counted per listed space, which is one statement more and grows with
+  # the page instead of the site (docs/performance.md).
+  test "the space directory prices the spaces it lists, not the mirror", %{reader: reader} do
+    measurement = measure(reader, "/spaces")
+    report("the space directory", measurement)
+
+    assert measurement.queries.count <= @directory_budget
+    assert measurement.bytes <= @catalog_bytes
     assert measurement.max_ms <= @sanity_ms
   end
 

@@ -79,10 +79,10 @@ defmodule ConfluencePhxMirror.Catalog do
     from(s in Space, as: :space)
     |> SpaceScope.in_scope()
     |> Authorization.restrict_spaces(scope)
-    |> with_content_counts()
     |> matching(opts[:q], &space_contains/2)
     |> order_by([s], asc: s.name)
     |> page(opts)
+    |> with_content_counts()
   end
 
   defp space_contains(query, pattern) do
@@ -93,19 +93,50 @@ defmodule ConfluencePhxMirror.Catalog do
     )
   end
 
-  defp with_content_counts(query) do
-    from(s in query,
-      left_join: p in assoc(s, :pages),
-      where: is_nil(p.deleted_at) or is_nil(p.id),
-      group_by: s.id,
-      select: %{
-        space: s,
-        pages: filter(count(p.id), p.type == "page"),
-        blog_posts: filter(count(p.id), p.type == "blogpost"),
-        updated_at: max(p.external_updated_at)
-      }
-    )
+  # What a card shows, counted for the spaces on the page rather than for the
+  # mirror. A group-by over every page answers the same numbers — it is how this
+  # read before — and it prices the whole catalogue to draw twenty-one cards:
+  # 48–68 ms warm on the 130 000-page mirror, and it grows with the site. Asking
+  # per listed space grows with the page instead (~5 ms), because it is an index
+  # scan per space (`pages_live_by_space_index`).
+  #
+  # A space with nothing live in it is a card with zeros, not a missing card, so
+  # the counts are joined onto the spaces rather than the other way round.
+  defp with_content_counts(%{items: []} = page), do: page
+
+  defp with_content_counts(%{items: spaces} = page) do
+    ids = Enum.map(spaces, & &1.id)
+
+    counts =
+      from(p in Page,
+        where: p.space_id in ^ids and is_nil(p.deleted_at),
+        group_by: p.space_id,
+        select: %{
+          space_id: p.space_id,
+          pages: filter(count(p.id), p.type == "page"),
+          blog_posts: filter(count(p.id), p.type == "blogpost"),
+          updated_at: max(p.external_updated_at)
+        }
+      )
+      |> Repo.all()
+      |> Map.new(&{&1.space_id, &1})
+
+    items =
+      Enum.map(spaces, fn space ->
+        count = Map.get(counts, space.id, empty_count())
+
+        %{
+          space: space,
+          pages: count.pages,
+          blog_posts: count.blog_posts,
+          updated_at: count.updated_at
+        }
+      end)
+
+    %{page | items: items}
   end
+
+  defp empty_count, do: %{pages: 0, blog_posts: 0, updated_at: nil}
 
   @doc """
   A page of the people directory: the authors of mirrored content, with how much
