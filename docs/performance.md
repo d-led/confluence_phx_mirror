@@ -333,7 +333,11 @@ and the first home page after a sync on a cold cache, which a sync now warms.
 
 Those two are now measured warm rather than asserted: at 40 000 pages
 (200 × 200) a page view answers in **2.6 ms**, the home page in 5.3 ms, a space
-catalog in 9.2 ms — and search of a word every page carries in **175 ms**.
+catalog in 9.2 ms — and search of a word every page carries in **175 ms**. They
+were re-measured after the index work of the same day and came back on the same
+statements (4, 4, 8) and the same times, which is what "an index changes the plan,
+not the read" should look like; search moved between 175 and 236 ms across runs,
+which is the machine, not the query (see below).
 
 Search's cost follows the *matches*, not the mirror: those 40 000 matches are
 about 4 µs each, while the local 130 000-page mirror answers a seven-match word
