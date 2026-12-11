@@ -106,6 +106,8 @@ together or not at all, so a save that reports an error changed nothing.
 | `POOL_TIMEOUT_MS` | `15000` | how long a request waits for a connection |
 | `ECTO_IPV6` | – | `true` makes the repo use `:inet6` |
 | `DNS_CLUSTER_QUERY` | – | DNS-based clustering |
+| `LOG_LEVEL` | `info` in a release | the console logger's level: `warning` quiets it, and silences request lines with everything else below it |
+| `CM_LOG_REQUESTS` | off in `prod` and `sqlite`, on in dev/test/desktop | a line per request (`GET /spaces 200 in 12.4ms`), `/health` always left out. `1` turns it on in a release, `0` off on a dev server; see [request lines](operations.md#request-lines) |
 
 ## Source and sync
 
@@ -334,7 +336,6 @@ test message reports when something is wrong. Submission port `587`; `465`
 | `MIRROR_BLOB_ROOT` | `var/mirror` | blob store root for attachment bytes |
 | `MIRROR_DB` | `var/catalogue.db` | the catalogue **file** — read only by the SQLite edition (`MIX_ENV=sqlite`, see [deployment.md](deployment.md#no-database-server-one-container-one-volume)); the Postgres releases read `DATABASE_URL` instead |
 | `CM_TRASH_RETENTION_DAYS` | `30` | days a deleted space or page waits in the trash before the nightly purge removes its rows *and its attachment files*. `0` switches the purge off, leaving the trash to whoever empties it on `/admin/trash`. Editable at runtime as `trash.retention_days` |
-
 A page the site stopped listing keeps its comments and its files until it is
 purged, so without a holding period a mirror of a living site grows by
 everything ever deleted. The nightly job removes what is older than the period

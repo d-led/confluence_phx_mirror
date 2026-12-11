@@ -566,6 +566,28 @@ stopped listing it, `"manual"` when somebody decided.
   mirror's (`confluence_mirror` in its metric list). Off by default; see below.
 * Logs go to stdout through Elixir's console logger.
 
+### Request lines
+
+A release writes **no line per request** unless its deployment asks for one.
+Phoenix's own logger is off (`config :phoenix, :logger`) and the mirror writes
+the line itself — `GET /spaces 200 in 12.4ms`, one line instead of two, with
+`/health` and `/health/ready` left out, because a probe every fifteen seconds
+would otherwise be most of the stream and their absence is what "healthy" looks
+like. The switch is `CM_LOG_REQUESTS`:
+
+| | default | |
+| --- | --- | --- |
+| server and one-container editions | off | a line per request is a message, a format and a write to whatever collects the container's stdout — invisible at a page a second, a measurable share of a load test's wall time (`docs/performance.md`) |
+| development, the suite, the desktop tool | on | somebody is reading that output |
+| `CM_LOG_REQUESTS=1` | | written, on a release too — take it for a day of debugging, or while reproducing what a reader reports |
+| `CM_LOG_REQUESTS=0` | | not written, on a dev server either |
+
+What is *not* behind the switch: boot lines (build, pool size, publishing, the
+plugin folder), sync runs and their failures, warnings, and anything an
+administrator's actions record — those are the log, and a deployment that loses
+them loses its account of what it did. `LOG_LEVEL=warning` still silences
+everything below it, request lines included.
+
 ### The runtime dashboard, if you want it in production
 
 LiveDashboard shows what a BEAM node is doing — processes, ETS contents, ports,

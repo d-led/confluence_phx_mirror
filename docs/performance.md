@@ -540,8 +540,10 @@ Three dev-only things account for it: `debug_heex_annotations` puts a comment
 per rendered component into the markup (`config/dev.exs` — twice the bytes, and
 the rendering behind them), the code reloader `stat`s every static path on the
 way to the router, and every request writes a log line. The first is
-compile-time and cannot be switched off at boot; the third is `LOG_LEVEL`
-(`LOG_LEVEL=warning` for a run).
+compile-time and cannot be switched off at boot; the third is `CM_LOG_REQUESTS`
+(a release writes no request lines unless it is set — see
+[request lines](operations.md#request-lines)), and `LOG_LEVEL=warning` silences
+them on a dev server too.
 
 There is a fourth that does not look like a plug in the stack trace, and on a
 screen with nothing to render it is the largest of them. `endpoint.ex` adds

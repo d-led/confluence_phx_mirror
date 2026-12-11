@@ -13,6 +13,12 @@ defmodule ConfluencePhxMirrorWeb.Telemetry.RequestLog do
   one line instead of two:
 
       GET /spaces 200 in 12.4ms
+
+  A release writes none of these unless its deployment asks
+  (`CM_LOG_REQUESTS`): a line is a message to the logger, a format and a write to
+  whatever collects the container's stdout, once per request — invisible at a page
+  a second and a measurable share of a load test's wall time
+  (`docs/performance.md`). Development, the suite and the desktop tool keep them.
   """
 
   require Logger
@@ -33,17 +39,16 @@ defmodule ConfluencePhxMirrorWeb.Telemetry.RequestLog do
 
   @doc false
   def handle_event(_event, measurements, %{conn: conn}, _config) do
-    path = conn.request_path
-
-    if path in @quiet do
-      :ok
-    else
+    if log?(conn.request_path) do
       Logger.info(
-        "#{conn.method} #{path} #{conn.status || 500} in #{duration(measurements)}",
+        "#{conn.method} #{conn.request_path} #{conn.status || 500} in #{duration(measurements)}",
         request_id: Logger.metadata()[:request_id]
       )
     end
   end
+
+  defp log?(path) when path in @quiet, do: false
+  defp log?(_path), do: Application.get_env(:confluence_phx_mirror, :log_requests, true)
 
   defp duration(%{duration: native}) do
     case System.convert_time_unit(native, :native, :microsecond) do

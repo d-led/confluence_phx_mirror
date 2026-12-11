@@ -57,6 +57,23 @@ if log_level in ~w(debug info notice warning error critical alert emergency) do
   config :logger, level: String.to_existing_atom(log_level)
 end
 
+# --- Request logging ---------------------------------------------------------
+#
+# A request line is a message to the logger, a format and a write, once per
+# request: invisible at a page a second, a measurable share of a load test's wall
+# time. So a release writes none of them unless its deployment asks —
+# `CM_LOG_REQUESTS=1` — and development, the suite and the desktop tool keep
+# them, because there somebody is reading the output. The line itself is
+# `ConfluencePhxMirrorWeb.Telemetry.RequestLog`, which already drops the health
+# probes; `LOG_LEVEL=warning` above still silences what it writes.
+request_logging =
+  case System.get_env("CM_LOG_REQUESTS") do
+    nil -> config_env() not in [:prod, :sqlite]
+    value -> value in ~w(1 true yes on)
+  end
+
+config :confluence_phx_mirror, :log_requests, request_logging
+
 # --- Mirror source -----------------------------------------------------------
 #
 # `CM_SOURCE` picks the upstream explicitly: `demo` mirrors the bundled sample
