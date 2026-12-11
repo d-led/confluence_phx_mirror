@@ -127,11 +127,13 @@ defmodule ConfluencePhxMirror.MixProject do
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
       {:postgrex, ">= 0.0.0"},
-      # The desktop export tool's store — and the engine the suite is run against
-      # a second time in CI (`CM_TEST_ADAPTER=sqlite`). `:desktop` and `:test`,
-      # never a release the server builds: the driver's C NIF has no business in
-      # a server image that talks to Postgres. See docs/desktop-tool.md.
-      {:ecto_sqlite3, "~> 0.17", only: [:desktop, :test]},
+      # The SQLite store: the desktop export tool's, the one-container edition's
+      # (`MIX_ENV=sqlite`, see docs/deployment.md), and the engine the suite is
+      # run against a second time in CI (`CM_TEST_ADAPTER=sqlite`). The three
+      # releases are chosen by environment because the adapter is compiled into
+      # `ConfluencePhxMirror.Repo`; the driver's C NIF ships only in the builds
+      # that use it.
+      {:ecto_sqlite3, "~> 0.17", only: [:desktop, :test, :sqlite]},
       # Compiles `native/confluence_keyring` and loads it as a NIF. `:desktop`
       # only, or every server build would need a Rust toolchain for a credential
       # store it does not have.
@@ -158,7 +160,7 @@ defmodule ConfluencePhxMirror.MixProject do
       # per adapter, and the SQLite one only when its extras module is loaded
       # (`Phoenix.LiveDashboard.EctoStatsPage:extra_available?/2`). Same
       # environments as `ecto_sqlite3`, whose driver it queries.
-      {:ecto_sqlite3_extras, "~> 1.2", only: [:desktop, :test]},
+      {:ecto_sqlite3_extras, "~> 1.2", only: [:desktop, :test, :sqlite]},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
       {:tailwind, "~> 0.5", runtime: Mix.env() == :dev},
       {:heroicons,
@@ -184,7 +186,7 @@ defmodule ConfluencePhxMirror.MixProject do
       # (5.0.0) is the same. Nothing in the tool hashes or checks a token: it has
       # one local reader, no sign-in, and no API clients. `Accounts.TokenHash`
       # decides what a build without a hasher can do, in one place.
-      {:argon2_elixir, "~> 5.0", only: [:dev, :test, :prod]},
+      {:argon2_elixir, "~> 5.0", only: [:dev, :test, :prod, :sqlite]},
       {:req, "~> 0.5"},
       {:floki, "~> 0.38"},
       # Operator-supplied scripts: a page's HTML and Markdown may be rewritten,

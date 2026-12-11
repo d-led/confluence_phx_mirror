@@ -118,4 +118,63 @@ defmodule ConfluencePhxMirror.ReleaseTest do
       assert File.read!("fly.toml") =~ ~s(ECTO_IPV6 = "true")
     end
   end
+
+  # One container and one volume, no database server: the same release with its
+  # catalogue in a file. The store is fixed when the code compiles
+  # (`ConfluencePhxMirror.Repo`), so the edition is a build argument and the
+  # build has to carry it through to the release it copies.
+  describe "the one-container edition" do
+    test "the image builds the edition it was asked for" do
+      dockerfile = File.read!("Dockerfile")
+
+      assert dockerfile =~ "ARG MIX_ENV=prod"
+      assert dockerfile =~ "/app/_build/${MIX_ENV}/rel/confluence_phx_mirror"
+      assert dockerfile =~ "MIRROR_DB=/app/var/catalogue.db"
+    end
+
+    test "the release script builds the server unless it is told which store it is for" do
+      script = File.read!("scripts/mix_release.sh")
+
+      assert script =~ ~s(export MIX_ENV="${MIX_ENV:-prod}")
+      assert script =~ ~s(mix deps.get --only "$MIX_ENV")
+    end
+
+    test "the container edition is the server's release on SQLite" do
+      config = Config.Reader.read!("config/sqlite.exs", env: :sqlite)
+      endpoint = config[:confluence_phx_mirror][ConfluencePhxMirrorWeb.Endpoint]
+
+      assert config[:confluence_phx_mirror][:repo_adapter] == Ecto.Adapters.SQLite3
+      # The digested assets manifest and the dashboard are the server's, and the
+      # one place they are named is `prod.exs`, which this imports.
+      assert endpoint[:cache_static_manifest] == "priv/static/cache_manifest.json"
+      assert config[:confluence_phx_mirror][:admin_dashboard]
+      # What it does not inherit: a redirect to a scheme the container is not
+      # serving.
+      refute endpoint[:force_ssl]
+    end
+
+    # The catalogue and the attachments are the volume, and the file is the one
+    # the operator named. Booted here rather than in a container so a mistake
+    # costs a test and not an image build.
+    test "the catalogue is the file MIRROR_DB names, in a directory it creates" do
+      catalogue = Path.join([System.tmp_dir!(), "mirror-sqlite-test", "catalogue.db"])
+      File.rm_rf!(Path.dirname(catalogue))
+
+      System.put_env("MIRROR_DB", catalogue)
+      System.put_env("SECRET_KEY_BASE", "a-test-secret")
+
+      on_exit(fn ->
+        System.delete_env("MIRROR_DB")
+        System.delete_env("SECRET_KEY_BASE")
+        File.rm_rf!(Path.dirname(catalogue))
+      end)
+
+      config = Config.Reader.read!("config/runtime.exs", env: :sqlite)
+      repo = config[:confluence_phx_mirror][ConfluencePhxMirror.Repo]
+
+      assert repo[:database] == catalogue
+      assert repo[:journal_mode] == :wal
+      assert File.dir?(Path.dirname(catalogue))
+    end
+  end
 end

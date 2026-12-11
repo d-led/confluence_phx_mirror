@@ -224,6 +224,19 @@ configured_int = fn key, env_name, default ->
   end
 end
 
+# A page written is one write transaction, so how many run at once is the store's
+# answer before it is a preference: Postgres takes four at once, and SQLite has a
+# single writer — four transactions take turns holding the file, and a snapshot
+# sync of 40 pages at four logged `Database busy` on 16 of them. A source that
+# sets no value of its own (the demo, the generated spaces) reads the same rule
+# from `Settings.Catalogue`, and an administrator can raise it on the settings
+# page either way.
+pages_written_at_once =
+  if Application.get_env(:confluence_phx_mirror, :repo_adapter, Ecto.Adapters.Postgres) ==
+       Ecto.Adapters.SQLite3,
+     do: 1,
+     else: 4
+
 config :confluence_phx_mirror,
        ConfluencePhxMirror.Confluence.HttpSource,
        Keyword.merge(http_defaults,
@@ -232,7 +245,8 @@ config :confluence_phx_mirror,
          # how hard a re-read leans on Postgres: a shared-CPU database is
          # happier at 2 than at 4 (see "A re-read, sized" in
          # docs/operations.md).
-         sync_concurrency: configured_int.(:sync_concurrency, "CM_SYNC_CONCURRENCY", 4),
+         sync_concurrency:
+           configured_int.(:sync_concurrency, "CM_SYNC_CONCURRENCY", pages_written_at_once),
          base_url: System.get_env("CM_CONFLUENCE_SITE"),
          email: System.get_env("CM_ATL_EMAIL"),
          api_token: System.get_env("CM_ATL_TOKEN"),
@@ -252,10 +266,7 @@ config :confluence_phx_mirror,
          # A verify pass asks every space what it holds, so it is not on by
          # default: `0` keeps it on the admin screen's button.
          reconcile_interval_seconds:
-           configured_int.(:reconcile_interval_seconds, "CM_RECONCILE_INTERVAL_SECONDS", 0),
-         # Pages that changed are detailed (attachments, comments) this many at a
-         # time; the request rate limit still paces the actual calls.
-         sync_concurrency: String.to_integer(System.get_env("CM_SYNC_CONCURRENCY", "4"))
+           configured_int.(:reconcile_interval_seconds, "CM_RECONCILE_INTERVAL_SECONDS", 0)
        )
 
 if blob_root = System.get_env("MIRROR_BLOB_ROOT") do
@@ -785,4 +796,50 @@ if config_env() == :prod do
   #     config :swoosh, :api_client, Swoosh.ApiClient.Req
   #
   # See https://swoosh.hexdocs.pm/Swoosh.html#module-installation for details.
+end
+
+# The one-container edition (`MIX_ENV=sqlite`): the server's own release with its
+# catalogue and attachments on the volume it mounts. Everything that is not the
+# store — the secret, the host, the source, the publishing switches above — is the
+# server's, and stays where it is; what is left here is the file and the shape of
+# the pool around it.
+if config_env() == :sqlite do
+  # `MIRROR_DB` is the catalogue file, `MIRROR_BLOB_ROOT` the attachments
+  # directory; both are on the mounted volume, both keep their bytes across a
+  # deploy. The default is the release's own `var/`, which is where a bare release
+  # on a server writes and what the image overrides.
+  database = System.get_env("MIRROR_DB") || "var/catalogue.db"
+  database_dir = Path.dirname(database)
+  File.mkdir_p!(database_dir)
+
+  # The one writer needs little; the readers are what a pool is for here. WAL is
+  # what lets them read while the sync writes: 36,000 statements a second on four
+  # connections against 12,300 on one, and 38,000 on eight — four is where the
+  # curve flattens (docs/performance.md).
+  config :confluence_phx_mirror, ConfluencePhxMirror.Repo,
+    database: database,
+    journal_mode: :wal,
+    pool_size: String.to_integer(System.get_env("POOL_SIZE") || "4"),
+    timeout: String.to_integer(System.get_env("POOL_TIMEOUT_MS") || "15000")
+
+  secret_key_base =
+    System.get_env("SECRET_KEY_BASE") ||
+      raise """
+      environment variable SECRET_KEY_BASE is missing.
+      You can generate one by calling: mix phx.gen.secret
+      """
+
+  # Not a TLS host: the address readers ask for is this container's own, and the
+  # scheme is the one it actually serves. `PHX_HOST` takes a bare host — a
+  # host:port here is a URL Phoenix rejects at boot with a warning in its log.
+  host = System.get_env("PHX_HOST") || "localhost"
+
+  config :confluence_phx_mirror, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+
+  config :confluence_phx_mirror, ConfluencePhxMirrorWeb.Endpoint,
+    url: [host: host, port: String.to_integer(System.get_env("PORT") || "4000"), scheme: "http"],
+    # Bind every interface: a container's published port arrives on its own
+    # address, not on its loopback.
+    http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}],
+    secret_key_base: secret_key_base
 end

@@ -5,17 +5,21 @@ IFS=$'\n\t'
 # The one release build. The image, CI and a laptop all run this script, so what
 # ships cannot drift from what was tested:
 #
-#   ./scripts/mix_release.sh
+#   ./scripts/mix_release.sh                    # the server: Postgres, MIX_ENV=prod
+#   MIX_ENV=desktop ./scripts/mix_release.sh    # the tool's store: SQLite
 #
-# `MIX_ENV` is exported here rather than left to the caller, because the two
-# other ways this file could be run — the Dockerfile and a release job — should
-# not have to remember it. The desktop bundle is a *different* release (its own
-# config and release definition) and is built by `scripts/package.sh`, not here.
+# `MIX_ENV` defaults to prod here rather than being left to the caller, because
+# the Dockerfile and a release job should not have to remember it. The adapter is
+# chosen when an environment *compiles* (`ConfluencePhxMirror.Repo`), so the two
+# editions are two builds of the same code, not one build with a runtime switch.
+# The desktop *bundle* — the window and its sidecar — is `scripts/package.sh`.
 
-export MIX_ENV=prod
+export MIX_ENV="${MIX_ENV:-prod}"
 
-echo "--== Production deps ==--"
-mix deps.get --only prod
+echo "MIX_ENV=$MIX_ENV"
+
+echo "--== Dependencies ($MIX_ENV) ==--"
+mix deps.get --only "$MIX_ENV"
 
 # The esbuild and tailwind binaries, fetched by version into `_build`: not taken
 # from PATH, so the CSS a reviewer saw is the CSS that shipped.

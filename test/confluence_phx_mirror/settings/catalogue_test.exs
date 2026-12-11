@@ -36,4 +36,20 @@ defmodule ConfluencePhxMirror.Settings.CatalogueTest do
     assert Catalogue.fetch!("webhook.enabled").type == :boolean
     assert Catalogue.fetch!("search.page_size").type == :pos_integer
   end
+
+  # How many pages a sync writes at once is the store's answer before it is a
+  # preference. A page written is one write transaction: Postgres takes four at
+  # once, and SQLite has a single writer — four transactions took turns holding
+  # the file, and a 40-page snapshot sync at four logged `Database busy` on 16 of
+  # them and left those pages without a body. An administrator can still raise it
+  # on the settings page; this is the default the two stores ship with.
+  test "the pages a sync writes at once follow the store" do
+    %{default: {:source, :sync_concurrency, at_once}} = Catalogue.fetch!("sync.concurrency")
+
+    assert at_once == if(sqlite?(), do: 1, else: 4)
+  end
+
+  defp sqlite? do
+    Application.get_env(:confluence_phx_mirror, :repo_adapter) == Ecto.Adapters.SQLite3
+  end
 end

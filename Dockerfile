@@ -46,10 +46,26 @@ WORKDIR /assets
 COPY assets/package.json assets/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
+# Which edition to build. The adapter is fixed when the code compiles
+# (`ConfluencePhxMirror.Repo`), so the store is a build and not a switch at boot:
+#
+#   docker build -t confluence-mirror .                          # server, Postgres
+#   docker build --build-arg MIX_ENV=sqlite -t mirror-standalone . # server, SQLite
+#
+# The tool's `MIX_ENV=desktop` edition is *not* a container target: `lib_desktop`
+# is not copied into the image, and it could not work if it were — its
+# `Desktop.Credentials.Keyring` is a Rust NIF over the operating system's
+# credential store, and its workspace lives in a person's data directory.
+ARG MIX_ENV=prod
+
 # --- the release -------------------------------------------------------------
 FROM ${BUILDER_IMAGE} AS builder
 
-ENV MIX_ENV=prod \
+# Re-declared here because an ARG before the first FROM is not visible inside a
+# stage.
+ARG MIX_ENV
+
+ENV MIX_ENV=${MIX_ENV} \
     LANG=C.UTF-8
 
 # build-essential for NIFs, git for the two GitHub dependencies (heroicons and
@@ -94,13 +110,12 @@ RUN mix local.hex --force \
 
 # Dependencies first: a source change does not re-resolve or re-fetch them.
 COPY mix.exs mix.lock ./
-RUN mix deps.get --only prod
+RUN mix deps.get --only "$MIX_ENV"
 
-# Compile-time configuration decides how dependencies are compiled, so it has
-# to be in place before deps.compile. `runtime.exs` is not read here — it is read
-# when the release boots — so it is copied once the build needs it, below.
-RUN mkdir config
-COPY config/config.exs config/prod.exs config/
+# Compile-time configuration decides how dependencies (and the repo adapter) are
+# compiled, so the whole config directory has to be in place before deps.compile.
+# `runtime.exs` is read when the release boots, and copying it here costs nothing.
+COPY config config
 RUN mix deps.compile
 
 COPY priv priv
@@ -116,11 +131,6 @@ COPY --from=assets /assets/node_modules assets/node_modules
 # follow, which is why `mix assets.install` fetches that one with Req), compiles,
 # records what this build is, builds and digests the assets, then produces the
 # release directory.
-#
-# `runtime.exs` has to be in place before `mix release` copies it into the
-# release; it is not needed earlier, and was deliberately absent while the
-# dependencies compiled.
-COPY config/runtime.exs config/
 COPY scripts scripts
 RUN ./scripts/mix_release.sh
 
@@ -129,6 +139,9 @@ FROM ${RUNNER_IMAGE} AS runtime
 
 ARG VERSION=dev
 ARG REVISION=unknown
+# `config_env()` in `config/runtime.exs` reads this at boot, so it has to name the
+# edition that was compiled.
+ARG MIX_ENV=prod
 
 LABEL org.opencontainers.image.title="Confluence Mirror" \
       org.opencontainers.image.description="A read-only, searchable mirror of a Confluence site" \
@@ -158,7 +171,7 @@ RUN apt-get update \
 
 ENV LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
-    MIX_ENV=prod
+    MIX_ENV=${MIX_ENV}
 
 # A fixed, unprivileged uid/gid: Kubernetes' runAsNonRoot and a volume's fsGroup
 # need a number, and "app" then means the same thing in every deployment.
@@ -166,7 +179,7 @@ RUN groupadd --system --gid 10001 app \
   && useradd --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app
 
 WORKDIR /app
-COPY --from=builder --chown=10001:10001 /app/_build/prod/rel/confluence_phx_mirror ./
+COPY --from=builder --chown=10001:10001 /app/_build/${MIX_ENV}/rel/confluence_phx_mirror ./
 
 # Attachments live in a path-based blob store, outside the release. /app/var is
 # the one directory the app writes to; mount a volume there (a Fly volume, a
@@ -174,6 +187,10 @@ COPY --from=builder --chown=10001:10001 /app/_build/prod/rel/confluence_phx_mirr
 RUN mkdir -p /app/var/mirror \
   && chown -R 10001:10001 /app/var
 ENV MIRROR_BLOB_ROOT=/app/var/mirror
+# Read by `MIX_ENV=sqlite` only, where it is the catalogue: the same volume as the
+# attachments, so one volume is the whole mirror. The Postgres edition ignores it
+# and reads `DATABASE_URL` instead.
+ENV MIRROR_DB=/app/var/catalogue.db
 
 USER 10001:10001
 

@@ -211,6 +211,19 @@ A release that mirrors a real site **refuses to start** with the sign-in-free
 switches on (`MIRROR_AUTO_ADMIN`, `MIRROR_SELF_SIGNUP`, `CM_PROXY_AUTH`) unless
 `MIRROR_ALLOW_UNSAFE_IDENTITY=1` says you meant it.
 
+No Postgres, and no second container: build the SQLite edition and give it one
+volume. The same server, the same screens, one `catalogue.db`:
+
+```bash
+docker build --build-arg MIX_ENV=sqlite -t mirror-standalone .
+docker run -p 4000:4000 -v mirror-var:/app/var -e SECRET_KEY_BASE=… \
+  -e PHX_HOST=localhost mirror-standalone
+```
+
+`/app/var` holds the catalogue and the attachments; the store is picked when the
+code compiles, so it is a build argument and not an environment variable. See
+[deployment.md](docs/deployment.md#no-database-server-one-container-one-volume).
+
 ## Take a copy with you
 
 | You want | What you get |

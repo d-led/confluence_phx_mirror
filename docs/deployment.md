@@ -115,6 +115,48 @@ What the image promises:
   way. What remains unfixed is the base distribution's backlog, which is why CI
   scans with `ignore-unfixed: true` and fails on anything a rebuild could fix.
 
+### No database server: one container, one volume
+
+The same Dockerfile has a second build: the same server — the same screens, the
+same sync, the same admin and API — with its catalogue in a SQLite file instead
+of a Postgres connection. It is the whole mirror in one container, with nothing
+to run beside it.
+
+```bash
+docker build --build-arg MIX_ENV=sqlite -t mirror-standalone .
+docker run -d --name mirror -p 4000:4000 -v mirror-var:/app/var \
+  -e SECRET_KEY_BASE=$(openssl rand -hex 48) -e PHX_HOST=localhost \
+  -e CM_SOURCE=demo -e CM_BOOTSTRAP_SYNC=1 mirror-standalone
+```
+
+`/app/var` is the whole mirror: `catalogue.db` (`MIRROR_DB`) and `mirror/`
+(`MIRROR_BLOB_ROOT`). One volume keeps both across a deploy. Two containers on
+one volume are two writers on one file, which SQLite does not offer — run one.
+
+Where it differs from the Postgres image:
+
+* **The store is decided when the code compiles**, not at boot:
+  `ConfluencePhxMirror.Repo` fixes the adapter and the schemas fix how a list
+  column is stored. `MIX_ENV=sqlite` is a third edition beside the server
+  (`prod`) and the desktop tool (`desktop`); `scripts/mix_release.sh` builds
+  whichever `MIX_ENV` it is given and defaults to `prod`.
+* **A sync writes one page at a time.** SQLite has a single writer: four
+  concurrent write transactions take turns holding the file. A measured 40-page
+  snapshot sync at four logged `Database busy` on 16 of them and left those pages
+  without a body; at one it wrote all 40 and reported `0 errors`. The default
+  follows the store (`Settings.Catalogue`), and *Pages written at once* on
+  `/admin/settings` raises it once you have measured otherwise.
+* **No TLS redirect.** `prod.exs`'s `force_ssl` is off here — this build is
+  reached over plain HTTP on the port it publishes. Put a proxy in front if it
+  has to be HTTPS, and it can send `X-Forwarded-Proto` as usual.
+* **The queue is Oban's Lite engine**, one consumer per queue, and the pool is
+  four connections reading beside the one writer. `POOL_COUNT`, `ECTO_IPV6` and
+  `DATABASE_URL` do nothing here; `POOL_SIZE` and `POOL_TIMEOUT_MS` do.
+* **Not the desktop tool.** `MIX_ENV=desktop` is a window on one person's
+  machine — a Rust keyring NIF over the operating system's credential store, and
+  a workspace in that person's data directory — and is not built into an image
+  at all.
+
 ### The image with the demo snapshot
 
 No Confluence credentials and no proxy. One command, Docker only:

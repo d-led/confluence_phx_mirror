@@ -332,6 +332,7 @@ test message reports when something is wrong. Submission port `587`; `465`
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `MIRROR_BLOB_ROOT` | `var/mirror` | blob store root for attachment bytes |
+| `MIRROR_DB` | `var/catalogue.db` | the catalogue **file** — read only by the SQLite edition (`MIX_ENV=sqlite`, see [deployment.md](deployment.md#no-database-server-one-container-one-volume)); the Postgres releases read `DATABASE_URL` instead |
 | `CM_TRASH_RETENTION_DAYS` | `30` | days a deleted space or page waits in the trash before the nightly purge removes its rows *and its attachment files*. `0` switches the purge off, leaving the trash to whoever empties it on `/admin/trash`. Editable at runtime as `trash.retention_days` |
 
 A page the site stopped listing keeps its comments and its files until it is

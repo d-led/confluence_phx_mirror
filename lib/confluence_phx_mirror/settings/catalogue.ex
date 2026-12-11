@@ -61,6 +61,16 @@ defmodule ConfluencePhxMirror.Settings.Catalogue do
   #   {:accounts, key, floor}         :accounts[key]
   #   {:admin_stats_refresh_seconds, floor}      :admin_stats_refresh_seconds
   #   :export_personal_spaces         :export_personal_spaces
+
+  # How many pages a sync writes at once is the store's answer before it is a
+  # preference: a page written is one write transaction, Postgres takes four at
+  # once, and SQLite has a single writer — four transactions take turns holding
+  # the file, and a snapshot sync of 40 pages at four logged `Database busy` on 16
+  # of them, leaving those pages without a body. An administrator can still raise
+  # it on the settings page, which the next run is measured against.
+  @adapter Application.compile_env(:confluence_phx_mirror, :repo_adapter, Ecto.Adapters.Postgres)
+  @pages_written_at_once if @adapter == Ecto.Adapters.SQLite3, do: 1, else: 4
+
   @specs %{
     "theme" => %{
       type: :string,
@@ -207,7 +217,7 @@ defmodule ConfluencePhxMirror.Settings.Catalogue do
     },
     "sync.concurrency" => %{
       type: :pos_integer,
-      default: {:source, :sync_concurrency, 4},
+      default: {:source, :sync_concurrency, @pages_written_at_once},
       group: :sync,
       label: "Pages written at once",
       help: "Each holds a database connection; a shared-CPU database is happier at 2.",
