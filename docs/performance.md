@@ -574,12 +574,27 @@ details, which must be able to fail apart), the details pass reading and
 rewriting a page's restrictions and files one page at a time, and a comment
 written as a row and then a body.
 
+* **Every page was asked whether it had anything to clear.** Properties,
+  comments and files are each written as a whole set, so each writer opens by
+  clearing what is there — a `DELETE` apiece, plus a read for the file prune, on
+  pages that by and large hold none of the three. One statement per chunk of
+  pages now answers it for all of them (`Mirror.detail_presence/1`: three
+  `EXISTS` probes per page, from each child table's `page_id` index), and a writer
+  skips its clearing when the answer is "nothing there".
+
+  The read is a shortcut, never an assumption: a caller that did not look passes
+  nothing, and then every writer clears as it always did. That is also what keeps
+  the other direction true — a page that *does* hold properties still loses the
+  ones the site dropped (`sync_test.exs`, "a page whose property macro the site
+  dropped"). Incremental run: **827 → 712** statements, and an initial snapshot
+  is unchanged at 1 055 (nothing exists to probe).
+
 The rounds together, for the same 40 demo pages:
 
 | run | statements before | after | per page |
 | --- | --- | --- | --- |
-| an initial snapshot | 1 386 | 1 053 | 34.6 → 26.3 |
-| an incremental run, 39 pages changed, no label changes | 1 024 | 827 | 26.2 → 21.2 |
+| an initial snapshot | 1 386 | 1 055 | 34.6 → 26.4 |
+| an incremental run, 39 pages changed, no label changes | 1 024 | 712 | 26.2 → 18.3 |
 
 with a label-clearing bug fixed on the way.
 

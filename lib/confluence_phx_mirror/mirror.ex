@@ -1939,17 +1939,17 @@ defmodule ConfluencePhxMirror.Mirror do
   Writes a page's label set: the join rows, the label rows they name, and the
   denormalised array the queries narrow by.
 
-  `:fresh` is the sync saying this page was inserted by the same run, so it has
-  no join rows to clear — they cascade with the page (`page_labels` is
-  `on_delete: :delete_all` on both sides), and a page of the sort an initial
-  import is made of paid a DELETE per page to remove nothing.
+  `:nothing_to_clear` is the caller saying the page has no join rows yet — it was
+  inserted by this run, or the chunk's presence read found none — so the `DELETE`
+  the writer opens with can go. On an initial import that was a statement per
+  page spent removing nothing.
   """
   def replace_labels(page, label_names, opts \\ []) do
     names = prepare_labels(label_names)
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.transaction(fn ->
-      unless Keyword.get(opts, :fresh, false) do
+      unless Keyword.get(opts, :nothing_to_clear, false) do
         from(pl in "page_labels", where: pl.page_id == ^page.id) |> Repo.delete_all()
       end
 
@@ -4050,9 +4050,10 @@ defmodule ConfluencePhxMirror.Mirror do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.transaction(fn ->
-      # `:fresh` — see `replace_labels/3`: a page inserted by this run has no
-      # property rows to clear, and its own rows cascade away with it.
-      unless Keyword.get(opts, :fresh, false) do
+      # `:nothing_to_clear` — see `replace_labels/3`: either the page was inserted
+      # by this run, or the chunk's presence read says it holds no property rows,
+      # which is most pages of most sites.
+      unless Keyword.get(opts, :nothing_to_clear, false) do
         Repo.delete_all(from p in PageProperty, where: p.page_id == ^page_id)
       end
 
@@ -4074,6 +4075,47 @@ defmodule ConfluencePhxMirror.Mirror do
 
     {:ok, properties}
   end
+
+  @doc """
+  What the mirror already holds under these pages: property rows, comments and
+  files, one answer per page.
+
+  Each of those is written as a whole set, so the writer opens by clearing what
+  is there — and on most pages there is nothing. Asking once per chunk of pages
+  (four `EXISTS` probes per page, answered from each child table's `page_id`
+  index) lets those writers skip the `DELETE` and the read a file prune starts
+  with, instead of each asking the database a question this one already answers.
+
+  A page the mirror does not hold has no entry: `no_presence/0` is what to read
+  for it, and it is also what a caller that did not look should pass on — the
+  writers keep clearing when they are told nothing.
+  """
+  @spec detail_presence([integer()]) :: %{integer() => map()}
+  def detail_presence([]), do: %{}
+
+  def detail_presence(page_ids) do
+    from(p in Page,
+      as: :page,
+      where: p.id in ^page_ids,
+      select:
+        {p.id,
+         %{
+           properties: exists(from(pr in PageProperty, where: pr.page_id == parent_as(:page).id)),
+           comments: exists(from(c in Comment, where: c.page_id == parent_as(:page).id)),
+           attachments: exists(from(a in Attachment, where: a.page_id == parent_as(:page).id))
+         }}
+    )
+    |> Repo.all()
+    |> Map.new(fn {id, presence} -> {id, flags(presence)} end)
+  end
+
+  @doc "What `detail_presence/1` says about a page it was not asked about."
+  @spec no_presence() :: map()
+  def no_presence, do: %{properties: false, comments: false, attachments: false}
+
+  # `EXISTS` is a boolean on the server and 1 in the tool, the same difference
+  # `Mirror.navigation_query/1` turns into a boolean for the sidebar.
+  defp flags(presence), do: Map.new(presence, fn {key, value} -> {key, value in [true, 1]} end)
 
   @doc "Property rows of one page, ordered by key."
   def properties(%Page{id: page_id}) do

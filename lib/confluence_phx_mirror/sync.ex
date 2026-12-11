@@ -2205,6 +2205,15 @@ defmodule ConfluencePhxMirror.Sync do
   defp upsert_chunk(chunk, by_key, forced, opts, acc) do
     existing = existing_pages(chunk)
 
+    # One statement for the chunk: which of these pages already hold property
+    # rows, comments or files. The writers clear what they find, so knowing there
+    # is nothing lets them skip it (and the read a file prune opens with).
+    presence =
+      existing
+      |> Map.values()
+      |> Enum.map(& &1.db_id)
+      |> Mirror.detail_presence()
+
     Enum.reduce(chunk, acc, fn dto, {entries, counts, errors} ->
       # Both of these read memory, so they can run on every page: a pause must
       # stop a four-page space as promptly as a four-hundred-thousand-page one.
@@ -2220,8 +2229,11 @@ defmodule ConfluencePhxMirror.Sync do
       # the mirror's spaces are keyed by their normalised identity (`DS`).
       case Map.fetch(by_key, Space.normalise_key(dto.space_key)) do
         {:ok, space} ->
-          case upsert_page_record(space, dto, Map.get(existing, dto.id),
-                 force: forced?(forced, dto.id)
+          previous = Map.get(existing, dto.id)
+
+          case upsert_page_record(space, dto, previous,
+                 force: forced?(forced, dto.id),
+                 presence: page_presence(presence, previous)
                ) do
             {:ok, :unchanged} ->
               {entries, Map.update!(counts, :unchanged, &(&1 + 1)), errors}
@@ -2244,6 +2256,12 @@ defmodule ConfluencePhxMirror.Sync do
   # ends up looking busy.
   defp count_entry(counts, %{change: :unchanged}), do: Map.update!(counts, :unchanged, &(&1 + 1))
   defp count_entry(counts, _entry), do: Map.update!(counts, :changed, &(&1 + 1))
+
+  # What the chunk's presence read said about this page. A page the mirror does
+  # not hold (or a caller that did not look) says nothing, and the writers then
+  # clear unconditionally — the read is a shortcut, never an assumption.
+  defp page_presence(_presence, nil), do: nil
+  defp page_presence(presence, previous), do: Map.get(presence, previous.db_id)
 
   # `force` is `true` when the whole scope was read on request, and a set of page
   # ids when a comment or a file moved under those pages.
@@ -2360,11 +2378,11 @@ defmodule ConfluencePhxMirror.Sync do
         {:ok, readdress(dto, previous, attrs)}
 
       change ->
-        # A page the mirror has never held has nothing to replace: its label
-        # joins, properties, comments and files are the ones this run writes, so
-        # the DELETE each writer would open with cannot remove a row. On an
-        # initial import that is four round trips a page.
+        # A page the mirror has never held has nothing to replace, and a page the
+        # chunk's presence read found empty has nothing to clear either: the
+        # DELETE each writer would open with cannot remove a row.
         fresh? = change == :created
+        presence = Keyword.get(opts, :presence)
 
         Repo.transaction(fn ->
           # The version moved, so the details are stale by definition, and the
@@ -2377,7 +2395,9 @@ defmodule ConfluencePhxMirror.Sync do
           # Labels and properties are stored before any page renders, so label
           # listings and property reports in a snapshot see the whole run.
           must!(
-            Mirror.replace_properties(page, PageProperties.parse(dto.body.storage), fresh: fresh?)
+            Mirror.replace_properties(page, PageProperties.parse(dto.body.storage),
+              nothing_to_clear: fresh? or nothing_there?(presence, :properties)
+            )
           )
 
           %{
@@ -2385,11 +2405,18 @@ defmodule ConfluencePhxMirror.Sync do
             dto: dto,
             page: page,
             change: change,
-            previous_version: previous && previous.version_number
+            previous_version: previous && previous.version_number,
+            presence: presence
           }
         end)
     end
   end
+
+  # What the chunk's presence read said about this page. `true` means the mirror
+  # holds nothing of that kind, so the statement that clears it has nothing to
+  # find; `nil` — the caller did not look, or the mirror does not hold the page —
+  # is "I do not know", and every writer keeps clearing.
+  defp nothing_there?(presence, key), do: is_map(presence) and Map.get(presence, key) == false
 
   # A page whose labels the site did not change needs nothing written: the last
   # sync of this page wrote the join rows and the array together, and both are
@@ -2403,7 +2430,7 @@ defmodule ConfluencePhxMirror.Sync do
     if previous && previous.labels == wanted do
       page
     else
-      must!(Mirror.replace_labels(page, dto.labels, fresh: fresh?))
+      must!(Mirror.replace_labels(page, dto.labels, nothing_to_clear: fresh?))
     end
   end
 
@@ -2690,7 +2717,7 @@ defmodule ConfluencePhxMirror.Sync do
 
   defp render_page(
          source,
-         %{space: space, dto: dto, page: page, change: change},
+         %{space: space, dto: dto, page: page, change: change, presence: presence},
          index,
          opts,
          restrictions
@@ -2698,10 +2725,13 @@ defmodule ConfluencePhxMirror.Sync do
     {attachments, attachment_errors} = mirror_attachments(source, space, page)
     attachment_map = Map.new(attachments, &attachment_ref(space, page, &1))
 
-    # What the detail pass is allowed to assume: a page inserted by this run has
-    # no comments and no file rows of its own yet, so the two statements that
-    # clear what is no longer listed there cannot remove anything.
-    opts = Keyword.put(opts, :new_page?, change == :created)
+    # What the detail pass is allowed to assume: the chunk's presence read said
+    # whether this page holds any comments or file rows at all (a page the run
+    # just inserted holds none by construction).
+    opts =
+      opts
+      |> Keyword.put(:new_page?, change == :created)
+      |> Keyword.put(:presence, presence)
 
     context = %{
       page: page,
@@ -2949,11 +2979,12 @@ defmodule ConfluencePhxMirror.Sync do
   # four files spent four round trips deleting rows the read above had just named.
   # The read takes the columns the caller logs and discards blobs by, not the row.
   #
-  # A page this run inserted is asked nothing at all: every file row carrying its
-  # id was written by this write (the rows cascade with the page), so the answer
-  # is empty by construction.
+  # A page this run inserted, or one the chunk's presence read found holding no
+  # file rows, is asked nothing at all: there is no row of its own that this write
+  # did not just create, so the answer is empty by construction.
   defp delete_attachments(page, kept_confluence_ids, opts) do
-    if Keyword.get(opts, :new_page?, false) do
+    if Keyword.get(opts, :new_page?, false) or
+         nothing_there?(Keyword.get(opts, :presence), :attachments) do
       []
     else
       prune_attachments(page, kept_confluence_ids)
@@ -3076,10 +3107,10 @@ defmodule ConfluencePhxMirror.Sync do
            errors ++ file_errors}
         end)
 
-      # A page this run inserted has no comments to compare with, so the
-      # statement that removes the ones the site no longer lists has nothing to
-      # find.
-      unless Keyword.get(opts, :new_page?, false) do
+      # A page this run inserted has no comments to compare with, and one the
+      # chunk's presence read found holding none has nothing to clear either.
+      unless Keyword.get(opts, :new_page?, false) or
+               nothing_there?(Keyword.get(opts, :presence), :comments) do
         delete_stale_comments(page, comment_dtos)
       end
 

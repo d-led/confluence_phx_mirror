@@ -673,6 +673,24 @@ defmodule ConfluencePhxMirror.SyncTest do
       refute written.("INSERT INTO \"page_labels\"")
       assert Repo.get_by!(Page, confluence_id: 1002).labels == ["architecture", "design"]
     end
+
+    # The chunk's presence read says which pages hold property rows, and a page it
+    # says holds none is not asked to clear them. The other half of that bargain
+    # is this: a page that does hold them still loses the ones the site dropped.
+    test "a page whose property macro the site dropped loses its property rows" do
+      demo_snapshot!()
+      page = Repo.get_by!(Page, confluence_id: 1002)
+
+      assert page |> Mirror.properties() |> Enum.map(& &1.key) |> Enum.sort() == [
+               "Owner",
+               "Status"
+             ]
+
+      # The edited body replaces the export view, which carries no properties macro.
+      assert {:ok, _run} = Sync.run(:page, confluence_id: 1002, source: EditedSource)
+
+      assert Mirror.properties(Repo.get_by!(Page, confluence_id: 1002)) == []
+    end
   end
 
   describe "live docs" do
