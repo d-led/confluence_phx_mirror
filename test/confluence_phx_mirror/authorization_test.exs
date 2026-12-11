@@ -46,6 +46,75 @@ defmodule ConfluencePhxMirror.AuthorizationTest do
     assert {:ok, _page} = Mirror.find_page_by_path("ENG", page.confluence_id)
   end
 
+  describe "the lookup a page view makes" do
+    test "is answered from memory the second time in a request" do
+      page = Mirror.get_page!(1002)
+      scope = reader("someone@example.com")
+
+      Mirror.Counters.begin_request()
+
+      try do
+        assert {:ok, %Page{id: id}} = Authorization.find_page(scope, "ENG", page.confluence_id)
+        assert id == page.id
+
+        statements =
+          ConfluencePhxMirror.QueryCounter.count(fn ->
+            assert {:ok, %Page{}} = Authorization.find_page(scope, "ENG", page.confluence_id)
+          end)
+
+        assert statements == 0
+      after
+        Mirror.Counters.end_request()
+      end
+    end
+
+    test "answers each reader with what that reader may see" do
+      page = Mirror.get_page!(ConfluencePhxMirror.Demo.restricted_page_number())
+
+      assert {:ok, _} =
+               Authorization.find_page(
+                 reader("insider@example.com", ["confluence-users"]),
+                 "ENG",
+                 page.confluence_id
+               )
+
+      assert {:error, :not_found} =
+               Authorization.find_page(reader("someone@example.com"), "ENG", page.confluence_id)
+
+      # And again, now that both answers are in memory: the stranger's is still
+      # the stranger's.
+      assert {:ok, _} =
+               Authorization.find_page(
+                 reader("insider@example.com", ["confluence-users"]),
+                 "ENG",
+                 page.confluence_id
+               )
+
+      assert {:error, :not_found} =
+               Authorization.find_page(reader("someone@example.com"), "ENG", page.confluence_id)
+    end
+
+    test "is dropped when the page is written" do
+      page = Mirror.get_page!(1002)
+      scope = reader("someone@example.com")
+
+      assert {:ok, %Page{title: before}} =
+               Authorization.find_page(scope, "ENG", page.confluence_id)
+
+      {:ok, _} =
+        Mirror.upsert_page(Mirror.get_space_by_key("ENG"), %{
+          confluence_id: page.confluence_id,
+          title: "A new title",
+          slug: page.slug
+        })
+
+      assert {:ok, %Page{title: after_write}} =
+               Authorization.find_page(scope, "ENG", page.confluence_id)
+
+      refute after_write == before
+    end
+  end
+
   test "a space restricted to signed-in users hides itself from anonymous readers" do
     space = Mirror.get_space_by_key("PROD")
 

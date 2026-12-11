@@ -168,10 +168,10 @@ defmodule ConfluencePhxMirrorWeb.Api.V1.PageController do
   def by_path(conn, params) do
     with {id, ""} <- Integer.parse(to_string(params["id"])),
          {:ok, page} <-
-           Mirror.find_page_by_path(
+           Authorization.find_page(
+             conn.assigns.current_scope,
              params["space"] || params["spaceKey"],
-             id,
-             readable_pages(conn)
+             id
            ) do
       json(conn, Presenter.page(page))
     else

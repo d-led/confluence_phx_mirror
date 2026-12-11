@@ -207,6 +207,30 @@ defmodule ConfluencePhxMirror.Authorization do
   @spec readable_pages(Scope.t()) :: (Ecto.Queryable.t() -> Ecto.Queryable.t())
   def readable_pages(%Scope{} = scope), do: &restrict_pages(&1, scope)
 
+  @doc """
+  The page a path names, as this reader may see it — remembered until the
+  content moves.
+
+  Resolving a URL is the read every page view makes before it can draw anything,
+  and on a mirror whose statements each cross a network boundary it is the round
+  trip a repeat view pays for. The answer is kept the way the totals are
+  (`Mirror.Counters`): ETS, filed under the same content version, dropped when a
+  page, a space, a permission row or a sync run writes.
+
+  Both halves of the answer are this reader's: the rule runs inside the statement,
+  so a page outside their reach is remembered as *not found* for them, and the
+  key is `viewer_key/1` — their identities and groups — so the same page is
+  looked up afresh for a reader who may see it.
+  """
+  @spec find_page(Scope.t(), String.t(), term()) ::
+          {:ok, ConfluencePhxMirror.Mirror.Page.t()} | {:error, :not_found}
+  def find_page(%Scope{} = scope, space_key, confluence_id) do
+    Mirror.Counters.fetch(
+      {:page_lookup, space_key, confluence_id, viewer_key(scope)},
+      fn -> Mirror.find_page_by_path(space_key, confluence_id, readable_pages(scope)) end
+    )
+  end
+
   # A space with no synced read permissions is open — to a reader this deployment
   # admitted, because the sync account could read it and nobody narrowed it. A
   # stranger is not that reader: on a public site the same silence would mean

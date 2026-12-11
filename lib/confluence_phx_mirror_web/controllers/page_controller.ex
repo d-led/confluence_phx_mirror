@@ -59,7 +59,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
 
   def show(conn, %{"space_key" => space_key, "id" => id, "slug" => slug}) do
     with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, id, readable_pages(conn)) do
+         {:ok, page} <- Authorization.find_page(scope(conn), space_key, id) do
       if Page.slug_match?(page, slug) do
         render_page(conn, page)
       else
@@ -75,7 +75,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   # rather than redirect to itself.
   def show(conn, %{"space_key" => space_key, "id" => id}) do
     with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, id, readable_pages(conn)) do
+         {:ok, page} <- Authorization.find_page(scope(conn), space_key, id) do
       if Page.slug_match?(page, "") do
         render_page(conn, page)
       else
@@ -159,7 +159,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
 
   def blog_post(conn, %{"key" => space_key, "id" => id} = params) do
     with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Mirror.find_page_by_path(space_key, id, readable_pages(conn)),
+         {:ok, page} <- Authorization.find_page(scope(conn), space_key, id),
          true <- page.type == "blogpost" do
       open_blog_post(conn, page, params["slug"] || "")
     else

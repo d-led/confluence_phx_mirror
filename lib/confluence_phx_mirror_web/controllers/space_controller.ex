@@ -57,8 +57,7 @@ defmodule ConfluencePhxMirrorWeb.SpaceController do
   # card needs, and here the whole page is about to be drawn.
   defp readable_home(conn, space) do
     with id when is_integer(id) <- space.homepage_confluence_id,
-         {:ok, page} <-
-           Mirror.find_page_by_path(space.key, id, Authorization.readable_pages(scope(conn))) do
+         {:ok, page} <- Authorization.find_page(scope(conn), space.key, id) do
       page
     else
       _no_readable_home -> nil

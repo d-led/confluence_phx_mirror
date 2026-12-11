@@ -303,7 +303,7 @@ capacities.
 
 | screen | statements (pinned) |
 | --- | --- |
-| a page view | 3 (an administrator), 4 (a reader) |
+| a page view | 3 (an administrator and a reader alike) |
 | space landing (`/spaces/:key`) | 13 |
 | space overview (`/spaces/:key/overview`) | 11 |
 | home page | 9 |
@@ -513,7 +513,6 @@ its reader in its own process: that is a scope per island, and the next step
 there is caching the reader's resolution rather than the statements.
 
 ### A page view reads its bundle once
-
 The nine questions a page view asked about the same page — ancestors, children
 and their count, files, comments, links in and out, the sidebar branch — are one
 bundle now (`Mirror.page_view_bundle/2`), kept until the content moves the way
@@ -542,6 +541,37 @@ Throughput followed the statements: this page answered 854 rps at c50 before the
 folding and **1,012 rps at c25** after it, with 3.2 ms of CPU per request (3.15
 of 8 cores) and `/health` at 3,900 rps — so the HTTP layer and the renderer are
 not the wall.
+
+### The resolution is remembered too (2026-12-11)
+
+The cache that answers "store it in ETS and stop paying the round trip" was
+already here: `Mirror.Counters` is a public ETS table, keyed by a *content
+version* (`max(pages.id)`, `max(pages.updated_at)`, the live space count, the
+newest permission row of each table, the newest sync run) rather than by a timer,
+bounded at 10 000 entries, and read once per request (`Plugs.ContentVersion`).
+The page's bundle has been under it since the folding above.
+
+What was still paid on every page view was the resolution: turning a URL into a
+page through the permission rule. It is now `Authorization.find_page/3`, filed
+under `{space key, id, viewer_key}` — the same rule run inside the statement, the
+same viewer key the bundle uses, the same version, so a page outside a reader's
+reach is remembered as *not found* for that reader and looked up afresh for one
+who may see it. Measured at 40 000 pages: a page view goes **4 statements to 3**
+and 2.5 ms to about 1.9; a root page and a deep page likewise.
+
+The one statement left is the version probe, and it is shared by everything the
+request asks. Taking it to zero means the version moving by *push* — writers
+bumping an epoch over `Phoenix.PubSub` — and that trades a per-request answer
+that is current by construction for one a dropped message could leave stale.
+That trade is not made here; if it ever is, this is the paragraph that says what
+it costs.
+
+Read the "ETS takes a page from 18 statements to 0 and the ceiling 10–50×"
+advice against these numbers: it was written when a page view was 28–38
+statements. It is now 3, so the same cache buys about a third of the milliseconds
+it once did, and the screen where a cache would still matter is search (14
+statements, 175 ms at 40 000 matches) — which is a question about ranking
+matches, not about remembering them.
 
 ### What the release answers now (2026-12-11)
 
