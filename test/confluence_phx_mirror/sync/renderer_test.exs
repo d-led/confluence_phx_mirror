@@ -1442,6 +1442,18 @@ defmodule ConfluencePhxMirror.Sync.RendererTest do
     end
   end
 
+  # The text a render reports is taken from the tree it drew rather than from
+  # parsing its own HTML a second time — a page of 230 kB spent a third of its
+  # render on that parse (docs/performance.md). `body_text` is what the search
+  # index and every snippet are made of, so the two have to keep agreeing.
+  test "the text it reports is the text its own HTML carries" do
+    for page <- ConfluencePhxMirror.Confluence.DemoContent.pages() do
+      drawn = Renderer.render(page.body.export_view, context())
+
+      assert drawn.text == Renderer.plain_text(drawn.html)
+    end
+  end
+
   # The marker a macro becomes, and the one attribute that says what the macro
   # was given: a parameter with no name of its own arrives under the kind of
   # thing it points at.

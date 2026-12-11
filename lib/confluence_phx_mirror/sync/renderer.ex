@@ -276,29 +276,45 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
       |> Enum.map(&link_record(&1, context))
       |> Enum.uniq()
 
-    rewritten =
+    drawn =
       nodes
       |> traverse_and_rewrite(context)
       |> code_gutters()
       |> replace_live_only_content(context)
+
+    rewritten =
+      drawn
       |> Floki.raw_html()
       |> Emoticons.characters()
       |> restore_spaces()
 
-    %{html: rewritten, links: links, text: plain_text(rewritten)}
+    # The text comes from the tree that was just drawn, not from parsing the
+    # HTML above again: a page of 230 kB spent a third of its render on the
+    # second parse (docs/performance.md). `text_of/1` is the same three steps
+    # `plain_text/1` takes, applied to nodes.
+    %{html: rewritten, links: links, text: text_of(drawn)}
   end
 
   @doc "Plain text of rendered HTML, used for Postgres full-text search."
   def plain_text(html) when is_binary(html) do
     html
     |> Floki.parse_fragment!()
-    |> drop_text_excluded()
-    |> Floki.text(sep: " ")
-    |> String.replace(~r/\s+/u, " ")
-    |> String.trim()
+    |> plain_text_of_nodes()
   end
 
   def plain_text(_), do: ""
+
+  defp text_of(nodes), do: plain_text_of_nodes(nodes)
+
+  defp plain_text_of_nodes(nodes) do
+    nodes
+    |> drop_text_excluded()
+    |> Floki.text(sep: " ")
+    |> Emoticons.characters()
+    |> restore_spaces()
+    |> String.replace(~r/\s+/u, " ")
+    |> String.trim()
+  end
 
   # Confluence's `export_view` inlines its own colour rules in `<style>` blocks.
   # Those rules are kept in the rendered HTML (they style the page), but their
@@ -307,11 +323,35 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   @text_excluded_elements ~w(style script noscript head title template)
 
   defp drop_text_excluded(nodes) do
-    Enum.reduce(@text_excluded_elements, nodes, &Floki.filter_out(&2, &1))
+    drop_elements(nodes, @text_excluded_elements)
   end
 
   defp remove_unsafe_elements(nodes) do
-    Enum.reduce(@unsafe_elements, nodes, &Floki.filter_out(&2, &1))
+    drop_elements(nodes, @unsafe_elements)
+  end
+
+  # One walk for the whole list of names. `Floki.filter_out/2` takes one selector
+  # and walks the tree, so dropping six element names walked the page six times —
+  # and a large body is tens of thousands of nodes before anything is drawn
+  # (docs/performance.md).
+  defp drop_elements(nodes, names) do
+    drop = MapSet.new(names)
+
+    nodes
+    |> Enum.map(&drop_element(&1, drop))
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp drop_element({tag, attrs, children}, drop) when is_binary(tag) do
+    if MapSet.member?(drop, tag), do: nil, else: {tag, attrs, drop_children(children, drop)}
+  end
+
+  defp drop_element(text, _drop), do: text
+
+  defp drop_children(children, drop) do
+    children
+    |> Enum.map(&drop_element(&1, drop))
+    |> Enum.reject(&is_nil/1)
   end
 
   # Confluence's HTML macro *is* its body: the author hands the renderer markup

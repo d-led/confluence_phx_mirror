@@ -672,6 +672,38 @@ per titled link no longer read. An initial import sees no change at all, and tha
 is the tell: a title the mirror does not hold yet answers with no row, so there was
 never a preload to save.
 
+### A page's render, on a body big enough to matter (2026-12-12)
+
+The statement count was never the whole cost. Rendering a real 11 kB body from the
+developer mirror takes **2.7 ms**; the same body repeated to 232 kB (a large
+Confluence page) took **88 ms**, against roughly 4 ms of SQL a page. Measured on
+that body (`Renderer.render/2`, median of eleven runs):
+
+```
+as it was                                    88.2 ms
+one walk to drop element names               74.6 ms
+the text taken from the tree it drew         53.2 ms
+```
+
+Two things were paying for nothing:
+
+* **One tree walk per element name.** `remove_unsafe_elements/1` and
+  `drop_text_excluded/1` each ran `Floki.filter_out/2` once per name — six walks
+  to drop `script applet form input button`, seven more to drop the chrome from
+  the text — and each walk visits every node of the body. Both are one walk
+  against a `MapSet` now (`drop_elements/2`).
+* **The page's text was produced by parsing its own HTML again.** `render/2`
+  serialised the tree, then `plain_text/1` parsed the result to get `body_text`.
+  The text now comes from the tree that was just drawn (`plain_text_of_nodes/1`,
+  the same steps as `plain_text/1` applied to nodes). `body_text` is what the
+  search index and every snippet are made of, so `renderer_test.exs` asserts, for
+  every page of the demo snapshot, that the text a render reports equals
+  `plain_text/1` of the HTML it produced.
+
+It is linear in body size, which is what makes it matter at scale: at 0.14 ms per
+kB rather than 0.23, a 20 kB page is 2.8 ms of CPU instead of 4.6, and 130 000 of
+them is six minutes rather than ten — and CPU, unlike a scan, parallelises.
+
 ### A comment is looked up once, not once per comment (2026-12-11)
 
 A comment is a row before it is a body — its files point at the row, and the
