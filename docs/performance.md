@@ -310,10 +310,16 @@ and the first home page after a sync on a cold cache, which a sync now warms.
 
 Those two are now measured warm rather than asserted: at 40 000 pages
 (200 × 200) a page view answers in **2.6 ms**, the home page in 5.3 ms, a space
-catalog in 9.2 ms — and search of a word every page carries in **175 ms**, which
-is the `ts_rank_cd` price paid over 40 000 matches. Nothing else on these screens
-comes within a factor of ten of it, so search is where the next design question
-is, not where the next trim is.
+catalog in 9.2 ms — and search of a word every page carries in **175 ms**.
+
+Search's cost follows the *matches*, not the mirror: those 40 000 matches are
+about 4 µs each, while the local 130 000-page mirror answers a seven-match word
+in **5.5 ms** (`Bitmap Index Scan on pages_search_vector_index`, 3.5 ms of heap
+visits, 1.2 ms of index). So a pathological word — a stop word in a search that
+does not strip them — is the expensive case, and the mirror being large is not.
+Nothing else on these screens comes within a factor of ten of the pathological
+case, which is why the next step there is a decision (rank every match, or rank a
+window and let "best" mean "best among the newest N") rather than a trim.
 
 ### A filtered window needs its own index
 
