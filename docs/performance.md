@@ -308,6 +308,13 @@ little (a wider branch, more text); timings move with the data the way the
 every match before it can sort them (a design question, not a query to trim),
 and the first home page after a sync on a cold cache, which a sync now warms.
 
+Those two are now measured warm rather than asserted: at 40 000 pages
+(200 × 200) a page view answers in **2.6 ms**, the home page in 5.3 ms, a space
+catalog in 9.2 ms — and search of a word every page carries in **175 ms**, which
+is the `ts_rank_cd` price paid over 40 000 matches. Nothing else on these screens
+comes within a factor of ten of it, so search is where the next design question
+is, not where the next trim is.
+
 ### A filtered window needs its own index
 
 `ORDER BY external_updated_at DESC LIMIT 6` narrowed to one space reads as free

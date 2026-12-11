@@ -165,7 +165,14 @@ defmodule ConfluencePhxMirrorWeb.ScaleTest do
   # Measuring
   # ---------------------------------------------------------------------------
 
+  # One screen, warmed first and then counted. Without the warm call the first
+  # request of a run would be reported as the screen: it fills the cached totals
+  # — `spaces_with_counts/0` is a group-by over every page, 27 ms on 40 000 of
+  # them — and a cold fill is not what a reader waits for (a sync does it with
+  # `Counters.warm/0`, or the first reader after a change pays it once).
   defp measure(reader, path) do
+    _ = request(reader, path)
+
     {_conn, queries} = QueryCounter.collect(fn -> request(reader, path) end)
     timings = Measure.timings(fn -> request(reader, path) end)
     body = timings.result.resp_body
