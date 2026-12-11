@@ -1374,27 +1374,63 @@ defmodule ConfluencePhxMirror.Mirror do
   browsed.
   """
   def people(opts \\ []) do
-    page = identities_page(opts)
+    opts |> identities_page() |> with_groups()
+  end
+
+  @doc """
+  A page of those people with how many there are — the two questions a pager
+  asks, answered in one pass.
+
+  "The people the content names" is a group-by over every page in the mirror, so
+  asking it once for the rows and again for the total read the pages twice on
+  every screen the numbers are drawn on. The total rides along with the page as
+  `count(*) OVER ()`, which is the number of rows of the whole grouped set.
+
+  A page past the end carries no rows, and therefore no total; that case asks for
+  the count on its own rather than reporting nobody.
+  """
+  @spec people_page(keyword()) :: %{items: [map()], total: non_neg_integer()}
+  def people_page(opts \\ []) do
+    case identities_page_with_total(opts) do
+      [] ->
+        %{items: [], total: count_people(opts)}
+
+      [%{total: total} | _] = page ->
+        %{items: with_groups(Enum.map(page, &Map.delete(&1, :total))), total: total}
+    end
+  end
+
+  @doc "How many people the content names, for the screen's \"of N\"."
+  def count_people(opts \\ []) do
+    identities_rows(opts)
+    |> select([i], count(i.account_id, :distinct))
+    |> Repo.one()
+  end
+
+  # The groups the last sync read, keyed by the person they belong to: a page's
+  # worth of people costs one read, never one per person.
+  defp with_groups(page) do
     groups = groups_by_subject(Enum.map(page, & &1.account_id))
 
     Enum.map(page, &Map.put(&1, :groups, Map.get(groups, &1.account_id, [])))
   end
 
-  @doc "How many people the content names, for the screen's \"of N\"."
-  def count_people(opts \\ []) do
-    identities_query(opts)
-    |> subquery()
-    |> select([i], count())
-    |> Repo.one()
+  defp identities_page(opts) do
+    identities_grouped(opts)
+    |> select([i], %{account_id: i.account_id, display_name: max(i.display_name)})
+    |> identities_order()
+    |> paged(Keyword.get(opts, :limit), Keyword.get(opts, :offset, 0))
+    |> Repo.all()
   end
 
-  defp identities_page(opts) do
-    limit = Keyword.get(opts, :limit)
-    offset = Keyword.get(opts, :offset, 0)
-
-    identities_query(opts)
-    |> order_by([i], asc: coalesce(max(i.display_name), i.account_id))
-    |> paged(limit, offset)
+  defp identities_page_with_total(opts) do
+    identities_grouped(opts)
+    |> select(
+      [i],
+      %{account_id: i.account_id, display_name: max(i.display_name), total: over(count())}
+    )
+    |> identities_order()
+    |> paged(Keyword.get(opts, :limit), Keyword.get(opts, :offset, 0))
     |> Repo.all()
   end
 
@@ -1403,7 +1439,7 @@ defmodule ConfluencePhxMirror.Mirror do
   # learns about the people who never authored anything: they are the readers
   # waiting to sign in, and an administrator links their identities before they
   # do.
-  defp identities_query(opts) do
+  defp identities_rows(opts) do
     from(p in Page,
       where: not is_nil(p.author_account_id),
       select: %{account_id: p.author_account_id, display_name: p.author_name}
@@ -1422,8 +1458,14 @@ defmodule ConfluencePhxMirror.Mirror do
     )
     |> subquery()
     |> identities_matching(Keyword.get(opts, :query))
-    |> group_by([i], i.account_id)
-    |> select([i], %{account_id: i.account_id, display_name: max(i.display_name)})
+  end
+
+  defp identities_grouped(opts), do: identities_rows(opts) |> group_by([i], i.account_id)
+
+  # The name a person is drawn under: the greatest one the content gave them, and
+  # the account id when no row had a name at all.
+  defp identities_order(query) do
+    order_by(query, [i], asc: coalesce(max(i.display_name), i.account_id))
   end
 
   # A name Confluence shows and an account id the permissions name are both

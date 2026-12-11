@@ -110,8 +110,8 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
 
     measurements =
       for {path, budget} <- screens do
-        %{count: count, ms: ms, queries: queries} = measure(admin, path)
-        %{path: path, count: count, ms: ms, queries: queries, budget: budget}
+        measurement = measure(admin, path)
+        Map.merge(measurement, %{path: path, budget: budget})
       end
 
     report(measurements)
@@ -139,13 +139,66 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
     conn = build_conn() |> init_test_session(%{user_id: admin.id})
     _ = get(conn, path)
 
+    {request_us, _} = :timer.tc(fn -> get(conn, path) end)
+    spans = attach_spans()
+
     {us, {result, queries}} =
       :timer.tc(fn -> QueryCounter.collect(fn -> live(conn, path) end) end)
 
-    assert {:ok, _view, _html} = result
+    %{mount: mount, render: render} = detach_spans(spans)
 
-    %{count: length(queries), ms: us / 1000, queries: queries}
+    assert {:ok, _view, html} = result
+
+    %{
+      count: length(queries),
+      ms: us / 1000,
+      request: request_us / 1000,
+      kb: byte_size(html) / 1024,
+      queries: queries,
+      mount: mount,
+      render: render
+    }
   end
+
+  # LiveView's own spans, which say how much of a slow screen is its mount (the
+  # assigns it builds) and how much is drawing them. A screen slow in mount is a
+  # question to the mirror; one slow in render is its template.
+  @spans [[:phoenix, :live_view, :mount, :stop], [:phoenix, :live_view, :render, :stop]]
+
+  defp attach_spans do
+    test = self()
+    id = System.unique_integer([:positive])
+
+    :telemetry.attach_many(
+      {__MODULE__, :spans, id},
+      @spans,
+      fn event, measurements, _metadata, _config ->
+        send(test, {:span, event, measurements[:duration]})
+      end,
+      nil
+    )
+
+    id
+  end
+
+  defp detach_spans(id) do
+    :telemetry.detach({__MODULE__, :spans, id})
+    drain_spans(%{mount: 0.0, render: 0.0})
+  end
+
+  defp drain_spans(acc) do
+    receive do
+      {:span, [:phoenix, :live_view, :mount, :stop], duration} ->
+        drain_spans(%{acc | mount: acc.mount + millis(duration)})
+
+      {:span, [:phoenix, :live_view, :render, :stop], duration} ->
+        drain_spans(%{acc | render: acc.render + millis(duration)})
+    after
+      0 -> acc
+    end
+  end
+
+  defp millis(native), do: System.convert_time_unit(native, :native, :microsecond) / 1000
 
   defp report(measurements) do
     IO.puts(
@@ -153,13 +206,23 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
         "(the milliseconds are the whole `live/2`: the request, then the socket)"
     )
 
-    for %{path: path, count: count, ms: ms, queries: queries} <- measurements do
-      IO.puts("    #{String.pad_trailing(path, 34)} #{count} statements, #{round(ms)} ms")
+    for %{path: path, count: count, ms: ms, queries: queries} = screen <- measurements do
+      IO.puts(
+        "    #{String.pad_trailing(path, 34)} #{count} statements, #{round(ms)} ms, " <>
+          "#{Float.round(screen.kb, 1)} KB"
+      )
 
       # A screen that is slow to draw and cheap in SQL is slow in Elixir, and a
       # screen that is slow in one statement says which one here — the whole
       # point of printing this next to the count.
-      if ms > @slow_ms, do: print_slowest(queries)
+      if ms > @slow_ms do
+        IO.puts(
+          "        the page request #{round(screen.request)} ms; in the socket: " <>
+            "mount #{round(screen.mount)} ms, render #{round(screen.render)} ms"
+        )
+
+        print_slowest(queries)
+      end
     end
   end
 

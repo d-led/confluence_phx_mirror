@@ -310,11 +310,12 @@ defmodule ConfluencePhxMirrorWeb.Admin.IdentitiesLive do
   defp load(socket) do
     page_number = socket.assigns[:people_page] || 1
     query = socket.assigns[:people_query] || ""
+    {people, total} = people(page_number, query)
 
     assign(socket,
-      people: people(page_number, query),
+      people: people,
       people_page: page_number,
-      people_total: Mirror.count_people(query: query)
+      people_total: total
     )
   end
 
@@ -328,20 +329,24 @@ defmodule ConfluencePhxMirrorWeb.Admin.IdentitiesLive do
   defp people(page_number, query) do
     offset = (page_number - 1) * @page_size
 
-    page = Mirror.people(limit: @page_size, offset: offset, query: query)
+    %{items: page, total: total} =
+      Mirror.people_page(limit: @page_size, offset: offset, query: query)
+
     accounts = Accounts.users_by_identity(Enum.map(page, & &1.account_id))
     names = accounts |> Map.values() |> Enum.flat_map(&identities_of/1) |> Mirror.identity_names()
 
-    page
-    |> Enum.map(fn person ->
-      holder = Map.get(accounts, person.account_id)
+    rows =
+      Enum.map(page, fn person ->
+        holder = Map.get(accounts, person.account_id)
 
-      person
-      |> Map.put(:account_email, holder && holder.email)
-      |> Map.put(:account_id_here, holder && holder.id)
-      |> Map.put(:siblings, siblings(person, holder, names))
-      |> Map.put(:dom_key, dom_key(person.account_id))
-    end)
+        person
+        |> Map.put(:account_email, holder && holder.email)
+        |> Map.put(:account_id_here, holder && holder.id)
+        |> Map.put(:siblings, siblings(person, holder, names))
+        |> Map.put(:dom_key, dom_key(person.account_id))
+      end)
+
+    {rows, total}
   end
 
   # The identity an account signs in with, plus the ones an administrator linked

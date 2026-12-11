@@ -170,10 +170,28 @@ count held still between a 1 000-page fixture and a 10 000-page one, which is
 the property the budgets stand for — a count that moves with the content is a
 screen reading its whole table.
 
-The report prints the wall time beside the count, and for any screen over 100 ms
-the three statements it spent that time in. The count says a screen does not ask
-too often; only the stopwatch says whether the plan reads the table — see
+The report prints the wall time and the response size beside the count, and for
+any screen over 100 ms it adds the split and the three statements that time went
+into:
+
+```
+    /admin/identities                  19 statements, 101 ms, 43.9 KB
+        the page request 47 ms; in the socket: mount 47 ms, render 1 ms
+        22 ms  SELECT s0."account_id", max(s0."display_name"), count(*) OVER () ...
+```
+
+The count says a screen does not ask too often; only the stopwatch says whether
+the plan reads the table — see
 [the screens that counted the whole table](#the-screens-that-counted-the-whole-table-2026-12-11).
+
+The split is LiveView's own `[:phoenix, :live_view, :mount]` and `[:render]`
+spans, plus a timed `get/2` for the request that paints the page. The three
+numbers are not the total: a screen that loads in `handle_params`, or a periodic
+tick that lands while the socket connects, is outside both spans — `/admin`
+reports 26 + 32 + 1 against 125 ms, and the difference is the dashboard's own
+15-second `:progress`/`:stats` timers and the harness. Read the split as "is the
+template the cost?" (render 1 ms says no) rather than as an accounting of every
+millisecond.
 
 The suite is tagged `:scale` and excluded from `mix test`; `MIX_TEST_PARTITION=scale`
 gives it its own database (`confluence_phx_mirror_testscale`) so it cannot
@@ -378,14 +396,27 @@ the join's accident (`is_nil(p.deleted_at)` is true for a missing row, so a spac
 with no pages survived the join and one whose pages are all trashed did not);
 it is written out now, and `spaces_by_last_sync_test.exs` pins it.
 
+The third was a screen asking its own expensive question twice: `/admin/identities`
+wanted a page of people *and* how many there are, and each was the same group-by
+over every page, so a page visit read the pages four times (twice per draw). Both
+questions now ride in one statement — `Mirror.people_page/1` puts the total in the
+page as `count(*) OVER ()`, which counts the rows of the whole grouped set — and
+the screen went from 23 statements to 19, with the aggregate running twice per
+visit instead of four. A page past the end carries no rows and therefore no total,
+so that one case asks the count on its own.
+
 What is left on those screens is not a scan. Trash and spaces are flat between a
 1 000-page fixture and a 40 000-page one (13 → 14 ms, 19 → 20 ms).
-`/admin/identities` is 163 ms at 40 000 pages, of which 54 ms is three runs of
-the 18 ms aggregate: the rest is neither SQL nor the index and is the next thing
-to look at — though the fixture's 40 000 pages are not a real mirror's few
-hundred people. `/admin` goes 88 → 164 ms while its most expensive statement is
-6 ms: thirty-nine small statements each getting slightly dearer, a candidate for
-one statement per card rather than one per number, not a defect.
+`/admin/identities` is 101 ms at 40 000 pages, all of it in its two loads (request
+47 ms, socket mount 47 ms; render 1 ms) — the fixture's 40 000 pages are not a
+real mirror's few hundred people, so this is the fixture's shape twice, not a
+plan. `/admin` is the one number here that is not the screen: 125 ms measured, of
+which the request (26 ms) and the mount (32 ms) are 58 and its most expensive
+statement is 6 ms — the rest is the dashboard's own fifteen-second
+`:progress`/`:stats` ticks landing while the socket connects, which is why the
+same run reports 125 and 214 ms on different attempts. Its thirty-nine small
+statements are still worth folding into one per card rather than one per number;
+that is a candidate, not a defect.
 
 ### Where the wall is
 

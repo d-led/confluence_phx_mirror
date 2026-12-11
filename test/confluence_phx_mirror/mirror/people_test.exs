@@ -50,4 +50,57 @@ defmodule ConfluencePhxMirror.Mirror.PeopleTest do
 
     assert Enum.map(Mirror.known_identities(), & &1.display_name) == ["Sam Rivera"]
   end
+
+  describe "a page of people and how many there are" do
+    test "is the page the list shows, with the total the pager needs" do
+      space = space_fixture()
+
+      for {name, id} <- [{"Ada Okafor", "557058:ada"}, {"Luis Ferreira", "557058:luis"}] do
+        page_fixture(space, %{author_name: name, author_account_id: id})
+      end
+
+      assert %{items: [%{display_name: "Ada Okafor"}], total: 2} =
+               Mirror.people_page(limit: 1, offset: 0)
+    end
+
+    test "counts a person once however many pages name them" do
+      space = space_fixture()
+
+      for _ <- 1..3 do
+        page_fixture(space, %{author_name: "Jane Doe", author_account_id: "557058:jane"})
+      end
+
+      assert %{items: [%{display_name: "Jane Doe"}], total: 1} = Mirror.people_page()
+    end
+
+    test "a page past the end still knows how many there are" do
+      space = space_fixture()
+      page_fixture(space, %{author_name: "Jane Doe", author_account_id: "557058:jane"})
+
+      assert %{items: [], total: 1} = Mirror.people_page(limit: 10, offset: 40)
+    end
+
+    test "agrees with the list and the count asked separately" do
+      space = space_fixture()
+
+      for {name, id} <- [{"Ada Okafor", "557058:ada"}, {"Luis Ferreira", "557058:luis"}] do
+        page_fixture(space, %{author_name: name, author_account_id: id})
+      end
+
+      assert %{items: items, total: total} = Mirror.people_page(limit: 10)
+      assert items == Mirror.people(limit: 10)
+      assert total == Mirror.count_people()
+    end
+
+    test "the filter narrows the page and the total together" do
+      space = space_fixture()
+
+      for {name, id} <- [{"Ada Okafor", "557058:ada"}, {"Luis Ferreira", "557058:luis"}] do
+        page_fixture(space, %{author_name: name, author_account_id: id})
+      end
+
+      assert %{items: [%{display_name: "Ada Okafor"}], total: 1} =
+               Mirror.people_page(query: "ada")
+    end
+  end
 end

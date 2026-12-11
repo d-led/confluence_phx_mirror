@@ -35,12 +35,12 @@ defmodule ConfluencePhxMirrorWeb.Api.V1.IdentityController do
       offset = offset(params)
       query = params["q"]
 
-      people = Mirror.people(limit: limit, offset: offset, query: query)
-      accounts = Accounts.users_by_identity(Enum.map(people, & &1.account_id))
+      people = Mirror.people_page(limit: limit, offset: offset, query: query)
+      accounts = Accounts.users_by_identity(Enum.map(people.items, & &1.account_id))
 
       json(conn, %{
-        "items" => Enum.map(people, &identity_json(&1, Map.get(accounts, &1.account_id))),
-        "total" => Mirror.count_people(query: query),
+        "items" => Enum.map(people.items, &identity_json(&1, Map.get(accounts, &1.account_id))),
+        "total" => people.total,
         "limit" => limit,
         "offset" => offset
       })
