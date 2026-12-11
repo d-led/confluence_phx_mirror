@@ -101,6 +101,24 @@ defmodule ConfluencePhxMirror.Sync.ChildChangesTest do
 
       refute CommentedSource.filename() in names
     end
+
+    # The page's own comments are read in one statement; a comment the mirror
+    # holds under another page is not in that read, and has to be found anyway —
+    # its id is the site's, so a row found by id is moved rather than written a
+    # second time under a new one.
+    test "a comment the mirror holds under another page is moved, not duplicated" do
+      elsewhere = page!(1006)
+      comment_fixture(elsewhere, %{confluence_id: CommentedSource.comment_id()})
+
+      assert {:ok, _run} =
+               Sync.run(:page, confluence_id: CommentedSource.page_id(), source: CommentedSource)
+
+      comments =
+        Repo.all(from(c in Comment, where: c.confluence_id == ^CommentedSource.comment_id()))
+
+      assert [comment] = comments
+      assert comment.page_id == page!(CommentedSource.page_id()).id
+    end
   end
 
   describe "a page whose details were never read" do

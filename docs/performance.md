@@ -570,9 +570,9 @@ Three findings came out of counting it:
   snapshot: **1 215 → 1 053** statements.
 
 What is left is structural: two transactions per page (the page row and its
-details, which must be able to fail apart), and the details pass reading and
-rewriting a page's comments, restrictions and attachments one page at a time.
-Batching either is a change to what a crash leaves behind, not a query rewrite.
+details, which must be able to fail apart), the details pass reading and
+rewriting a page's restrictions and files one page at a time, and a comment
+written as a row and then a body.
 
 The rounds together, for the same 40 demo pages:
 
@@ -582,6 +582,23 @@ The rounds together, for the same 40 demo pages:
 | an incremental run, 39 pages changed, no label changes | 1 024 | 827 | 26.2 → 21.2 |
 
 with a label-clearing bug fixed on the way.
+
+### A comment is looked up once, not once per comment (2026-12-11)
+
+A comment is a row before it is a body — its files point at the row, and the
+body is rendered once they are known — so the writer looked the row up by the
+site's id first. That was one `SELECT` per comment, and another per reply to find
+the comment it answers. A page with a 60-comment thread cost **264 statements**
+to re-read, **120 of them reading comments**.
+
+Both questions are now answered from one read of the page's comments (its
+`page_id` and the ids the site listed), with the by-id lookup kept as a fallback
+for a comment this page did not list last time. That fallback is not decoration:
+a comment's id is the site's, so a comment the mirror already holds under another
+page is *moved* rather than written twice under a new row —
+`child_changes_test.exs` holds it. The same page now costs **147 statements**,
+**2 of them reading comments**, and the read is one per page with a thread, not
+per comment.
 
 ### The directory prices the page, not the mirror (2026-12-11)
 

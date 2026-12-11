@@ -3064,9 +3064,11 @@ defmodule ConfluencePhxMirror.Sync do
   # page body they annotate, are all-or-nothing.
   defp store_comments(comment_dtos, source, space, page, context, opts) do
     Repo.transaction(fn ->
+      known = comments_already_mirrored(page, comment_dtos)
+
       {kept, attachment_errors} =
         Enum.reduce(comment_dtos, {[], []}, fn dto, {kept, errors} ->
-          comment = upsert_comment(dto, page)
+          comment = upsert_comment(dto, page, known)
           {files, file_errors} = mirror_comment_files(source, space, page, comment, dto)
           store_comment_body(comment, dto, files, context, space, page)
 
@@ -3085,7 +3087,21 @@ defmodule ConfluencePhxMirror.Sync do
     end)
   end
 
-  defp upsert_comment(dto, page) do
+  # The rows this page's comments already have, in one statement: a page with a
+  # long thread was a `SELECT` per comment to find the row it was about to
+  # update. Nothing is read for a page the site says has no comments, which is
+  # most of them.
+  defp comments_already_mirrored(_page, []), do: %{}
+
+  defp comments_already_mirrored(page, comment_dtos) do
+    ids = Enum.map(comment_dtos, & &1.id)
+
+    from(c in Comment, where: c.page_id == ^page.id and c.confluence_id in ^ids)
+    |> Repo.all()
+    |> Map.new(&{&1.confluence_id, &1})
+  end
+
+  defp upsert_comment(dto, page, known) do
     attrs = %{
       confluence_id: dto.id,
       page_id: page.id,
@@ -3098,14 +3114,18 @@ defmodule ConfluencePhxMirror.Sync do
       synced_at: now()
     }
 
-    comment = Repo.get_by(Comment, confluence_id: dto.id) || %Comment{}
+    # A comment's id is the site's, and a comment answers another — so the row is
+    # looked for by id, not by the page it arrived with: the fallback matters for
+    # a comment this page did not list last time, and costs nothing otherwise.
+    comment =
+      Map.get(known, dto.id) || Repo.get_by(Comment, confluence_id: dto.id) || %Comment{}
 
     {:ok, comment} =
       comment
       |> Comment.changeset(attrs)
       |> Repo.insert_or_update()
 
-    resolve_comment_parent(comment, dto.parent_id)
+    resolve_comment_parent(comment, dto.parent_id, known)
     comment
   end
 
@@ -3152,10 +3172,17 @@ defmodule ConfluencePhxMirror.Sync do
     |> Repo.delete_all()
   end
 
-  defp resolve_comment_parent(_comment, nil), do: :ok
+  defp resolve_comment_parent(_comment, nil, _known), do: :ok
 
-  defp resolve_comment_parent(comment, parent_confluence_id) do
-    case Repo.get_by(Comment, confluence_id: parent_confluence_id) do
+  defp resolve_comment_parent(comment, parent_confluence_id, known) do
+    # A reply's parent is usually another comment of the same page, so the read
+    # above has it; a parent that arrived in this same pass is not in that read,
+    # and the lookup is what finds the row just written.
+    parent =
+      Map.get(known, parent_confluence_id) ||
+        Repo.get_by(Comment, confluence_id: parent_confluence_id)
+
+    case parent do
       nil -> :ok
       parent -> comment |> Ecto.Changeset.change(parent_id: parent.id) |> Repo.update()
     end
