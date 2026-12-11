@@ -593,8 +593,8 @@ The rounds together, for the same 40 demo pages:
 
 | run | statements before | after | per page |
 | --- | --- | --- | --- |
-| an initial snapshot | 1 386 | 1 055 | 34.6 → 26.4 |
-| an incremental run, 39 pages changed, no label changes | 1 024 | 673 | 26.2 → 17.3 |
+| an initial snapshot | 1 386 | 1 013 | 34.6 → 25.3 |
+| an incremental run, 39 pages changed, no label changes | 1 024 | 668 | 26.2 → 17.1 |
 
 with a label-clearing bug fixed on the way.
 
@@ -656,6 +656,21 @@ Two changes, one per question:
 Neither change moves the statement count much on the demo — two mentions, forty
 pages — which is exactly why it is written down here with a cost per call instead:
 the count was never the problem.
+
+### A titled link read the page it pointed at (2026-12-12)
+
+The last lookup in that context that answered with more than the question asked.
+A body's `/display/KEY/Title` links were resolved through
+`Mirror.find_page_by_title/2`, which answers with the page — **both bodies** — and
+preloads its space, because a caller may want to render it. A link only needs a
+URL, and one page can carry a dozen of them.
+
+`Mirror.page_ref_by_title/2` asks for the three columns a URL is built from, in
+one statement and one row, and the renderer takes either shape from a lookup. The
+demo's incremental run: **9 statements fewer** (the space preload), and two bodies
+per titled link no longer read. An initial import sees no change at all, and that
+is the tell: a title the mirror does not hold yet answers with no row, so there was
+never a preload to save.
 
 ### A comment is looked up once, not once per comment (2026-12-11)
 

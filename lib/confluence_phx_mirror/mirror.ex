@@ -1819,6 +1819,26 @@ defmodule ConfluencePhxMirror.Mirror do
   end
 
   @doc """
+  The address of a page named by its space and title — what a link written that
+  way needs, and nothing else.
+
+  `find_page_by_title/2` answers with the page itself, both bodies included and
+  its space preloaded, because a caller may want to render it. A body's titled
+  links only need a URL, and one page can carry a dozen of them: this is that
+  question, asked as one row of three columns.
+  """
+  @spec page_ref_by_title(String.t(), String.t()) :: map() | nil
+  def page_ref_by_title(space_key, title) do
+    from(p in Page,
+      join: s in assoc(p, :space),
+      where: s.key == ^String.upcase(space_key) and p.title == ^title and is_nil(p.deleted_at),
+      limit: 1,
+      select: %{space_key: s.key, confluence_id: p.confluence_id, slug: p.slug}
+    )
+    |> Repo.one()
+  end
+
+  @doc """
   Inserts a page, or updates the one the mirror already holds for its Confluence
   id.
 

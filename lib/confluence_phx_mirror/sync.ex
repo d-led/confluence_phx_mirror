@@ -2741,7 +2741,7 @@ defmodule ConfluencePhxMirror.Sync do
       attachments: attachment_map,
       attachment_lookup: &Mirror.attachment_ref/2,
       attachment_title_lookup: &Mirror.attachment_ref_on_page/3,
-      title_lookup: &Mirror.find_page_by_title/2,
+      title_lookup: &Mirror.page_ref_by_title/2,
       space_lookup: &Mirror.get_space_by_key/1,
       person_lookup: &Mirror.person_page?/1,
       storage: dto.body.storage

@@ -1,0 +1,43 @@
+defmodule ConfluencePhxMirror.Mirror.PageRefTest do
+  @moduledoc """
+  A titled link is resolved to an address, not to a page: the three fields a URL
+  is built from, read as one row.
+
+  What a titled link must not do is read the page — a body can carry a dozen of
+  them and each one would drag two bodies and a preloaded space along for a URL.
+  """
+
+  use ConfluencePhxMirror.DataCase, async: true
+
+  import ConfluencePhxMirror.Fixtures
+
+  alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.Mirror.Page
+
+  test "answers with the address of the page it names" do
+    page =
+      page_fixture(space_fixture(%{key: "REF"}), %{
+        title: "Getting Started",
+        slug: "Getting+Started",
+        body_storage: "<p>never read for this question</p>",
+        body_export: "<p>never read for this question</p>"
+      })
+
+    assert %{space_key: "REF", confluence_id: confluence_id, slug: "Getting+Started"} =
+             Mirror.page_ref_by_title("ref", "Getting Started")
+
+    assert confluence_id == page.confluence_id
+  end
+
+  test "answers with nothing for a title no live page carries" do
+    space = space_fixture(%{key: "REF"})
+    trashed = page_fixture(space, %{title: "In The Bin"})
+
+    Repo.update_all(from(p in Page, where: p.id == ^trashed.id),
+      set: [deleted_at: DateTime.utc_now()]
+    )
+
+    assert Mirror.page_ref_by_title("REF", "In The Bin") == nil
+    assert Mirror.page_ref_by_title("REF", "No Such Page") == nil
+  end
+end

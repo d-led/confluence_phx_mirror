@@ -184,7 +184,13 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
           optional(:person_lookup) => (String.t() -> term()),
           optional(:title_lookup) => (String.t(), String.t() ->
                                         {:ok, ConfluencePhxMirror.Mirror.Page.t()}
-                                        | {:error, term()})
+                                        | {:error, term()}
+                                        | %{
+                                            space_key: String.t(),
+                                            confluence_id: integer(),
+                                            slug: String.t()
+                                          }
+                                        | nil)
         }
 
   @type link :: %{
@@ -1603,6 +1609,11 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
       _no_lookup -> nil
     end
   end
+
+  # A lookup answers with the address itself — the ingest's lean ref, which does
+  # not read the page's bodies — or, for a caller that has a page in hand, with
+  # the page: the same three fields either way.
+  defp ref_of(%{space_key: _space_key} = ref), do: ref
 
   defp ref_of({:ok, page}) when is_map(page) do
     %{space_key: page.space.key, confluence_id: page.confluence_id, slug: page.slug}
