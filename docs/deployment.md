@@ -415,6 +415,16 @@ Details that are easy to get wrong:
 * **Ports.** The proxy listens on 4180 and is the `http_service`; the mirror
   listens on 8080 inside the private network, `force_https = false` because
   Flycast is HTTP-only.
+* **`ECTO_IPV6=true` for a Fly Postgres.** `fly postgres attach` puts the app on
+  the private 6PN network, which is IPv6 only; without it Postgrex resolves the
+  host to an address it will not open and the release dies at the first query.
+  `config/runtime.exs` turns the variable into `socket_options: [:inet6]`, and
+  the live `fly.toml` sets it. A demo bringing an external (IPv4) database must
+  leave it unset.
+* **Migrations run once, as the `release_command`.** `[deploy] release_command =
+  "/app/bin/migrate"` runs before any Machine takes traffic; the Machines'
+  `CM_MIGRATE_ON_BOOT=false` says so, because `bin/server` would otherwise apply
+  the schema again on every restart.
 * **`OAUTH2_PROXY_EMAIL_DOMAINS="*"`** admits any GitHub account. Narrow it to a
   domain, or add `OAUTH2_PROXY_GITHUB_ORG` / `OAUTH2_PROXY_GITHUB_TEAM`.
 * **The trusted-proxy warning.** oauth2-proxy v7.15.5 logs a warning that

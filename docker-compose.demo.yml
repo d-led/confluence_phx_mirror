@@ -59,6 +59,8 @@ services:
       CM_SOURCE: demo
       MIRROR_AUTO_ADMIN: "true"
       CM_BOOTSTRAP_SYNC: "true"
+      # The migrate service above ran the schema; this one must not run it again.
+      CM_MIGRATE_ON_BOOT: "false"
     volumes:
       # Attachments and space icons; a fresh demo rebuilds them from the source.
       - demo-blobs:/app/var/mirror

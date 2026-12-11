@@ -53,13 +53,24 @@ primary_region = "ams"
 
 [deploy]
   # Once per deploy, before any Machine takes traffic: the step
-  # docs/operations.md calls "migrate as a deploy step". The release overlay
-  # leaves the Machine's own command as "start the server", so a restart never
-  # races a migration.
+  # docs/operations.md calls "migrate as a deploy step". The Machines' own
+  # command is `/app/bin/server`, which would migrate too — `CM_MIGRATE_ON_BOOT`
+  # in [env] is how it knows this has already happened, so a restart of several
+  # Machines at once cannot race.
   release_command = "/app/bin/migrate"
 
 [env]
   PHX_SERVER = "true"
+
+  # The release_command above applies the schema once per deploy, so the
+  # server's own start has nothing left to do. See rel/overlays/bin/server.
+  CM_MIGRATE_ON_BOOT = "false"
+
+  # A Fly Postgres attached with `fly postgres attach` answers on the private
+  # 6PN network, which is IPv6 only. Without this the release resolves the host
+  # to an address Postgrex will not open, and the deploy dies at the first
+  # query. config/runtime.exs turns it into `socket_options: [:inet6]`.
+  ECTO_IPV6 = "true"
   # The public host, which is the proxy's — links, cookies and the canonical
   # redirect all have to name the address a reader typed, not the internal one.
   PHX_HOST = "confluence-mirror.fly.dev"

@@ -112,6 +112,11 @@ spec:
               value: mirror.example.com
             - name: PORT
               value: "4000"
+            # The migrate Job below applies the schema once per release; the
+            # server's own start must not, or two pods starting together would
+            # migrate together. See rel/overlays/bin/server.
+            - name: CM_MIGRATE_ON_BOOT
+              value: "false"
             # Identity comes from oauth2-proxy's X-Forwarded-Email; trust it
             # only because the NetworkPolicy below admits nothing else.
             - name: CM_PROXY_AUTH

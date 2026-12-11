@@ -26,15 +26,17 @@ disk except the blob root you give it.
 ## One artifact, built once
 
 ```bash
-MIX_ENV=prod ./scripts/mix_release.sh     # deps, assets, digests, `mix release`
+./scripts/mix_release.sh          # deps, asset tooling, assets, digest, `mix release`
 bin/confluence_phx_mirror start
 ```
 
-`scripts/mix_release.sh` fetches production deps, compiles, digests and builds
-the assets, then produces the release. The `Dockerfile` in this repository is one
-example of that build — nothing in the application assumes Docker, Compose or a
-particular platform. Any process manager that can run the release binary with the
-environment below is a supported deployment.
+`scripts/mix_release.sh` is **the** build: it fetches production deps, the
+versioned esbuild and tailwind binaries, compiles, records what the build is,
+builds and digests the assets, then produces the release. The `Dockerfile` runs
+that same script (`RUN ./scripts/mix_release.sh`), so the image cannot be a
+build nobody tested; nothing in the application assumes Docker, Compose or a
+particular platform. Any process manager that can run the release binary with
+the environment below is a supported deployment.
 
 ## The environment is the contract
 
@@ -64,11 +66,24 @@ bin/confluence_phx_mirror eval "ConfluencePhxMirror.Release.migrate"
 ```
 
 The release ships that command as an overlay too, so it is one word everywhere:
-`bin/migrate` inside a container or a Machine. The image's own command only
-starts the server (`/app/bin/server`); Fly runs `/app/bin/migrate` as its
-`release_command`, Kubernetes as a Job, and a Compose or systemd deployment as a
-one-off `ExecStartPre`. Do not let N instances race each other at boot — see
-[deployment.md](deployment.md) for both platform configurations.
+`bin/migrate` inside a container or a Machine. A first deploy on an empty
+database server is `bin/setup` — create the database, then the schema. Before a
+deploy, see what it is about to run:
+
+```bash
+bin/confluence_phx_mirror eval "ConfluencePhxMirror.Release.migration_status"
+bin/confluence_phx_mirror eval "ConfluencePhxMirror.Release.migrate(step: 1)"
+bin/confluence_phx_mirror eval "ConfluencePhxMirror.Release.rollback(ConfluencePhxMirror.Repo, 20261211073910)"
+```
+
+`bin/server` applies the schema itself **unless** `CM_MIGRATE_ON_BOOT=false`, so a
+host with no deploy step of its own — a plain Docker host, a Compose file without
+a `migrate` service, a VM — upgrades itself on start. Every platform that already
+runs the step says so and keeps the boot out of it: Fly runs `/app/bin/migrate` as
+its `release_command`, Kubernetes as a Job, and a Compose or systemd deployment as
+a one-off service or `ExecStartPre`; all of them set the flag. Do not let N
+instances migrate at once — Ecto's advisory lock does not cover the migrations
+here, which build indexes `CONCURRENTLY` and disable it.
 
 Migrations are split by *when* they may run:
 

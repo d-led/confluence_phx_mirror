@@ -2,33 +2,39 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-# https://hexdocs.pm/distillery/guides/phoenix_walkthrough.html
-# https://hexdocs.pm/distillery/guides/upgrades_and_downgrades.html
-# https://hexdocs.pm/distillery/guides/running_migrations.html
-# + https://blog.appsignal.com/2018/10/16/elixir-alchemy-hot-code-reloading-in-elixir.html
+# The one release build. The image, CI and a laptop all run this script, so what
+# ships cannot drift from what was tested:
+#
+#   ./scripts/mix_release.sh
+#
+# `MIX_ENV` is exported here rather than left to the caller, because the two
+# other ways this file could be run — the Dockerfile and a release job — should
+# not have to remember it. The desktop bundle is a *different* release (its own
+# config and release definition) and is built by `scripts/package.sh`, not here.
 
 export MIX_ENV=prod
 
-# echo "--== Compile assets ==--"
-cd assets
-npm install
-cd ..
-
-echo "--== Phoenix setup ==--"
-#mix setup
+echo "--== Production deps ==--"
 mix deps.get --only prod
+
+# The esbuild and tailwind binaries, fetched by version into `_build`: not taken
+# from PATH, so the CSS a reviewer saw is the CSS that shipped.
+echo "--== Asset tooling ==--"
+mix assets.setup
+
+echo "--== Compile ==--"
 mix compile
 
-echo "--== Digest ==--"
-mix phx.digest
-mix assets.deploy
-
-# echo "--== Removing the existing release directory ==--"
-echo "--== Building the release ==--"
-
-# What the admin footer reports: git describe and the short commit here, since
-# there is a checkout; the Dockerfile passes the same values in as build
-# arguments because a build context has no .git.
+# What the admin footer reports: `git describe --tags --always --dirty` and the
+# short commit, from the checkout. The Dockerfile passes the same values in as
+# BUILD_* build arguments instead — a build context has no `.git`.
+echo "--== What this build is ==--"
 mix build.info
 
+# `npm ci`, tailwind, esbuild, digest: the alias in mix.exs, so a step added
+# there is a step added here.
+echo "--== Assets ==--"
+mix assets.deploy
+
+echo "--== The release ==--"
 mix release --force --overwrite

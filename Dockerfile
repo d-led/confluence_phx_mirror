@@ -97,8 +97,8 @@ COPY mix.exs mix.lock ./
 RUN mix deps.get --only prod
 
 # Compile-time configuration decides how dependencies are compiled, so it has
-# to be in place before deps.compile. runtime.exs deliberately is not copied
-# yet: it is read when the release boots, not when it is built.
+# to be in place before deps.compile. `runtime.exs` is not read here — it is read
+# when the release boots — so it is copied once the build needs it, below.
 RUN mkdir config
 COPY config/config.exs config/prod.exs config/
 RUN mix deps.compile
@@ -109,20 +109,20 @@ COPY rel rel
 COPY assets assets
 COPY --from=assets /assets/node_modules assets/node_modules
 
-# `assets.setup` fetches the standalone esbuild and tailwind binaries, so the
-# image bundles with the same versions a developer has locally. esbuild's comes
-# from the npm registry by its own Mix task; tailwind's from GitHub's releases,
-# where a redirect header larger than `:httpc`'s 10 KiB cap made the download
-# fail on a URL that was perfectly good. `mix assets.install` fetches that one
-# with Req, which follows the redirect and retries a transient failure itself,
-# so the build has no loop of its own to get stuck in.
-RUN mix assets.setup \
-  && mix compile \
-  && mix assets.deploy
-
+# The build is `scripts/mix_release.sh` — the same script a laptop and CI run, so
+# there is one definition of "a release" and the image cannot drift from it. It
+# fetches the esbuild and tailwind binaries by version (`assets.setup`; tailwind's
+# comes from a GitHub release whose oversized redirect header `:httpc` could not
+# follow, which is why `mix assets.install` fetches that one with Req), compiles,
+# records what this build is, builds and digests the assets, then produces the
+# release directory.
+#
+# `runtime.exs` has to be in place before `mix release` copies it into the
+# release; it is not needed earlier, and was deliberately absent while the
+# dependencies compiled.
 COPY config/runtime.exs config/
-RUN mix build.info \
-  && mix release
+COPY scripts scripts
+RUN ./scripts/mix_release.sh
 
 # --- what ships --------------------------------------------------------------
 FROM ${RUNNER_IMAGE} AS runtime

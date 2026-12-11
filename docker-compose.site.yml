@@ -63,6 +63,8 @@ services:
     environment:
       <<: *mirror-env
       PHX_HOST: ${PHX_HOST:-localhost}
+      # The migrate service above ran the schema; this one must not run it again.
+      CM_MIGRATE_ON_BOOT: "false"
       # What to mirror, and as whom.
       CM_SOURCE: http
       CM_CONFLUENCE_SITE: ${CM_CONFLUENCE_SITE:?set CM_CONFLUENCE_SITE}

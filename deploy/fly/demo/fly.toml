@@ -31,15 +31,21 @@ primary_region = "ams"
 
 [deploy]
   # Once per deploy, before any Machine takes traffic: the step
-  # docs/operations.md calls "migrate as a deploy step". The release overlay
-  # leaves the Machine's own command as "start the server", so a restart never
-  # races a migration.
+  # docs/operations.md calls "migrate as a deploy step".
   release_command = "/app/bin/migrate"
 
 [env]
   PHX_SERVER = "true"
   PHX_HOST = "confluence-mirror-demo.fly.dev"
   PORT = "8080"
+
+  # The release_command above applies the schema; the server's own start must
+  # not, or several Machines restarting together would migrate together.
+  CM_MIGRATE_ON_BOOT = "false"
+
+  # The demo brings its own DATABASE_URL (docs/deployment.md), so whether it
+  # needs IPv6 is that database's answer: set `ECTO_IPV6 = "true"` when it is a
+  # Fly Postgres on the private 6PN network, as the live app's fly.toml does.
 
   # The deployment mirrors the bundled demo snapshot, so it needs no Confluence
   # credentials, and the demo source is what lets the proxy-auth shortcut run in

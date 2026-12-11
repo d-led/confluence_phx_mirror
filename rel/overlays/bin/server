@@ -1,9 +1,25 @@
 #!/bin/sh
 #
 # The release as a web server: what a container, a Machine or a Pod runs.
-# PHX_SERVER is what config/runtime.exs waits for before it starts the
-# endpoint, so the same release can also be used as a one-off CLI.
+#
+# A host with no deploy step of its own — a plain Docker host, a Compose file
+# without a migrate service, a VM — has nobody else to bring the schema up to
+# date, so this does it before the server starts. That is what makes a new
+# release start on a provider without an operator.
+#
+# A platform that already runs `/app/bin/migrate` as its own step says so with
+# `CM_MIGRATE_ON_BOOT=false`: Fly's `release_command`, the Kubernetes Job and the
+# Compose `migrate` service all set it, because several instances migrating at
+# once is the race this default does not create for a single container.
+#
+# PHX_SERVER is what config/runtime.exs waits for before it starts the endpoint,
+# so the same release can also be used as a one-off CLI.
 set -eu
 
 cd -P -- "$(dirname -- "$0")"
+
+if [ "${CM_MIGRATE_ON_BOOT:-true}" != "false" ]; then
+  ./migrate
+fi
+
 PHX_SERVER=true exec ./confluence_phx_mirror start

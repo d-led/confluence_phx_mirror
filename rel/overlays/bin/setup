@@ -1,0 +1,11 @@
+#!/bin/sh
+#
+# A first deploy in one command: create the databases, then apply the schema.
+#
+# What a provider with no database of its own points its release step at —
+# `release_command = "/app/bin/setup"` — so one deploy brings up an empty host
+# and leaves it serving. On a database that already exists it is `migrate`.
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+exec ./confluence_phx_mirror eval "ConfluencePhxMirror.Release.setup"
