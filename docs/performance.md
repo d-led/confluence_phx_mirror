@@ -486,8 +486,10 @@ about 320 ms of SQL for those 40 pages. Per page that is: two transactions
 (`BEGIN`/`COMMIT` twice), the page's own upsert, its stale/details marks, links,
 labels, properties, then the details pass — restrictions read and rewritten,
 comments deleted and stored, attachments compared, `details_synced_at` written.
+Serially (one page at a time, so the per-page cost is visible) the database is
+**47 % of a run's wall time**: 438 ms of SQL inside 928 ms.
 
-Two findings came out of counting it:
+Three findings came out of counting it:
 
 * **Labels were three statements per label.** Insert the name (skipping one that
   exists), read back the id it might already have had, write the join row — twice
@@ -512,10 +514,22 @@ Two findings came out of counting it:
   lands. The read is back, with the reason written where the next person will
   look.
 
+* **The upsert asked for the row it had already been given.** The sync looks each
+  chunk's pages up in one statement (`existing_pages/1`) to decide what changed,
+  and then `upsert_page/2` asked again — a whole page row (two bodies included)
+  per changed page, to learn the id it was holding. The row now travels with the
+  decision (`page:` on the upsert) and only the three fields the write reads are
+  taken from it: its identity, and whether it was trashed, because a page the
+  site lists again is revived unless a person trashed it. The run went **1 295 →
+  1 256** statements.
+
 What is left is structural: two transactions per page (the page row and its
 details, which must be able to fail apart), and the details pass reading and
 rewriting a page's comments, restrictions and attachments one page at a time.
 Batching either is a change to what a crash leaves behind, not a query rewrite.
+
+The three rounds together: **1 386 → 1 256 statements** for the same 40 pages,
+34.6 → **31.4 per page**, with a label-clearing bug fixed on the way.
 
 ### The directory prices the page, not the mirror (2026-12-11)
 

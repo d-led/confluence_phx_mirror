@@ -2266,15 +2266,18 @@ defmodule ConfluencePhxMirror.Sync do
       select:
         {p.confluence_id, p.version_number, p.title, p.type, not is_nil(p.body_export),
          p.deleted_at, p.deleted_reason, p.absent_since, p.subtype, p.synced_at,
-         p.render_revision, p.live_embeds, p.external_url}
+         p.render_revision, p.live_embeds, p.external_url, p.id}
     )
     |> Repo.all()
     |> Map.new(fn {id, version, title, type, rendered?, deleted_at, reason, absent_since, subtype,
-                   synced_at, render_revision, live_embeds, external_url} ->
+                   synced_at, render_revision, live_embeds, external_url, db_id} ->
       current? = is_nil(absent_since) and (is_nil(deleted_at) or reason == "manual")
 
       {id,
        light(%{
+         db_id: db_id,
+         deleted_at: deleted_at,
+         deleted_reason: reason,
          version_number: version,
          title: title,
          type: type,
@@ -2293,19 +2296,21 @@ defmodule ConfluencePhxMirror.Sync do
   # above or from a page the caller already holds. The address is here for the
   # same reason as the rest: a row that needs nothing but a new address must not
   # be loaded to find that out.
-  defp light(%{
-         version_number: version,
-         title: title,
-         type: type,
-         rendered?: rendered?,
-         current?: current?,
-         subtype: subtype,
-         live_embeds: live_embeds,
-         synced_at: synced_at,
-         render_revision: render_revision,
-         external_url: external_url
-       }) do
-    %{
+  defp light(
+         %{
+           version_number: version,
+           title: title,
+           type: type,
+           rendered?: rendered?,
+           current?: current?,
+           subtype: subtype,
+           live_embeds: live_embeds,
+           synced_at: synced_at,
+           render_revision: render_revision,
+           external_url: external_url
+         } = row
+       ) do
+    Map.merge(row, %{
       version_number: version,
       title: title,
       type: type,
@@ -2316,11 +2321,14 @@ defmodule ConfluencePhxMirror.Sync do
       synced_at: synced_at,
       render_revision: render_revision,
       external_url: external_url
-    }
+    })
   end
 
   defp light(%Page{} = page) do
     light(%{
+      db_id: page.id,
+      deleted_at: page.deleted_at,
+      deleted_reason: page.deleted_reason,
       version_number: page.version_number,
       title: page.title,
       type: page.type,
@@ -2348,7 +2356,7 @@ defmodule ConfluencePhxMirror.Sync do
 
       change ->
         Repo.transaction(fn ->
-          page = must!(Mirror.upsert_page(space, attrs))
+          page = must!(Mirror.upsert_page(space, attrs, page: previous))
           page = must!(Mirror.replace_labels(page, dto.labels))
           # Labels and properties are stored before any page renders, so label
           # listings and property reports in a snapshot see the whole run.

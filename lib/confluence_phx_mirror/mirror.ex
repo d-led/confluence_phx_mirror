@@ -1818,8 +1818,8 @@ defmodule ConfluencePhxMirror.Mirror do
     end
   end
 
-  def upsert_page(space, attrs) do
-    page = Repo.get_by(Page, confluence_id: attrs.confluence_id) || %Page{}
+  def upsert_page(space, attrs, opts \\ []) do
+    page = page_to_write(attrs, opts)
 
     page
     |> Page.changeset(Map.put(attrs, :space_id, space.id))
@@ -1830,6 +1830,30 @@ defmodule ConfluencePhxMirror.Mirror do
     |> Ecto.Changeset.put_change(:slug, slug_of(attrs))
     |> revive_page()
     |> Repo.insert_or_update()
+  end
+
+  # A caller that has just looked the row up hands it over (`page:`) — the sync
+  # holds its whole chunk of rows, and asking again was a whole page row read per
+  # changed page. `page: nil` is the caller saying the mirror has none, which is
+  # what its own change decision already concluded. Only the three fields the
+  # write reads are taken: its identity, and whether it was trashed (a page that
+  # comes back is revived unless a person trashed it).
+  defp page_to_write(attrs, opts) do
+    case Keyword.fetch(opts, :page) do
+      {:ok, nil} ->
+        %Page{}
+
+      {:ok, known} ->
+        %Page{
+          id: Map.fetch!(known, :db_id),
+          deleted_at: Map.get(known, :deleted_at),
+          deleted_reason: Map.get(known, :deleted_reason)
+        }
+        |> Ecto.put_meta(state: :loaded)
+
+      :error ->
+        Repo.get_by(Page, confluence_id: attrs.confluence_id) || %Page{}
+    end
   end
 
   defp slug_of(attrs), do: Map.get(attrs, :slug) || Map.get(attrs, "slug") || ""
