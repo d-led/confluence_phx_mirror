@@ -170,6 +170,11 @@ count held still between a 1 000-page fixture and a 10 000-page one, which is
 the property the budgets stand for — a count that moves with the content is a
 screen reading its whole table.
 
+The report prints the wall time beside the count, and for any screen over 100 ms
+the three statements it spent that time in. The count says a screen does not ask
+too often; only the stopwatch says whether the plan reads the table — see
+[the screens that counted the whole table](#the-screens-that-counted-the-whole-table-2026-12-11).
+
 The suite is tagged `:scale` and excluded from `mix test`; `MIX_TEST_PARTITION=scale`
 gives it its own database (`confluence_phx_mirror_testscale`) so it cannot
 collide with another run. Everything is written inside one sandbox transaction
@@ -335,6 +340,52 @@ filtered "newest first" list wants the filter and the ordering in one index;
 the global index stays, because the home page's recent changes ask across every
 space. `explain (analyze, buffers)` on the exact statement is the check — a plan
 whose `Rows Removed by Filter` is the size of the table is the smell.
+
+### The screens that counted the whole table (2026-12-11)
+
+The admin suite pins *statements* per screen, and those held still from 1 000 to
+10 000 pages — but it also prints the wall time, and at 40 000 pages four screens
+were 10–25× their neighbours: `/admin` 152 ms, `/admin/spaces` 184–223 ms,
+`/admin/identities` 187–260 ms, `/admin/trash` 247–278 ms, against 10–24 ms for
+every other admin screen. Statements flat, time growing: that combination means a
+plan is reading the table, not that a screen asks too often. The report now names
+the three most expensive statements of any screen over 100 ms, and it named
+these:
+
+| screen | what it asked | before | after |
+|---|---|---|---|
+| `/admin/trash` | `count(*)` and the listing, `deleted_at is not null` | 35 ms, 10 174 buffers (to find nothing) | **0.004 ms**, 1 buffer |
+| `/admin/spaces` | distinct spaces holding a live page | 150 ms | **1.9 ms** |
+| `/admin/spaces` | 20 spaces with their page counts | 80 ms | **6.6 ms** |
+| `/admin/identities` | `group by author_account_id` over every page | 215 ms | **17 ms** |
+
+Two of those were indexes nobody had, because the column that filters them is
+`null` for nearly every row: `deleted_at is not null` is the trash and nothing
+else, so an index on that slice is empty when the trash is.
+`pages(space_id) where deleted_at is null` answers "does this space hold a live
+page" index-only instead of by walking the heap, and
+`pages(author_account_id, author_name)` answers "who does the content name" from
+1 MB rather than from 130 056 heap rows — a mirror's author ids repeat, which is
+why that index compresses.
+
+The other two were queries asking a *per-row* question with an aggregate over
+everything: `spaces_by_last_sync` summed every page in the mirror to put a count
+beside twenty spaces, and `count_mirrored_spaces` counted distinct spaces over a
+join with every page. Both now ask once per space — an existence probe, and a
+count inside the SELECT of the window — which is also why they shrink with the
+window instead of with the mirror. The rule for which spaces the list shows was
+the join's accident (`is_nil(p.deleted_at)` is true for a missing row, so a space
+with no pages survived the join and one whose pages are all trashed did not);
+it is written out now, and `spaces_by_last_sync_test.exs` pins it.
+
+What is left on those screens is not a scan. Trash and spaces are flat between a
+1 000-page fixture and a 40 000-page one (13 → 14 ms, 19 → 20 ms).
+`/admin/identities` is 163 ms at 40 000 pages, of which 54 ms is three runs of
+the 18 ms aggregate: the rest is neither SQL nor the index and is the next thing
+to look at — though the fixture's 40 000 pages are not a real mirror's few
+hundred people. `/admin` goes 88 → 164 ms while its most expensive statement is
+6 ms: thirty-nine small statements each getting slightly dearer, a candidate for
+one statement per card rather than one per number, not a defect.
 
 ### Where the wall is
 

@@ -80,6 +80,9 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
   # a plan that went from an index probe to a scan of a million rows.
   @sanity_ms 3_000
 
+  # Above this a screen is worth a line of explanation in the report.
+  @slow_ms 100
+
   setup_all do
     # The same long-lived owner the reader suite uses: seeding is minutes of
     # writing inside one transaction.
@@ -107,8 +110,8 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
 
     measurements =
       for {path, budget} <- screens do
-        %{count: count, ms: ms} = measure(admin, path)
-        %{path: path, count: count, ms: ms, budget: budget}
+        %{count: count, ms: ms, queries: queries} = measure(admin, path)
+        %{path: path, count: count, ms: ms, queries: queries, budget: budget}
       end
 
     report(measurements)
@@ -141,7 +144,7 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
 
     assert {:ok, _view, _html} = result
 
-    %{count: length(queries), ms: us / 1000}
+    %{count: length(queries), ms: us / 1000, queries: queries}
   end
 
   defp report(measurements) do
@@ -150,9 +153,27 @@ defmodule ConfluencePhxMirrorWeb.AdminScaleTest do
         "(the milliseconds are the whole `live/2`: the request, then the socket)"
     )
 
-    for %{path: path, count: count, ms: ms} <- measurements do
+    for %{path: path, count: count, ms: ms, queries: queries} <- measurements do
       IO.puts("    #{String.pad_trailing(path, 34)} #{count} statements, #{round(ms)} ms")
+
+      # A screen that is slow to draw and cheap in SQL is slow in Elixir, and a
+      # screen that is slow in one statement says which one here — the whole
+      # point of printing this next to the count.
+      if ms > @slow_ms, do: print_slowest(queries)
     end
+  end
+
+  defp print_slowest(queries) do
+    queries
+    |> Enum.sort_by(& &1.millis, :desc)
+    |> Enum.take(3)
+    |> Enum.each(fn entry ->
+      IO.puts("        #{round(entry.millis)} ms  #{one_line(entry.sql)}")
+    end)
+  end
+
+  defp one_line(sql) do
+    sql |> String.replace(~r/\s+/u, " ") |> String.slice(0, 150)
   end
 
   defp options do
