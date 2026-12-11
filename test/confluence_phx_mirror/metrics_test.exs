@@ -32,6 +32,15 @@ defmodule ConfluencePhxMirror.MetricsTest do
     assert measurements.database_bytes > 0
   end
 
+  # The gauges publish every ten seconds, so they ask the cheap question — and
+  # it must be the same number the screen shows, or the chart and the card
+  # disagree about what the mirror occupies.
+  test "the size a chart is given is the size the screen shows" do
+    resources = ConfluencePhxMirror.Resources
+
+    assert resources.database_bytes() == resources.database().bytes
+  end
+
   test "a run publishes the totals the moment it ends" do
     handler = {__MODULE__, :handle, System.unique_integer([:positive])}
 

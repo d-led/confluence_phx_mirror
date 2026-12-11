@@ -464,6 +464,18 @@ distribution before the requests/sec. Even so the figure moves with the machine
 view asks the database about its own page and nothing else; the chrome around it
 is the shell's, and the shell's answers are kept against the content version.
 
+### The gauges ask one question, not three
+
+The catalogue gauges are polled every ten seconds on a server
+(`catalogue_metrics`, set in `config/prod.exs`), and each poll used to read
+`Resources.database/0` — which weighs the whole default tablespace (a directory
+walk, 12 ms on a 179 MB mirror) and every user table (21 ms) to fill a struct —
+for the one number a chart reads. In-process against the Docker Postgres that
+was 6.4 ms on the demo catalogue and 27 ms on the 179 MB mirror; the new
+`Resources.database_bytes/0` asks `pg_database_size` alone (0.7 ms and 4.4 ms)
+and answers the same number, which `metrics_test.exs` holds the two to. The
+dashboard still asks the expensive question: it prints the breakdown.
+
 ### The pool is not a knob to turn up
 
 With seven statements per page and 15 connections, the database delivers about

@@ -90,6 +90,15 @@ defmodule ConfluencePhxMirror.Resources do
   (`CM_DATABASE_CAPACITY_GB`, see `database_capacity/0`).
   """
 
+  @database_bytes_doc """
+  How big the running database is, in bytes — the cheap half of `database/0`.
+
+  The catalogue gauges publish this every ten seconds, so it asks the cheapest
+  question that answers it. `database/0` also weighs the default tablespace
+  (12 ms on a 179 MB mirror, a directory walk) and every user table (21 ms),
+  which a chart does not read and a screen does.
+  """
+
   # Which figures can be asked of the store, decided when the adapter is — a
   # deployment's database is a catalogue, the tool's is a file, and the second
   # has no `pg_database_size/1` to call. Only the branch that can run is
@@ -120,6 +129,14 @@ defmodule ConfluencePhxMirror.Resources do
         _unreadable -> 0
       end
     end
+
+    @doc @database_bytes_doc
+    def database_bytes do
+      case ConfluencePhxMirror.Repo.config()[:database] do
+        path when is_binary(path) -> size_of(path)
+        _not_a_file -> 0
+      end
+    end
   else
     @doc @database_doc
     def database do
@@ -131,7 +148,8 @@ defmodule ConfluencePhxMirror.Resources do
         )
 
       # `pg_total_relation_size` per user table: a couple of catalogue lookups on
-      # a schema of a few dozen tables, which is why this can be asked per tick.
+      # a schema of a few dozen tables — 21 ms on a 179 MB mirror, so it is the
+      # screen's question, not the gauge's.
       %{rows: rows} =
         Ecto.Adapters.SQL.query!(
           ConfluencePhxMirror.Repo,
@@ -145,6 +163,18 @@ defmodule ConfluencePhxMirror.Resources do
         tablespace_bytes: tablespace_bytes,
         tables: Enum.map(rows, fn [name, size] -> {name, size} end)
       }
+    end
+
+    @doc @database_bytes_doc
+    def database_bytes do
+      %{rows: [[bytes]]} =
+        Ecto.Adapters.SQL.query!(
+          ConfluencePhxMirror.Repo,
+          "select pg_database_size(current_database())",
+          []
+        )
+
+      bytes
     end
   end
 
