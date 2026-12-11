@@ -665,7 +665,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
     <ul :if={@pages != []} class="space-y-2">
       <li :for={page <- @pages}>
         <.link
-          href={URLs.page_path(@space_key || page.space.key, page.confluence_id, page.slug)}
+          href={URLs.page_path(@space_key || row_space_key(page), page.confluence_id, page.slug)}
           class="group flex items-start gap-2"
         >
           <.icon
@@ -675,7 +675,7 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
           <span class="min-w-0">
             <span class="block truncate text-xs font-medium group-hover:text-primary">{page.title}</span>
             <span class="block text-[10px] text-base-content/70">
-              {@space_key || page.space.key} · {Time.ago(page.external_updated_at)}
+              {@space_key || row_space_key(page)} · {Time.ago(page.external_updated_at)}
             </span>
           </span>
         </.link>
@@ -683,6 +683,13 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
     </ul>
     """
   end
+
+  # A cross-space list (`Catalog.pages_with_label/3`) reads the key of each row's
+  # own space beside the fields the row draws; a space's own screens pass one key
+  # for the whole list, and a page that arrived as a row carries its preloaded
+  # space instead.
+  defp row_space_key(%{space_key: key}) when is_binary(key), do: key
+  defp row_space_key(%{space: %{key: key}}), do: key
 
   @doc """
   A mirrored page's own HTML.

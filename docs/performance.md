@@ -422,6 +422,54 @@ same run reports 125 and 214 ms on different attempts. Its thirty-nine small
 statements are still worth folding into one per card rather than one per number;
 that is a candidate, not a defect.
 
+### A catalog reads the fields it draws (2026-12-11)
+
+The browse screens selected whole page rows — `from(p in Page, …)` with no
+`select`, which is every column a page has, including `body_storage` and
+`body_text`. A row draws a title, a kind, a status, an author, a date, its
+labels and, on the blog card only, one line of the post's own text.
+
+Interleaved A/B over one space of 200 pages carrying 5.1 kB of text each, 30
+rounds alternating so the machine's load lands on both arms:
+
+```
+                        median   one page of 50 rows in memory
+whole rows              4.20 ms   405 KB
+the fields a card draws 1.93 ms    36 KB
+```
+
+On the 173 MB mirror the same page of rows (51 of them, the extra one is how
+`more?` is decided) moved 30 kB of row data to answer 7 kB of fields; the
+load-test spaces there carry small bodies, and a real space's row is ~1.9 kB of
+which almost all is body.
+
+So `Catalog.contents/2`, `pages_with_label/3`, `pages_by_author/3` and
+`attachments/2` select the fields their cards draw. The blog card's excerpt is
+the one body a list shows, and it is cut **in the database** —
+`substr(body_text, 1, 280)`, which both stores have — rather than slicing a
+whole body in Elixir. The page a file hangs off is drawn the same way: the
+attachments catalog preloaded each row's page *and its space*, two joins' worth
+of whole rows for a title and a link.
+
+Two consequences worth knowing:
+
+* A catalog row is a **map**, not a `%Page{}`. `id` and `space_id` stay because
+  the caller filters the window by the reader's permissions
+  (`Authorization.readable_pages/2`), and `space_key`/`space_name` ride along
+  because a label or an author is the one list that spans spaces — a row has to
+  name its own space for the link. `page_list` takes the key from the row when
+  the screen did not pass one for the whole list.
+* The label screen and the blog card read `excerpt`; the blog card renders 260 of
+  the 280 characters the query kept, the label card 160. `catalog_live_test.exs`
+  holds the blog to "a line of the post's own text, and not the rest of it", and
+  `page_controller_test.exs` holds a label to linking each row into its own
+  space.
+
+What is left on these screens is the *counting*, not the rows: a space overview
+counts attachments and labels over the whole space (3.6 ms and 3.2 ms on 200
+pages, and it grows), and the space catalog's own page read is now 1.9 ms of a
+25-90 ms screen — the rest of that screen is the shell and the tree.
+
 ### Where the wall is
 
 Latency at a fixed concurrency says nothing about capacity. The `throughput`

@@ -306,7 +306,7 @@ defmodule ConfluencePhxMirror.Catalog do
     |> join(:inner, [p], l in assoc(p, :label_records), as: :label)
     |> where([label: l], l.name == ^name)
     |> order_by([p], desc: p.external_updated_at)
-    |> preload(:space)
+    |> cards()
     |> page(opts)
   end
 
@@ -323,7 +323,7 @@ defmodule ConfluencePhxMirror.Catalog do
         (is_nil(p.author_account_id) and p.author_name == ^account_id)
     )
     |> order_by([p], desc: p.external_updated_at)
-    |> preload(:space)
+    |> cards()
     |> page(opts)
   end
 
@@ -350,6 +350,7 @@ defmodule ConfluencePhxMirror.Catalog do
     |> where_type(opts[:type])
     |> matching(opts[:q], &content_contains/2)
     |> order_by([p], ^order_contents(opts[:sort]))
+    |> cards()
     |> page(opts)
   end
 
@@ -372,7 +373,28 @@ defmodule ConfluencePhxMirror.Catalog do
     from(a in Attachment,
       join: p in assoc(a, :page),
       where: p.space_id == ^space_id and is_nil(p.deleted_at),
-      preload: [page: :space]
+      # The page a file hangs off is drawn, not read: its title and the three
+      # fields its link needs, rather than the row (and the two bodies) it is
+      # stored as. `page_id`, `page.id` and `page.space_id` stay for the
+      # readability filter the caller applies to the window.
+      select: %{
+        id: a.id,
+        page_id: a.page_id,
+        confluence_id: a.confluence_id,
+        filename: a.filename,
+        media_type: a.media_type,
+        byte_size: a.byte_size,
+        version_number: a.version_number,
+        external_updated_at: a.external_updated_at,
+        page: %{
+          id: p.id,
+          space_id: p.space_id,
+          confluence_id: p.confluence_id,
+          type: p.type,
+          slug: p.slug,
+          title: p.title
+        }
+      }
     )
     |> matching(opts[:q], &attachment_contains/2)
     |> order_by([a], asc: a.filename)
@@ -397,6 +419,40 @@ defmodule ConfluencePhxMirror.Catalog do
 
   defp matching(query, q, clause) do
     Enum.reduce(tokens(q), query, fn token, query -> clause.(query, contains(token)) end)
+  end
+
+  # What a catalog card draws, and nothing else.
+  #
+  # A page row carries two body columns — `body_storage` and `body_text` — that
+  # no list draws, and a page of 51 rows moved 30 kB of rows to answer 7 kB of
+  # fields on the 173 MB mirror. The blog card's excerpt is the one body a list
+  # shows, so it is cut in the database: 280 characters of it, not a whole body
+  # sliced in Elixir.
+  #
+  # `space_key` rides along because a cross-space list (a label, an author) links
+  # each row to its own space; a space's own catalog ignores it and links with the
+  # space the route named. `id` and `space_id` stay because the caller filters the
+  # window by the reader's permissions (`Authorization.readable_pages/2`). The
+  # space is joined by name, because the query it is added to may already carry
+  # joins of its own.
+  defp cards(query) do
+    query
+    |> join(:inner, [p], s in Space, as: :card_space, on: s.id == p.space_id)
+    |> select([p, card_space: s], %{
+      id: p.id,
+      space_id: p.space_id,
+      space_key: s.key,
+      space_name: s.name,
+      confluence_id: p.confluence_id,
+      type: p.type,
+      status: p.status,
+      title: p.title,
+      slug: p.slug,
+      author_name: p.author_name,
+      external_updated_at: p.external_updated_at,
+      labels: p.labels,
+      excerpt: fragment("substr(coalesce(?, ''), 1, 280)", p.body_text)
+    })
   end
 
   # Fetches one row more than asked for: the extra row is how `more?` knows

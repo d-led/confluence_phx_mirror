@@ -40,7 +40,7 @@
     <li :for={page <- @pages}>
       <.link
         navigate={
-          ConfluencePhxMirror.Mirror.URLs.page_path(page.space.key, page.confluence_id, page.slug)
+          ConfluencePhxMirror.Mirror.URLs.page_path(page.space_key, page.confluence_id, page.slug)
         }
         class="group flex items-start gap-3 px-4 py-3 transition hover:bg-base-200/40"
       >
@@ -53,10 +53,10 @@
         <span class="min-w-0 flex-1">
           <span class="block truncate text-sm font-medium group-hover:text-primary">{page.title}</span>
           <span class="mt-0.5 block truncate text-[11px] text-base-content/70">
-            {page.space.name} · updated {Time.ago(page.external_updated_at)}
+            {page.space_name} · updated {Time.ago(page.external_updated_at)}
           </span>
           <span class="mt-1 block line-clamp-1 text-xs text-base-content/70">
-            {String.slice(page.body_text || "", 0, 160)}
+            {String.slice(page.excerpt, 0, 160)}
           </span>
         </span>
       </.link>

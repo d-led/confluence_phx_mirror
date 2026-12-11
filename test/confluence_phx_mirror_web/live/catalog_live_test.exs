@@ -164,6 +164,27 @@ defmodule ConfluencePhxMirrorWeb.CatalogLiveTest do
 
       refute has_element?(view, "#catalog-results", "Release 2.0")
     end
+
+    # A post's card shows a line of its own text. The list brings the first 280
+    # characters of each body and no more, so a long post costs a long post's
+    # worth of nothing: the rest of the body is not read to draw two lines.
+    test "shows a line of the post's own text, and not the rest of it", %{conn: conn} do
+      product = space_fixture(%{name: "Product Hub"})
+      opening = "The release notes for the second version."
+      rest = String.duplicate("Detail. ", 500)
+
+      page_fixture(product, %{
+        title: "Release 2.0",
+        type: "blogpost",
+        slug: "release-2-0",
+        body_text: opening <> " " <> rest
+      })
+
+      {:ok, view, _html} = live(conn, ~p"/spaces/#{product.key}/blog")
+
+      assert has_element?(view, "#catalog-results", opening)
+      refute has_element?(view, "#catalog-results", String.trim(rest))
+    end
   end
 
   describe "a space's attachments" do

@@ -22,6 +22,33 @@ defmodule ConfluencePhxMirrorWeb.PageControllerTest do
     assert html =~ "Freshness"
   end
 
+  # A label is the one list that spans spaces, so each row has to name the space
+  # it came from: a link built for one space sends the reader to a page that
+  # space does not have.
+  test "a label lists pages from several spaces, each linked to its own", %{conn: conn} do
+    architecture = space_fixture(%{name: "Architecture", key: "ARCH"})
+    handbook = space_fixture(%{name: "Engineering Handbook", key: "ENG2"})
+
+    page_fixture(architecture, %{title: "System Overview", labels: ["design"]})
+    handbook_page = page_fixture(handbook, %{title: "Runbook", labels: ["design"]})
+
+    for page <- ConfluencePhxMirror.Mirror.pages_in_space(architecture.id),
+        do: ConfluencePhxMirror.Mirror.replace_labels(page, ["design"])
+
+    ConfluencePhxMirror.Mirror.replace_labels(handbook_page, ["design"])
+
+    document =
+      conn
+      |> get(~p"/labels/design")
+      |> html_response(200)
+      |> LazyHTML.from_fragment()
+
+    hrefs = document |> LazyHTML.query("a[href*='/pages/']") |> LazyHTML.attribute("href")
+
+    assert Enum.any?(hrefs, &String.starts_with?(&1, "/spaces/ARCH/pages/"))
+    assert Enum.any?(hrefs, &String.starts_with?(&1, "/spaces/ENG2/pages/"))
+  end
+
   test "the landing page searches from the top bar, where every other page does", %{conn: conn} do
     document = conn |> get(~p"/") |> html_response(200) |> LazyHTML.from_fragment()
 

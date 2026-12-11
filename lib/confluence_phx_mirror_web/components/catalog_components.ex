@@ -178,7 +178,7 @@ defmodule ConfluencePhxMirrorWeb.CatalogComponents do
             </span>
           </div>
           <p class="mt-1 line-clamp-2 text-sm leading-relaxed text-base-content/70">
-            {String.slice(post.body_text || "", 0, 260)}
+            {post.excerpt}
           </p>
           <%!-- `relative` keeps the label links clickable above the card-wide overlay. --%>
           <div class="relative z-10 mt-2 flex flex-wrap items-center gap-2">
