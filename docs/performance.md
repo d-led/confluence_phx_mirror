@@ -477,6 +477,46 @@ cards. Eight rows of that read were **36 kB** on the 130 000-page mirror and cam
 with a second statement for the spaces; the fields the cards draw are **1 kB**,
 with the space key in the same join.
 
+### What a sync spends per page (2026-12-11)
+
+The reader screens are measured to the statement; the ingest had never been.
+Counted with `QueryCounter` over the demo snapshot — 40 pages, 3 comments, 8
+attachments — a run issues **1 386 statements**, which is **34.6 per page**, and
+about 320 ms of SQL for those 40 pages. Per page that is: two transactions
+(`BEGIN`/`COMMIT` twice), the page's own upsert, its stale/details marks, links,
+labels, properties, then the details pass — restrictions read and rewritten,
+comments deleted and stored, attachments compared, `details_synced_at` written.
+
+Two findings came out of counting it:
+
+* **Labels were three statements per label.** Insert the name (skipping one that
+  exists), read back the id it might already have had, write the join row — twice
+  for a page with two labels, plus the array, plus its own transaction. They are
+  now three statements per *page*: one `insert_all` of the names, one read of
+  their ids, one `insert_all` of the join rows. On the 40-page run the labels
+  went from **211 statements to 120** and the run from 1 386 to **1 295**
+  (34.6 → 32.4 per page). The rewrite also fixed a real bug: `replace_labels/2`
+  wrote the denormalised `labels` array through `Changeset.change/2`, so a caller
+  holding the page as it was *before* the write had nothing to change — an empty
+  list left the old labels in the array. It is a `Repo.update_all/2` set now, and
+  `mirror/label_test.exs` holds the three cases (a list, a shared label, an empty
+  one).
+
+* **The cancellation check is 88 statements and stays.** A run asks the
+  `sync_runs` row about a cancel between every step — twice a page — and every
+  ask is a round trip. A run on this node is stopped by exiting its process
+  (`Sync.Runs`), so the row read looked like a round trip that cannot change the
+  answer; it was removed and two tests went red: `stop_test.exs` and
+  `page_failure_test.exs` hold a run on this node to noticing a cancel written
+  to the row **mid-page**, which is how a stop from another process or node
+  lands. The read is back, with the reason written where the next person will
+  look.
+
+What is left is structural: two transactions per page (the page row and its
+details, which must be able to fail apart), and the details pass reading and
+rewriting a page's comments, restrictions and attachments one page at a time.
+Batching either is a change to what a crash leaves behind, not a query rewrite.
+
 ### The directory prices the page, not the mirror (2026-12-11)
 
 Every card in the space directory says what its space holds, and that was

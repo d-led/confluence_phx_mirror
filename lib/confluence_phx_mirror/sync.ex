@@ -801,6 +801,13 @@ defmodule ConfluencePhxMirror.Sync do
     :ok
   end
 
+  # Asked between every step — twice a page — and each ask is a round trip, which
+  # is why skipping it for a run this node owns looked free (`Sync.Runs` stops
+  # those by exiting the process). It is not free: the row is also how a stop
+  # that arrives from anywhere else lands, and `stop_test.exs` and
+  # `page_failure_test.exs` hold a run on this node to noticing one written
+  # mid-page. The 88 statements a 40-page run spends on it are the price of a
+  # cancel that works from any process.
   defp cancel_requested?(run_id) do
     Repo.exists?(from(r in SyncRun, where: r.id == ^run_id and not is_nil(r.cancel_requested_at)))
   end

@@ -1889,36 +1889,50 @@ defmodule ConfluencePhxMirror.Mirror do
 
   @doc "Replaces the page's label set and keeps the denormalised array in sync."
   def replace_labels(page, label_names) do
-    names =
-      label_names
-      |> Enum.map(&Label.normalise/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.uniq()
-      |> Enum.sort()
+    names = prepare_labels(label_names)
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.transaction(fn ->
       from(pl in "page_labels", where: pl.page_id == ^page.id) |> Repo.delete_all()
 
-      Enum.each(names, fn name ->
-        label =
-          %Label{}
-          |> Label.changeset(%{name: name})
-          |> Repo.insert(on_conflict: :nothing, conflict_target: :name)
-          |> case do
-            {:ok, %Label{id: nil}} -> Repo.get_by!(Label, name: name)
-            {:ok, %Label{} = label} -> label
-          end
+      # One statement per page, not three per label. A page of two labels was an
+      # insert, a read for the id it might already have had, and a join row —
+      # twice — and a snapshot writes hundreds of thousands of them: on a 40-page
+      # run the labels alone were 211 statements (docs/performance.md).
+      if names != [] do
+        Repo.insert_all(
+          Label,
+          Enum.map(names, &%{name: &1, inserted_at: now, updated_at: now}),
+          on_conflict: :nothing,
+          conflict_target: :name
+        )
 
-        Repo.insert_all("page_labels", [%{page_id: page.id, label_id: label.id}],
+        ids = Repo.all(from(l in Label, where: l.name in ^names, select: l.id))
+
+        Repo.insert_all(
+          "page_labels",
+          Enum.map(ids, &%{page_id: page.id, label_id: &1}),
           on_conflict: :nothing,
           conflict_target: [:page_id, :label_id]
         )
-      end)
+      end
 
-      page
-      |> Ecto.Changeset.change(labels: names)
-      |> Repo.update!()
+      # Set rather than changed: a caller holding a stale struct (the page as it
+      # was before this write) would give `Changeset.change/2` nothing to do when
+      # the new list matches what that struct still says — which is how an empty
+      # list used to leave the old labels in the array.
+      Repo.update_all(from(p in Page, where: p.id == ^page.id), set: [labels: names])
+
+      %{page | labels: names}
     end)
+  end
+
+  defp prepare_labels(label_names) do
+    label_names
+    |> Enum.map(&Label.normalise/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   @doc "Replaces the outgoing links of a page and resolves targets already in the mirror."
