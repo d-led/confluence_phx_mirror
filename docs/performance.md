@@ -581,7 +581,6 @@ written as a row and then a body.
   pages now answers it for all of them (`Mirror.detail_presence/1`: three
   `EXISTS` probes per page, from each child table's `page_id` index), and a writer
   skips its clearing when the answer is "nothing there".
-
   The read is a shortcut, never an assumption: a caller that did not look passes
   nothing, and then every writer clears as it always did. That is also what keeps
   the other direction true — a page that *does* hold properties still loses the
@@ -589,12 +588,22 @@ written as a row and then a body.
   dropped"). Incremental run: **827 → 712** statements, and an initial snapshot
   is unchanged at 1 055 (nothing exists to probe).
 
+* **Every page asked who was watching it.** Notifying a changed page read its
+  subscribers — the page's own and its space's — one statement a page, forty a
+  run, to find out that nobody was watching. `Notifications.subscriptions_for_pages/1`
+  asks the batch's pages and spaces in one statement, and `page_changed/3` takes
+  that answer as `subscriptions:`; `nil` still means "read it here", which is what
+  a caller outside the sync does. Nothing is read at all when notifications are
+  switched off. `sync_test.exs` holds the case that matters, a page watched
+  through its space *and* through itself coming out of the one read. Initial
+  snapshot: **1 013 → 974**; incremental run: **668 → 639**.
+
 The rounds together, for the same 40 demo pages:
 
 | run | statements before | after | per page |
 | --- | --- | --- | --- |
-| an initial snapshot | 1 386 | 1 013 | 34.6 → 25.3 |
-| an incremental run, 39 pages changed, no label changes | 1 024 | 668 | 26.2 → 17.1 |
+| an initial snapshot | 1 386 | 974 | 34.6 → 24.4 |
+| an incremental run, 39 pages changed, no label changes | 1 024 | 639 | 26.2 → 16.4 |
 
 with a label-clearing bug fixed on the way.
 
@@ -703,6 +712,21 @@ Two things were paying for nothing:
 It is linear in body size, which is what makes it matter at scale: at 0.14 ms per
 kB rather than 0.23, a 20 kB page is 2.8 ms of CPU instead of 4.6, and 130 000 of
 them is six minutes rather than ten — and CPU, unlike a scan, parallelises.
+
+Two more ideas were measured on the same 232 kB body and **not kept**:
+
+* collecting the page's links in the same walk that rewrites it (instead of
+  `Floki.find("a[href]")` and then the rewrite) — five medians of eleven runs each
+  put the fused version at 53.1 ms against 53.4 ms, which is the noise of this
+  machine, for a custom tree walk in place of Floki's; it was reverted;
+* carrying the inter-tag whitespace through the parse inside its own markers
+  rather than base64-ing each run — unmeasurable on that body because a real
+  Confluence export contains **no** inter-tag whitespace runs at all (0 in 11 887
+  bytes of a real page). The encoding stays, since nothing showed it costs
+  anything.
+
+Which is the local lesson: a profile of the *parser* was worth trusting, and these
+two were guesses about it that the clock did not confirm.
 
 ### A comment is looked up once, not once per comment (2026-12-11)
 

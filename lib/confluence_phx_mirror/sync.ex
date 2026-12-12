@@ -2556,6 +2556,15 @@ defmodule ConfluencePhxMirror.Sync do
   # ---------------------------------------------------------------------------
 
   defp sync_details(source, entries, index, opts) do
+    # Who watches these pages, in one statement for the batch: a page's own
+    # subscribers were one read per page, and most pages have none.
+    opts =
+      Keyword.put(
+        opts,
+        :subscriptions,
+        Notifications.subscriptions_for_pages(Enum.map(entries, & &1.page))
+      )
+
     initial =
       {%{
          "attachments" => 0,
@@ -2770,7 +2779,7 @@ defmodule ConfluencePhxMirror.Sync do
       # page stays a `%Page{}` — for the mailer's own head and for both type
       # checkers, which otherwise see a plain map from here on.
       page = %Page{page | space: space}
-      {notifications, notification_errors} = notify(change, page, space)
+      {notifications, notification_errors} = notify(change, page, opts)
       audit_change(change, page, space, dto)
 
       {:ok,
@@ -2901,10 +2910,10 @@ defmodule ConfluencePhxMirror.Sync do
   defp written_id(%{dto: %{id: id}}), do: id
   defp written_id(%{confluence_id: id}), do: id
 
-  defp notify(:unchanged, _page, _space), do: {0, []}
+  defp notify(:unchanged, _page, _opts), do: {0, []}
 
-  defp notify(change, page, _space) do
-    results = Notifications.page_changed(page, change)
+  defp notify(change, page, opts) do
+    results = Notifications.page_changed(page, change, subscriptions: subscribers_of(page, opts))
 
     notification_errors =
       results
@@ -2914,6 +2923,15 @@ defmodule ConfluencePhxMirror.Sync do
     {length(results) - length(notification_errors), notification_errors}
   rescue
     error -> {0, [error("notification", page.confluence_id, Exception.message(error))]}
+  end
+
+  # What the batch's own read said about this page, when the batch read at all:
+  # `nil` is "not looked", and `page_changed/3` then asks per page itself.
+  defp subscribers_of(page, opts) do
+    case Keyword.get(opts, :subscriptions) do
+      nil -> nil
+      subscriptions -> Map.get(subscriptions, page.id)
+    end
   end
 
   # Text search covers every field a reader is likely to remember: body, labels,

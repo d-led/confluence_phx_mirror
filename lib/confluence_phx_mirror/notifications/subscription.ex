@@ -13,6 +13,8 @@ defmodule ConfluencePhxMirror.Notifications.Subscription do
   @target_types ~w(space page)
   @frequencies ~w(instant daily)
 
+  @type t :: %__MODULE__{}
+
   schema "subscriptions" do
     field :target_type, :string
     field :target_id, :integer

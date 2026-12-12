@@ -79,15 +79,55 @@ defmodule ConfluencePhxMirror.Notifications do
   Instant subscribers are queued for one debounced send (`EmailWorker.schedule/1`);
   daily subscribers are picked up by `ConfluencePhxMirror.Notifications.DigestWorker`.
   """
-  def page_changed(%Page{} = page, action) do
+  def page_changed(%Page{} = page, action, opts \\ []) do
     if enabled?() do
       page
-      |> subscribers()
+      |> subscribers(Keyword.get(opts, :subscriptions))
       |> Enum.filter(&may_read?(&1.user, page))
       |> Enum.map(&notify_subscriber(&1, page, action))
       |> Enum.reject(&match?({:error, _}, &1))
     else
       []
+    end
+  end
+
+  @doc """
+  Who watches these pages, and their spaces, read in one statement.
+
+  A sync notifies page by page and every page asked the same question about its
+  own subscribers: a run of forty pages was forty statements, one per page, to
+  find out that nobody was watching. The answer is keyed by the page's local id
+  and is what `page_changed/3` takes as `subscriptions:`. Nothing is read when
+  notifications are switched off, which is the case this saves most in.
+  """
+  @spec subscriptions_for_pages([Page.t()]) :: %{integer() => [Subscription.t()]}
+  def subscriptions_for_pages(pages) when is_list(pages) do
+    if enabled?() and pages != [] do
+      page_ids = Enum.map(pages, & &1.id)
+      space_ids = pages |> Enum.map(& &1.space_id) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+
+      watched =
+        from(s in Subscription,
+          join: u in assoc(s, :user),
+          where:
+            (s.target_type == "page" and s.target_id in ^page_ids) or
+              (s.target_type == "space" and s.target_id in ^space_ids),
+          preload: [user: u]
+        )
+        |> Repo.all()
+
+      # A page is watched through itself or through its space; the two sets are
+      # merged here so the notifier does not have to know which it is asking.
+      pages
+      |> Map.new(fn page ->
+        {page.id,
+         Enum.filter(watched, fn subscription ->
+           (subscription.target_type == "page" and subscription.target_id == page.id) or
+             (subscription.target_type == "space" and subscription.target_id == page.space_id)
+         end)}
+      end)
+    else
+      %{}
     end
   end
 
@@ -99,7 +139,11 @@ defmodule ConfluencePhxMirror.Notifications do
     Authorization.can_read_page?(Scope.for_user(user), page)
   end
 
-  defp subscribers(page) do
+  # `nil` is the caller saying it did not look, and then the subscribers of this
+  # page are read here; the sync hands over the batch's own answer instead.
+  defp subscribers(_page, subscriptions) when is_list(subscriptions), do: subscriptions
+
+  defp subscribers(page, nil) do
     from(s in Subscription,
       join: u in assoc(s, :user),
       where:

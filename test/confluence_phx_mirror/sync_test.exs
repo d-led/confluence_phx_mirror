@@ -847,6 +847,32 @@ defmodule ConfluencePhxMirror.SyncTest do
       assert {:ok, _run} = Sync.run(:page, confluence_id: 1002)
       refute Repo.exists?(from n in Notification, where: n.user_id == ^user.id)
     end
+
+    # A snapshot notifies page by page, and the subscribers of the whole batch are
+    # read once: the page watched *through its space* and the page watched
+    # *through itself* both have to come out of that one read.
+    test "a snapshot notifies the watchers of a page and of its space" do
+      demo_snapshot!()
+      page = Repo.get_by!(Page, confluence_id: 1002)
+
+      through_page = user_fixture(%{email: "page@example.com"})
+      through_space = user_fixture(%{email: "space@example.com"})
+
+      {:ok, _} = Notifications.subscribe(through_page, "page", page.id)
+      {:ok, _} = Notifications.subscribe(through_space, "space", page.space_id)
+
+      # A source that moves the listing's version, which is what makes a snapshot
+      # read the page at all.
+      assert {:ok, _run} = Sync.run(:snapshot, source: RelabelledSource)
+
+      notified =
+        Repo.all(from n in Notification, where: n.user_id in ^[through_page.id, through_space.id])
+
+      assert Enum.sort(Enum.map(notified, & &1.user_id)) ==
+               Enum.sort([through_page.id, through_space.id])
+
+      assert Enum.all?(notified, &(&1.subject =~ "Architecture Overview"))
+    end
   end
 
   describe "dynamic content" do
