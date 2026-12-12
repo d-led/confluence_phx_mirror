@@ -777,15 +777,62 @@ directory too (7 statements, 6 ms on a 300-space fixture).
 Latency at a fixed concurrency says nothing about capacity. The `throughput`
 profile asks for a fixed arrival rate and reports what the mirror answers with;
 raise `RPS` until p95 breaks and the p50 climbs with it — that is the knee, and
-it is queueing, not a slow query. On a development server it sat near 250 rps of
-mixed traffic (200 rps asked, 242 served, p95 418 ms; at 300 rps the p50 was
-already 1.3 s). What matters for a deployment is a release's capacity, measured
-the same way.
+it is queueing, not a slow query.
 
 ```bash
 k6 run -e PROFILE=throughput -e RPS=300 -e DURATION=60s \
   -e BASE_URL=http://localhost:4000 k6-load-tests/reader.js
 ```
+
+Measured on 2026-12-12 on an 8-core laptop whose load average was already
+between 12 and 14 — so k6, the mirror and the Docker Postgres shared fewer cores
+than there are — against the same mirrored site (130 057 pages, `POOL_SIZE=20`,
+scheduled sync off, reader rate limit raised out of the way). Offered rate is
+what k6 asked for, served is what came back; a dropped iteration is k6 giving up
+on an arrival slot because no worker was free, which is the clearest sign the
+mirror is the limit and not the test.
+
+| asked | served | median | p95 | p99 | dropped | rig |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | 99 | 88 ms | 170 ms | 295 ms | 0 | dev server |
+| 150 | 148 | 177 ms | 602 ms | 856 ms | 0 | dev server |
+| 200 | 196 | 600 ms | 1.02 s | 1.32 s | 70 | dev server |
+| 300 | **141** | 2.63 s | 13.6 s | 16.9 s | 4 225 | dev server |
+| 200 | 200 | 4.7 ms | 16 ms | 97 ms | 0 | release |
+| 350 | 348 | 5.7 ms | 349 ms | 676 ms | 0 | release |
+| 400 | 396 | 7.6 ms | 1.09 s | 1.45 s | 184 | release |
+| 500 | 490 | 11.4 ms | 1.35 s | 1.89 s | 481 | release |
+
+Three things to read off it.
+
+**The dev server's ceiling is a limit of the dev server.** It saturates a little
+under 200 rps served, and at 300 rps asked it serves *less* than it did at 200 —
+the signature of an offered rate past capacity, where the queue grows until
+arrivals are dropped rather than answered. The same build as a release answers
+200 rps with a 16 ms p95: a factor of two in rate and two orders of magnitude in
+tail latency, which is the `debug_heex_annotations` + reloader + request-line
+tax measured below (the same page is 58 653 bytes from the release and 118 893
+from the dev server). No dev-server number here is a capacity number.
+
+**On the release the knee is between 350 and 400 rps.** The median stays in
+single-digit milliseconds all the way to 500 — the requests themselves are not
+slowing down. What breaks is the tail: at 400 rps one request in twenty waits
+past a second while the median is 7.6 ms, which is queueing for something shared,
+not a query plan that changed.
+
+**Search is not the wall.** `hey -n 1500 -c 20` against `/search?q=rate` on the
+release: 458 rps, p95 100 ms, 1500 of 1500 answers `200`. The mixed `throughput`
+profile does not search at all, so this is the screen that would have been
+invisible: it is faster per request than the navigation mix, and the full text
+read behind it stays where the earlier sections put it.
+
+The earlier record in this document — 200 rps asked, 242 served, p95 418 ms on a
+dev server — was measured on a quieter machine, and its "242 served" for "200
+asked" is not a bonus: that version of the script built each page URL from the
+id, the mirror answered `302`, and every such iteration cost two requests. The
+script discovers `_links.webui` now, so served tracks asked. Both dev figures are
+true of their day; neither is a capacity, which is why the rig column is above
+the numbers and not in a footnote.
 
 ### The per-statement floor, measured (2026-12-10)
 
@@ -837,6 +884,30 @@ The same page, the same `hey -n` and the same database, measured on both:
 | --- | --- | --- | --- |
 | `mix phx.server` (dev) | 109 | 384 ms | 93,177 |
 | the release (`MIX_ENV=prod`) | 346 | 128 ms | 45,923 |
+
+The release in that table is the one to measure capacity with, and it is one
+build away from a checkout — `scripts/mix_release.sh`, then point it at the same
+database the dev server reads, with the request lines off and a site identity so
+pages resolve:
+
+```bash
+./scripts/mix_release.sh
+ulimit -n 65536                       # before starting, macOS defaults are low
+DATABASE_URL=ecto://postgres:postgres@localhost:5432/confluence_phx_mirror_dev_<site> \
+  SECRET_KEY_BASE=$(openssl rand -hex 64) POOL_SIZE=20 LOG_LEVEL=warning \
+  CM_CONFLUENCE_SITE=https://<site> CM_SOURCE=live CM_SYNC_INTERVAL_SECONDS=0 \
+  PHX_SERVER=true PORT=4100 \
+  _build/prod/rel/confluence_phx_mirror/bin/confluence_phx_mirror start
+```
+
+Two things a release does that a dev server does not, and both are correct: the
+`/wiki/rest/api/*` surface refuses an anonymous caller (`401`, the mirror's own
+API token or an OAuth access token is expected), and a request whose host
+resolves to no mirrored site is `404`. For a load run against a mirror of a real
+site, `MIRROR_AUTO_ADMIN=1` with `MIRROR_ALLOW_UNSAFE_IDENTITY=1` is the
+acknowledged way to give the reader an identity without a sign-in — the same
+reader the dev-server numbers above were taken with, which is what makes the two
+rows comparable.
 
 Three dev-only things account for it: `debug_heex_annotations` puts a comment
 per rendered component into the markup (`config/dev.exs` — twice the bytes, and
