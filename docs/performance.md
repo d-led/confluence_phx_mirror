@@ -161,10 +161,10 @@ Two traps worth knowing:
 ## Part 1: reader budgets in the suite
 
 ```bash
-scripts/profile.sh                        # the reader screens, at 1 000 × 1 000 pages
+scripts/profile.sh                        # the reader screens, 150 × 1 000 pages
 scripts/profile.sh --size 20x300          # the same screens, cheaply, while working
 scripts/profile.sh admin                  # the administrator's screens
-scripts/profile.sh all --size 1000x1000   # the size the budgets hold for
+scripts/profile.sh all --size 15x1000     # a third of the default
 scripts/profile.sh reader --cpu           # plus cprof and eprof of a page view
 ```
 

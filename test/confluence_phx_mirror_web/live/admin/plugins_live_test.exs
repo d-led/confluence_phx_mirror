@@ -116,6 +116,43 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLiveTest do
     assert has_element?(view, "#macro-attrs")
   end
 
+  # What is typed stays typed: the name and the parameters are what the next run
+  # is about, and a box that forgets them between two keystrokes is a box the
+  # operator fills in twice.
+  test "the macro's name and parameters stay in the box they were typed in", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    view |> element("#hook") |> render_change(%{"hook" => "macro"})
+
+    # Each box sends its own change; neither one clears the other.
+    view |> element("#macro-name") |> render_change(%{"macro_name" => "toc"})
+    view |> element("#macro-attrs") |> render_change(%{"macro_attrs" => ~s({"depth": 2})})
+
+    assert has_element?(view, "#macro-name[value='toc']")
+    assert render(view) =~ ~s({&quot;depth&quot;: 2})
+  end
+
+  # The parameters are JSON because that is how a page's macro parameters are
+  # stored; text that is not JSON is empty parameters, not a crash.
+  test "parameters that are not JSON are run as no parameters at all", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/plugins")
+
+    view |> form("#page-picker-form", q: "131089") |> render_submit()
+    view |> element("#hook") |> render_change(%{"hook" => "macro"})
+
+    html =
+      view
+      |> form("#evaluate-form",
+        hook: "macro",
+        macro_name: "toc",
+        macro_attrs: "depth two",
+        source: "inspect(macro)"
+      )
+      |> render_submit()
+
+    assert html =~ "toc"
+  end
+
   test "the draft box starts with a log-and-pass script, and switching hook swaps it until it is edited",
        %{
          conn: conn

@@ -596,14 +596,21 @@ defmodule ConfluencePhxMirrorWeb.MirrorComponents do
     """
   end
 
+  # The icon a file's media type earns, first match winning: a picture, a
+  # document, a table, an archive, and the plain clip for everything else.
+  @attachment_icons [
+    {"image/", "hero-photo"},
+    {"pdf", "hero-document"},
+    {"csv", "hero-table-cells"},
+    {"zip", "hero-archive-box"}
+  ]
+
   defp icon_for(media_type) do
-    cond do
-      String.starts_with?(media_type || "", "image/") -> "hero-photo"
-      String.contains?(media_type || "", "pdf") -> "hero-document"
-      String.contains?(media_type || "", "csv") -> "hero-table-cells"
-      String.contains?(media_type || "", "zip") -> "hero-archive-box"
-      true -> "hero-paper-clip"
-    end
+    type = media_type || ""
+
+    Enum.find_value(@attachment_icons, "hero-paper-clip", fn {mark, icon} ->
+      String.contains?(type, mark) && icon
+    end)
   end
 
   @doc """

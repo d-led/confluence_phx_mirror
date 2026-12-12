@@ -296,12 +296,15 @@ defmodule ConfluencePhxMirror.Audit do
   @doc "Who acted: a person's address, the system name, or a webhook."
   def actor(%{actor_type: "system", actor_label: label}), do: "#{label} (system)"
   def actor(%{actor_type: "webhook", actor_id: id}), do: "webhook ##{id}"
+  def actor(%{actor_type: "user"} = event), do: person(event)
+  def actor(%{actor_label: label}) when is_binary(label) and label != "", do: label
+  def actor(%{actor_type: type}), do: type
 
   # A person is three facts: the name they showed, the address they signed in
   # with, and the Atlassian account id that outlives both. Whatever the row has
   # is shown, in that order, so an old row (before these were recorded) still
   # reads as the label it always did.
-  def actor(%{actor_type: "user"} = event) do
+  defp person(event) do
     [event.actor_name, event.actor_email, event.actor_account_id]
     |> Enum.reject(&(is_nil(&1) or &1 == ""))
     |> case do
@@ -309,9 +312,6 @@ defmodule ConfluencePhxMirror.Audit do
       parts -> Enum.join(parts, " · ")
     end
   end
-
-  def actor(%{actor_label: label}) when is_binary(label) and label != "", do: label
-  def actor(%{actor_type: type}), do: type
 
   defp filter_query(queryable, query) when is_binary(query) do
     query

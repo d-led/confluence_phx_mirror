@@ -1316,35 +1316,25 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
     href = String.trim(href || "")
 
     cond do
-      href == "" ->
-        {:external, href}
+      href == "" -> {:external, href}
+      String.starts_with?(href, "#") -> {:internal, href}
+      unsafe_scheme?(href) -> {:external, "#"}
+      true -> classify_address(href, context)
+    end
+  end
 
-      String.starts_with?(href, "#") ->
-        {:internal, href}
-
-      unsafe_scheme?(href) ->
-        {:external, "#"}
-
-      page_id = same_site_page_id(href, context) ->
-        page_link(page_id, fragment(href), context)
-
-      screen = site_screen(href, context) ->
-        screen
-
-      title = titled_page(href) ->
-        titled_link(title, href, context)
-
-      account_id = person_account(href) ->
-        person_link(account_id, href, context)
-
-      account_id = avatar_account(href) ->
-        {:attachment, people_avatar_path(account_id)}
-
-      attachment = attachment_from_path(href) ->
-        attachment_link(attachment, href, context)
-
-      true ->
-        {:external, absolutise(href, context)}
+  # An address that could be one of the site's: a page, a screen the mirror
+  # draws, a titled link, a person, an avatar, a file — or something to leave on
+  # the site, made absolute so it still opens from here.
+  defp classify_address(href, context) do
+    cond do
+      page_id = same_site_page_id(href, context) -> page_link(page_id, fragment(href), context)
+      screen = site_screen(href, context) -> screen
+      title = titled_page(href) -> titled_link(title, href, context)
+      account_id = person_account(href) -> person_link(account_id, href, context)
+      account_id = avatar_account(href) -> {:attachment, people_avatar_path(account_id)}
+      attachment = attachment_from_path(href) -> attachment_link(attachment, href, context)
+      true -> {:external, absolutise(href, context)}
     end
   end
 

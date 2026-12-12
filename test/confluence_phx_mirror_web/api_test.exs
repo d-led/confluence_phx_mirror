@@ -208,6 +208,20 @@ defmodule ConfluencePhxMirrorWeb.ApiTest do
 
       assert body["message"] == "Page is not mirrored."
     end
+
+    # Paging that cannot be read is the default page, not a refusal: the query
+    # is what the caller came for. A page bigger than the API serves is capped.
+    test "a limit that is not a number is the default page", %{conn: conn} do
+      body = conn |> get(~p"/api/v1/search?q=rate&limit=plenty") |> json_response(200)
+
+      assert body["limit"] == 25
+    end
+
+    test "a limit above what the API serves is the most it serves", %{conn: conn} do
+      body = conn |> get(~p"/api/v1/search?q=rate&limit=500") |> json_response(200)
+
+      assert body["limit"] == 100
+    end
   end
 
   describe "Confluence-compatible routes" do

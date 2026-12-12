@@ -4,13 +4,13 @@
 # bytes and milliseconds, against a mirror large enough to show the shape of the
 # read.
 #
-#   scripts/profile.sh                    # the reader screens, at the suite's own size
+#   scripts/profile.sh                    # the reader screens, 150 × 1 000 pages
 #   scripts/profile.sh --size 20x300     # the same screens, cheaply, while working
 #   scripts/profile.sh reader             # just them (the default)
 #   scripts/profile.sh admin              # the administrator's screens
 #   scripts/profile.sh all                # both
 #   scripts/profile.sh reader --cpu       # plus cprof (call counts) and eprof
-#   scripts/profile.sh reader --size 1000x1000    # the size the budgets hold for
+#   scripts/profile.sh reader --size 15x1000      # a third of the default
 #
 # A statement count is exact and does not move with the size of the mirror, so
 # it is what a budget is pinned on and what a regression breaks. Wall time is
@@ -19,9 +19,10 @@
 # makes sure the run happens with the right partition, the right sizes and a
 # database that exists.
 #
-# With no `--size` the fixture is the suite's own: 1 000 spaces of 1 000 pages,
-# which is minutes of seeding before the first screen is drawn. A run while
-# working wants `--size 20x300`.
+# This script seeds at most 150 000 pages (`@page_limit` below): a statement
+# count does not move with the size of the mirror, so a bigger fixture buys
+# nothing and costs minutes of seeding before the first screen is drawn. The
+# bare run is 150 spaces of 1 000 pages; `--size 20x300` is the run while working.
 #
 # What it guarantees so nobody has to remember it:
 #   * its own database (MIX_TEST_PARTITION=scale) — never the suite's, never a
@@ -58,6 +59,18 @@ if [[ -n $size ]]; then
   fi
   export CM_SCALE_SPACES="${BASH_REMATCH[1]}"
   export CM_SCALE_PAGES="${BASH_REMATCH[2]}"
+fi
+
+# The suite's own default is a million pages, which is an hour of seeding on a
+# busy laptop for numbers a smaller fixture gives as well.
+export CM_SCALE_SPACES="${CM_SCALE_SPACES:-150}"
+export CM_SCALE_PAGES="${CM_SCALE_PAGES:-1000}"
+
+page_limit=150000
+
+if (( CM_SCALE_SPACES * CM_SCALE_PAGES > page_limit )); then
+  echo "that is $((CM_SCALE_SPACES * CM_SCALE_PAGES)) pages; this script seeds at most $page_limit" >&2
+  exit 64
 fi
 
 # The files, by target. `scale_test.exs` pins a reader's screens;
