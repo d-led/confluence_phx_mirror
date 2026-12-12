@@ -353,71 +353,84 @@ defmodule ConfluencePhxMirror.Sync do
     # work has to arrive as news it can record, not as its own death.
     previous_trap = Process.flag(:trap_exit, true)
 
-    pid =
-      spawn_link(fn ->
-        # `$callers` is what the Ecto sandbox (and anything else that asks
-        # "whose work is this?") reads; a spawned process has to inherit it by
-        # hand, which is also what makes the child's database work legal in a
-        # test that owns the sandbox.
-        Process.put(:"$callers", [parent | Process.get(:"$callers", [])])
-        Log.current_run(run.id)
-        Logger.metadata(sync_run_id: run.id)
-        Runs.register(run.id)
-
-        check_cancelled!(opts)
-
-        answer =
-          case do_run(mode, source, opts) do
-            {:ok, stats, errors} ->
-              {stats, errors} = reconcile_accounts(mode, source, stats, errors, opts)
-              {:ok, stats, errors}
-
-            # A source that refused answers with the failure or the stop it is;
-            # nothing on that path raises.
-            {:error, message} ->
-              {:failed, message, []}
-
-            {:stopped, reason} ->
-              {:stopped, reason}
-          end
-
-        # Unlinked before the answer is sent: from here the caller's fate is not
-        # this process's business, and a link left standing would send it an
-        # exit it has no use for.
-        Process.unlink(parent)
-        send(parent, {tag, answer})
-      end)
+    pid = spawn_link(fn -> work(parent, tag, mode, source, opts, run) end)
 
     ref = Process.monitor(pid)
 
     try do
-      receive do
-        {^tag, {:ok, stats, errors}} ->
-          {:ok, stats, errors}
-
-        {^tag, {:failed, message, stacktrace}} ->
-          {:failed, message, stacktrace}
-
-        {^tag, {:stopped, reason}} ->
-          {:stopped, reason}
-
-        # The work died linked: no answer is coming. A stop is a reason of its
-        # own (`Stop.asked/1` reads it, `:shutdown` included, which is how OTP
-        # asks); everything else is a crash, and a crash is not a person's
-        # press — `:killed` is an out-of-memory killer or a stray
-        # `Process.exit/2`, and `:normal` is work that ended without a word.
-        {:EXIT, ^pid, reason} ->
-          died(reason)
-
-        # The safety net for the one window the link cannot cover: work that
-        # unlinked itself and died before answering.
-        {:DOWN, ^ref, :process, ^pid, reason} ->
-          died(reason)
-      end
+      await(pid, ref, tag)
     after
       Process.demonitor(ref, [:flush])
       flush_exit(pid)
       Process.flag(:trap_exit, previous_trap)
+    end
+  end
+
+  # The work itself, in the spawned process: it registers as the run's owner,
+  # does the sync, and answers once — then unlinks, so the caller's fate is no
+  # longer its business.
+  defp work(parent, tag, mode, source, opts, run) do
+    # `$callers` is what the Ecto sandbox (and anything else that asks
+    # "whose work is this?") reads; a spawned process has to inherit it by
+    # hand, which is also what makes the child's database work legal in a
+    # test that owns the sandbox.
+    Process.put(:"$callers", [parent | Process.get(:"$callers", [])])
+    Log.current_run(run.id)
+    Logger.metadata(sync_run_id: run.id)
+    Runs.register(run.id)
+
+    check_cancelled!(opts)
+
+    answer = work_answer(mode, source, opts)
+
+    # Unlinked before the answer is sent: from here the caller's fate is not
+    # this process's business, and a link left standing would send it an
+    # exit it has no use for.
+    Process.unlink(parent)
+    send(parent, {tag, answer})
+  end
+
+  defp work_answer(mode, source, opts) do
+    case do_run(mode, source, opts) do
+      {:ok, stats, errors} ->
+        {stats, errors} = reconcile_accounts(mode, source, stats, errors, opts)
+        {:ok, stats, errors}
+
+      # A source that refused answers with the failure or the stop it is;
+      # nothing on that path raises.
+      {:error, message} ->
+        {:failed, message, []}
+
+      {:stopped, reason} ->
+        {:stopped, reason}
+    end
+  end
+
+  # The caller waits for the one answer the work sends, or for the news that it
+  # died.
+  defp await(pid, ref, tag) do
+    receive do
+      {^tag, {:ok, stats, errors}} ->
+        {:ok, stats, errors}
+
+      {^tag, {:failed, message, stacktrace}} ->
+        {:failed, message, stacktrace}
+
+      {^tag, {:stopped, reason}} ->
+        {:stopped, reason}
+
+      # The work died linked: no answer is coming. A stop is a reason of its
+      # own (`Stop.asked/1` reads it, `:shutdown` included, which is how OTP
+      # asks); everything else is a crash, and a crash is not a person's
+      # press — `:killed` is an out-of-memory killer or a stray
+      # `Process.exit/2`, and `:normal` is work that ended without a word.
+      {:EXIT, ^pid, reason} ->
+        died(reason)
+
+      # The safety net for the one window the link cannot cover: work that
+      # unlinked itself and died before answering.
+      {:DOWN, ^ref, :process, ^pid, reason} ->
+        died(reason)
     end
   end
 
