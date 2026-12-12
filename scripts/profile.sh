@@ -4,7 +4,8 @@
 # bytes and milliseconds, against a mirror large enough to show the shape of the
 # read.
 #
-#   scripts/profile.sh                    # the reader screens, 20 × 300 pages
+#   scripts/profile.sh                    # the reader screens, at the suite's own size
+#   scripts/profile.sh --size 20x300     # the same screens, cheaply, while working
 #   scripts/profile.sh reader             # just them (the default)
 #   scripts/profile.sh admin              # the administrator's screens
 #   scripts/profile.sh all                # both
@@ -17,6 +18,10 @@
 # regression. `docs/performance.md` (Part 1) reads the report; this script only
 # makes sure the run happens with the right partition, the right sizes and a
 # database that exists.
+#
+# With no `--size` the fixture is the suite's own: 1 000 spaces of 1 000 pages,
+# which is minutes of seeding before the first screen is drawn. A run while
+# working wants `--size 20x300`.
 #
 # What it guarantees so nobody has to remember it:
 #   * its own database (MIX_TEST_PARTITION=scale) — never the suite's, never a
