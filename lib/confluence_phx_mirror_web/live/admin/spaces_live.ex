@@ -69,15 +69,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
     {:noreply, push_patch(socket, to: ~p"/admin/spaces?#{[q: q, page: 1]}", replace: true)}
   end
 
-  defp listing("add", params, socket) do
-    key = params["key"] || ""
-
-    if SpaceScope.wanted() == :all do
-      {:noreply, put_flash(socket, :error, narrowing_refusal())}
-    else
-      change(socket, SpaceScope.add(key, actor(socket)), added_message(key))
-    end
-  end
+  defp listing("add", params, socket), do: add_space(socket, params["key"] || "")
 
   defp listing("remove", %{"key" => key}, socket) do
     # Removing a space is a decision about the mirror, not only about the next
@@ -96,7 +88,17 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
     {:noreply, assign(socket, add_key: typed, space_suggestions: suggestions(typed))}
   end
 
-  defp listing("pick_space", %{"key" => key}, socket) do
+  defp listing("pick_space", %{"key" => key}, socket), do: pick_space(socket, key)
+
+  defp add_space(socket, key) do
+    if SpaceScope.wanted() == :all do
+      {:noreply, put_flash(socket, :error, narrowing_refusal())}
+    else
+      change(socket, SpaceScope.add(key, actor(socket)), added_message(key))
+    end
+  end
+
+  defp pick_space(socket, key) do
     if SpaceScope.wanted() == :all do
       {:noreply, put_flash(socket, :error, narrowing_refusal())}
     else
