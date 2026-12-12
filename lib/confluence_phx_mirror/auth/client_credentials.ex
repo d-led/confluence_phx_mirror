@@ -85,33 +85,43 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentials do
   asked to debug their own tool.
   """
   @spec describe(term()) :: String.t()
+  # Two sentences per failure: nothing to interpolate stays a constant, and the
+  # rest is grouped by what failed — the exchange, or the document that names
+  # its endpoint.
+  @not_configured %{
+    token_url_required: "no token endpoint is configured: fill in the issuer or the token URL",
+    token_endpoint_not_published:
+      "the provider's OpenID document names no token endpoint — fill in the token URL"
+  }
+
   def describe({:http, status, text}), do: "the provider answered #{status}: #{text}"
 
-  def describe({:transport, reason}),
+  def describe({name, detail}) when name in [:transport, :no_token, :unexpected_body],
+    do: exchange_text(name, detail)
+
+  def describe({name, detail})
+      when name in [:discovery, :discovery_transport, :discovery_body],
+      do: discovery_text(name, detail)
+
+  def describe(name) when is_atom(name), do: Map.get(@not_configured, name) || inspect(name)
+  def describe(other), do: inspect(other)
+
+  defp exchange_text(:transport, reason),
     do: "the provider could not be reached (#{inspect(reason)})"
 
-  def describe({:no_token, body}),
-    do: "the provider's answer held no access token: #{body}"
+  defp exchange_text(:no_token, body), do: "the provider's answer held no access token: #{body}"
 
-  def describe({:unexpected_body, body}),
+  defp exchange_text(:unexpected_body, body),
     do: "the provider's answer could not be read: #{body}"
 
-  def describe(:token_url_required),
-    do: "no token endpoint is configured: fill in the issuer or the token URL"
-
-  def describe({:discovery, status}),
+  defp discovery_text(:discovery, status),
     do: "the provider's OpenID document was refused (HTTP #{status})"
 
-  def describe({:discovery_transport, reason}),
+  defp discovery_text(:discovery_transport, reason),
     do: "the provider's OpenID document could not be read (#{inspect(reason)})"
 
-  def describe({:discovery_body, answer}),
+  defp discovery_text(:discovery_body, answer),
     do: "the provider's OpenID document could not be read: #{answer}"
-
-  def describe(:token_endpoint_not_published),
-    do: "the provider's OpenID document names no token endpoint — fill in the token URL"
-
-  def describe(other), do: inspect(other)
 
   # Where the token comes from: the address when the deployment named one, else
   # the provider's own published answer. Discovery shares the deployment's `Req`

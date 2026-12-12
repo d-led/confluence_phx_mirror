@@ -114,18 +114,44 @@ defmodule ConfluencePhxMirror.Audit do
   "from" => "member", "to" => "admin"}}` reads as
   "Changed jane@acme.com from member to admin".
   """
-  def describe(%{action: "user." <> kind} = event), do: user_sentence(kind, event)
-  def describe(%{action: "sync." <> kind} = event), do: sync_sentence(kind, event)
-  def describe(%{action: "job." <> kind} = event), do: job_sentence(kind, event)
-  def describe(%{action: "api_token." <> kind} = event), do: token_sentence(kind, event)
+  # An action is `area.kind`; the area picks the sentence family and the kind
+  # picks the sentence inside it. Unknown areas keep their action as the words.
+  @areas %{
+    "user" => :user,
+    "sync" => :sync,
+    "job" => :job,
+    "api_token" => :token,
+    "subscription" => :subscription,
+    "webhook" => :webhook
+  }
 
-  def describe(%{action: "subscription." <> kind, metadata: meta}),
-    do: "Subscription #{kind} #{meta["email"] || meta["page"] || ""}" |> String.trim()
+  def describe(%{action: action} = event) do
+    event = Map.put(event, :metadata, Map.get(event, :metadata) || %{})
 
-  def describe(%{action: "webhook." <> kind, metadata: meta}),
-    do: "Webhook #{kind}: #{meta["event"] || meta["event_type"] || "delivery"}"
+    case String.split(action, ".", parts: 2) do
+      [area, kind] -> sentence(Map.get(@areas, area), kind, event, action)
+      _no_kind -> action
+    end
+  end
 
-  def describe(%{action: action}), do: action
+  defp sentence(:user, kind, event, _action), do: user_sentence(kind, event)
+  defp sentence(:sync, kind, event, _action), do: sync_sentence(kind, event)
+  defp sentence(:job, kind, event, _action), do: job_sentence(kind, event)
+  defp sentence(:token, kind, event, _action), do: token_sentence(kind, event)
+
+  defp sentence(:subscription, kind, event, _action) do
+    "Subscription #{kind} #{field(event, ["email", "page"])}" |> String.trim()
+  end
+
+  defp sentence(:webhook, kind, event, _action) do
+    "Webhook #{kind}: #{field(event, ["event", "event_type"], "delivery")}"
+  end
+
+  defp sentence(_area, _kind, _event, action), do: action
+
+  # The first metadata key that says something, or the default.
+  defp field(%{metadata: meta}, keys, default \\ ""),
+    do: Enum.find_value(keys, default, &meta[&1])
 
   defp user_sentence("created", %{metadata: meta}),
     do: "Created the account #{meta["email"]} as #{meta["role"] || "member"}"
