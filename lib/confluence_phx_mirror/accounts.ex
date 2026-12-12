@@ -311,11 +311,15 @@ defmodule ConfluencePhxMirror.Accounts do
   end
 
   # Reached only by a race: `ensure_user/2` reads first, so an address that is
-  # already there never gets as far as an insert. This branch is a second
-  # request arriving between that read and its own insert, which needs two
-  # writers to happen — the suite runs one, so the branch is reasoned here
-  # rather than tested (and the `:racing` answer below is the same case one step
-  # later, when the winner has not committed yet).
+  # already there never gets as far as an insert. This is the second request
+  # arriving between that read and its own insert; it needs two writers, and
+  # `accounts/ensure_user_race_test.exs` arranges exactly that (the winner holds
+  # its transaction open until the loser is waiting on the unique index).
+  #
+  # The row that took the address is the answer, because a conflict on Postgres
+  # re-checks and sees the committed row. `:racing` is what a store whose
+  # isolation hides that row would answer — defensive, and the next request finds
+  # the row either way.
   #
   # The row that took the address is the answer; no row at all means the winner
   # has not committed, which is the answer a retry reads next time.

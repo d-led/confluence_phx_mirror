@@ -15,6 +15,7 @@ defmodule ConfluencePhxMirror.Notifications.EmailWorkerTest do
 
   alias ConfluencePhxMirror.{Mail, Notifications, Repo, Settings}
   alias ConfluencePhxMirror.Notifications.EmailWorker
+  alias ConfluencePhxMirror.TestConfig
 
   @actor {:system, "test"}
 
@@ -137,6 +138,47 @@ defmodule ConfluencePhxMirror.Notifications.EmailWorkerTest do
 
     assert :ok = EmailWorker.perform(%Oban.Job{args: %{"user_id" => reader.id}})
     refute_email_sent()
+  end
+
+  # The ledger names the message by the batch, so an attempt that finds the key
+  # already taken is an attempt after the message went: the changes it carries
+  # are told, and telling them again is the one thing a reader would notice.
+  test "a batch the ledger already holds is marked told, not sent twice" do
+    {reader, space} = reader_watching_a_space()
+    change_page(1, space)
+
+    [job] = all_enqueued(worker: EmailWorker)
+    [oldest | _rest] = Notifications.pending_for(reader.id)
+    {:ok, _claimed} = Mail.Budget.claim("updates:#{reader.id}:#{oldest.id}")
+
+    assert :ok = EmailWorker.perform(job)
+
+    refute_email_sent()
+    assert Notifications.pending_for(reader.id) == []
+  end
+
+  # A relay that refuses the batch does not lose the changes: the row keeps
+  # them, with what the relay said, and the job fails so Oban comes back.
+  test "a relay that refuses the batch keeps the changes and records why" do
+    {reader, space} = reader_watching_a_space()
+    change_page(1, space)
+
+    TestConfig.put(
+      ConfluencePhxMirror.Mailer,
+      Keyword.put(
+        Application.get_env(:confluence_phx_mirror, ConfluencePhxMirror.Mailer, []),
+        :adapter,
+        ConfluencePhxMirror.FailingMailer
+      )
+    )
+
+    [job] = all_enqueued(worker: EmailWorker)
+    assert {:error, :smtp_down} = EmailWorker.perform(job)
+
+    refute_email_sent()
+
+    assert [waiting] = Notifications.pending_for(reader.id)
+    assert waiting.error == ":smtp_down"
   end
 
   defp reader_watching_a_space(email \\ "watcher@example.com", space \\ space_fixture()) do

@@ -196,9 +196,30 @@ defmodule ConfluencePhxMirror.SyncTest do
       crosslinks = Repo.get_by!(Page, confluence_id: 1006)
 
       assert crosslinks.body_export =~
-               ~s(href="https://demo.atlassian.net/pages/viewpage.action?pageId=9999)
+               ~s(href="https://demo.atlassian.net/pages/viewpage.action?pageId=9999),
+             "a link to a page nobody mirrored stays a link to the site: " <>
+               crosslinks.body_export
 
-      assert crosslinks.body_export =~ ~s(href="/spaces/PROD/pages/2000/Product+Hub")
+      # This case failed once inside a full coverage run on a loaded box and has
+      # never been reproduced since, so the failure itself carries the state that
+      # would explain it: whether the target arrived, and which of this page's
+      # links the mirror is still waiting to answer.
+      assert crosslinks.body_export =~ ~s(href="/spaces/PROD/pages/2000/Product+Hub"),
+             """
+             a link to a page this run wrote is a link into the mirror:
+               target 2000: #{if mirrored?(2000), do: "mirrored", else: "NOT mirrored"}
+               still waiting on: #{inspect(waiting_links(crosslinks))}
+             """
+    end
+
+    defp mirrored?(confluence_id), do: Repo.get_by(Page, confluence_id: confluence_id) != nil
+
+    defp waiting_links(page) do
+      Repo.all(
+        from l in Link,
+          where: l.source_page_id == ^page.id and is_nil(l.target_page_id),
+          select: {l.kind, l.target_confluence_id}
+      )
     end
 
     test "mirrors comments with their replies" do
