@@ -705,53 +705,85 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   end
 
   defp settle(%Req.Response{status: status} = response, url, attempt, elapsed, waited_ms) do
-    bytes = if is_binary(response.body), do: byte_size(response.body), else: 0
-    Traffic.request(status, elapsed, bytes)
+    Traffic.request(status, elapsed, body_bytes(response.body))
+    status_answer(status, response, url, attempt, elapsed, waited_ms)
+  end
 
-    cond do
-      status in 200..299 ->
-        waited = if waited_ms > 0, do: " (waited #{waited_ms} ms)", else: ""
+  defp body_bytes(body) when is_binary(body), do: byte_size(body)
+  defp body_bytes(_body), do: 0
 
-        Log.add(:debug, "GET #{url} #{status} #{elapsed} ms#{waited}", %{
-          kind: :http,
-          url: url,
-          status: status
-        })
+  # What a status means, one family per clause; each family's own conditions
+  # live in the function named beside it.
+  defp status_answer(status, response, url, _attempt, elapsed, waited_ms)
+       when status in 200..299,
+       do: answered(response, url, status, elapsed, waited_ms)
 
-        decode_json(response.body)
+  defp status_answer(429, response, url, attempt, _elapsed, _waited_ms),
+    do: throttle(url, response, attempt, &attempt(url, &1))
 
-      status == 429 ->
-        throttle(url, response, attempt, &attempt(url, &1))
+  defp status_answer(status, response, url, attempt, elapsed, _waited_ms)
+       when status >= 500,
+       do: server_error(response, url, status, attempt, elapsed)
 
-      status >= 500 and attempt < max_attempts() ->
-        Traffic.retry()
+  defp status_answer(401, response, url, _attempt, elapsed, _waited_ms) do
+    Traffic.failed(401)
+    refused(url, 401, elapsed, response.body)
+    {:error, {:unauthorized, body_snippet(response.body)}}
+  end
 
-        Log.add(
-          :warn,
-          "GET #{url} #{status} #{elapsed} ms#{said(response.body)}: retrying",
-          %{kind: :http, url: url, status: status}
-        )
+  defp status_answer(403, response, url, _attempt, elapsed, _waited_ms) do
+    Traffic.failed(403)
+    refused(url, 403, elapsed, response.body)
+    {:error, {:forbidden, body_snippet(response.body)}}
+  end
 
-        stopped_or(backoff(attempt), fn -> attempt(url, attempt + 1) end)
+  defp status_answer(404, _response, url, _attempt, _elapsed, _waited_ms) do
+    Log.add(:debug, "GET #{url} 404", %{kind: :http, url: url, status: 404})
+    {:error, :not_found}
+  end
 
-      status == 401 ->
-        Traffic.failed(status)
-        refused(url, status, elapsed, response.body)
-        {:error, {:unauthorized, body_snippet(response.body)}}
+  defp status_answer(status, response, url, _attempt, elapsed, _waited_ms) do
+    failed_response(response, url, status, elapsed)
+  end
 
-      status == 403 ->
-        Traffic.failed(status)
-        refused(url, status, elapsed, response.body)
-        {:error, {:forbidden, body_snippet(response.body)}}
+  defp failed_response(response, url, status, elapsed) do
+    Traffic.failed(status)
+    refused(url, status, elapsed, response.body)
+    {:error, {:http, status, body_snippet(response.body)}}
+  end
 
-      status == 404 ->
-        Log.add(:debug, "GET #{url} 404", %{kind: :http, url: url, status: 404})
-        {:error, :not_found}
+  defp answered(response, url, status, elapsed, waited_ms) do
+    waited = if waited_ms > 0, do: " (waited #{waited_ms} ms)", else: ""
 
-      true ->
-        Traffic.failed(status)
-        refused(url, status, elapsed, response.body)
-        {:error, {:http, status, body_snippet(response.body)}}
+    Log.add(:debug, "GET #{url} #{status} #{elapsed} ms#{waited}", %{
+      kind: :http,
+      url: url,
+      status: status
+    })
+
+    decode_json(response.body)
+  end
+
+  defp retrying(response, url, status, attempt, elapsed) do
+    Traffic.retry()
+
+    Log.add(
+      :warn,
+      "GET #{url} #{status} #{elapsed} ms#{said(response.body)}: retrying",
+      %{kind: :http, url: url, status: status}
+    )
+
+    stopped_or(backoff(attempt), fn -> attempt(url, attempt + 1) end)
+  end
+
+  # `max_attempts/0` reads configuration, which a guard cannot; the last
+  # attempt is the failure the caller acts on — with the site's words, as every
+  # other unhandled status answers.
+  defp server_error(response, url, status, attempt, elapsed) do
+    if attempt < max_attempts() do
+      retrying(response, url, status, attempt, elapsed)
+    else
+      failed_response(response, url, status, elapsed)
     end
   end
 
