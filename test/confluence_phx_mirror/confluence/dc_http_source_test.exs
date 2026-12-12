@@ -67,6 +67,32 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
     }
   end
 
+  # One piece of content as the install answers it: the shape Cloud's parser
+  # wants, so the DC client can be asked what it makes of it.
+  defp content_json(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "id" => "1002",
+        "type" => "page",
+        "status" => "current",
+        "title" => "Architecture Overview",
+        "version" => %{
+          "number" => 17,
+          "when" => "2026-10-20T08:10:00.000Z",
+          "by" => %{"displayName" => "Jane Doe", "accountId" => "acc-jane"}
+        },
+        "body" => %{
+          "storage" => %{"value" => "<p>Storage</p>"},
+          "export_view" => %{"value" => "<p>View</p>"}
+        },
+        "metadata" => %{"labels" => %{"results" => [%{"name" => "design"}]}},
+        "history" => %{"createdDate" => "2026-10-01T09:00:00.000Z"},
+        "_links" => %{"webui" => "/display/ds/Architecture+Overview"}
+      },
+      overrides
+    )
+  end
+
   describe "where the requests go" do
     test "the install's own URL plus /rest/api, with no /wiki anywhere" do
       stub(fn conn ->
@@ -108,6 +134,124 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert space.name == "Demonstration Space"
       assert space.homepage_id == 77
       assert space.labels == ["demo"]
+    end
+  end
+
+  describe "the content it reads" do
+    test "a space's pages and blog posts arrive as the mirror's own page shape" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/content"
+
+        {results, blogposts} =
+          if conn.params["type"] == "blogpost",
+            do: {[content_json(%{"id" => "1009", "type" => "blogpost"})], []},
+            else: {[content_json()], []}
+
+        Req.Test.json(conn, %{"results" => results ++ blogposts})
+      end)
+
+      assert {:ok, pages} = DcHttpSource.pages("ds", [])
+
+      assert [%{id: 1002, title: "Architecture Overview", labels: ["design"]} | _] = pages
+      assert Enum.any?(pages, &(&1.type == "blogpost"))
+    end
+
+    test "the ids alone, without reading the pages" do
+      stub(fn conn ->
+        types = if conn.params["type"] == "blogpost", do: "blogpost", else: "page"
+
+        Req.Test.json(conn, %{
+          "results" => [%{"id" => if(types == "page", do: "1002", else: "1009")}]
+        })
+      end)
+
+      assert {:ok, %{page: [1002], blogpost: [1009]}} = DcHttpSource.page_ids("ds", [])
+    end
+
+    test "a window of change is read as the CQL the install answers" do
+      since = ~U[2026-10-01 00:00:00Z]
+
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/content/search"
+        assert conn.params["cql"] =~ "lastmodified >="
+        Req.Test.json(conn, %{"results" => [content_json()]})
+      end)
+
+      assert {:ok, pages} = DcHttpSource.changed_since(since, [])
+      assert Enum.any?(pages, &(&1.id == 1002))
+    end
+
+    test "a comment comes back with the file pasted into it" do
+      stub(fn conn ->
+        case conn.request_path do
+          "/rest/api/content/1002/child/comment" ->
+            Req.Test.json(conn, %{
+              "results" => [
+                content_json(%{
+                  "id" => "7001",
+                  "type" => "comment",
+                  "title" => "Re: Architecture Overview",
+                  "container" => %{"id" => "1002"}
+                })
+              ]
+            })
+
+          "/rest/api/content/search" ->
+            Req.Test.json(conn, %{
+              "results" => [
+                %{
+                  "id" => "att7002",
+                  "title" => "screenshot.png",
+                  "extensions" => %{"mediaType" => "image/png", "fileSize" => 8},
+                  "version" => %{"number" => 1},
+                  "container" => %{"id" => "7001"},
+                  "_links" => %{"download" => "/download/attachments/1002/att7002/screenshot.png"}
+                }
+              ]
+            })
+        end
+      end)
+
+      assert {:ok, [comment]} = DcHttpSource.comments(1002, [])
+      assert comment.id == 7001
+      assert [file] = comment.attachments
+      assert file.filename == "screenshot.png"
+    end
+
+    test "a page's restrictions are read from the operation route" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/content/1002/restriction/byOperation/read"
+
+        Req.Test.json(conn, %{
+          "restrictions" => %{
+            "user" => %{"results" => [%{"accountId" => "acc-jane"}]},
+            "group" => %{"results" => [%{"name" => "confluence-users"}]}
+          }
+        })
+      end)
+
+      assert {:ok, restrictions} = DcHttpSource.restrictions(1002, [])
+
+      assert %{subject_type: "user", subject_key: "acc-jane"} in restrictions
+      assert %{subject_type: "group", subject_key: "confluence-users"} in restrictions
+    end
+
+    test "a probe against settings nobody saved leaves the configuration as it was" do
+      stub(fn conn ->
+        assert conn.request_path == "/rest/api/user/current"
+        Req.Test.json(conn, %{"displayName" => "Jane Doe", "username" => "jdoe"})
+      end)
+
+      before = Application.get_env(:confluence_phx_mirror, DcHttpSource)
+
+      assert {:ok, %{}} =
+               DcHttpSource.probe(
+                 base_url: @base_url,
+                 api_token: "dc-pat",
+                 req_options: [plug: {Req.Test, __MODULE__}]
+               )
+
+      assert Application.get_env(:confluence_phx_mirror, DcHttpSource) == before
     end
   end
 

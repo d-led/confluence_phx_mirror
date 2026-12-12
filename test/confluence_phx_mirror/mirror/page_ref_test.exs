@@ -40,4 +40,21 @@ defmodule ConfluencePhxMirror.Mirror.PageRefTest do
     assert Mirror.page_ref_by_title("REF", "In The Bin") == nil
     assert Mirror.page_ref_by_title("REF", "No Such Page") == nil
   end
+
+  # `/download/attachments/embedded-page/KEY/Title/file` names the page that owns
+  # the file by its title, not its id — the shape a page include leaves behind.
+  test "a file named by its page's title is resolved to the file's address" do
+    page = page_fixture(space_fixture(%{key: "EMB"}), %{title: "Included Page"})
+    file = attachment_fixture(page, %{filename: "chart.png"})
+
+    ref = Mirror.attachment_ref_on_page("EMB", "Included Page", "chart.png")
+
+    assert ref.filename == "chart.png"
+    assert ref.confluence_id == file.confluence_id
+    assert ref.page_confluence_id == page.confluence_id
+    assert ref.space_key == "EMB"
+
+    assert Mirror.attachment_ref_on_page("EMB", "No Such Page", "chart.png") == nil
+    assert Mirror.attachment_ref_on_page("EMB", "Included Page", "absent.png") == nil
+  end
 end

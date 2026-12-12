@@ -40,13 +40,23 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditExportController do
 
   # A client that goes away mid-download is not an error worth logging: the
   # next chunk fails, and that is the whole story.
-  defp send_rows(conn, format) do
-    Enum.reduce_while(Export.batches(), chunk(conn, Export.header(format)), fn events, conn ->
-      case chunk(conn, Export.encode(format, events)) do
-        {:ok, conn} -> {:cont, conn}
-        {:error, _closed} -> {:halt, conn}
-      end
-    end)
+  #
+  # `write` is `chunk/2` in production and a function in a test: the adapter a
+  # controller test runs on cannot stream, so this is the seam that keeps the
+  # loop — one chunk a batch, a closed socket ending it — testable. Writing the
+  # header is unwrapped here because it used to be the loop's *initial value*: a
+  # `{:ok, conn}` tuple was then handed to `chunk/2` as a connection, which is the
+  # sort of thing only an untested function gets to do.
+  @doc false
+  def send_rows(conn, format, write \\ &chunk/2) do
+    with {:ok, conn} <- write.(conn, Export.header(format)) do
+      Enum.reduce_while(Export.batches(), conn, fn events, conn ->
+        case write.(conn, Export.encode(format, events)) do
+          {:ok, conn} -> {:cont, conn}
+          {:error, _closed} -> {:halt, conn}
+        end
+      end)
+    end
   end
 
   defp refuse(conn) do

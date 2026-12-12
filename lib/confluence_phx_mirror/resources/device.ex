@@ -94,7 +94,11 @@ defmodule ConfluencePhxMirror.Resources.Device do
   # machine doing the splitting — and the machine doing this is a Windows one.
   # A path with no drive letter (a share, \\server\share) is handed over whole:
   # the system will call it remote and decline, which is the answer it deserves.
-  defp volume_root(path) do
+  #
+  # Public for the same reason as `from_volume/1`: no test machine runs the
+  # answer, and a rule that only Windows can observe is a rule worth pinning.
+  @doc false
+  def volume_root(path) do
     case Regex.run(~r/^[A-Za-z]:[\\\/]/, path) do
       [root] -> String.to_charlist(root)
       nil -> String.to_charlist(path)

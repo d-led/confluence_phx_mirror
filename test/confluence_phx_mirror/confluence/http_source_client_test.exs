@@ -766,4 +766,28 @@ defmodule ConfluencePhxMirror.Confluence.HttpSourceClientTest do
                {:ok, %{title: "Acme Wiki", locale: "en_GB", timezone: "Europe/Berlin"}}
     end
   end
+
+  # The connection form asks "does what I typed work, and as whom?" before it
+  # saves anything: those settings are used for that one call and never left
+  # behind for a sync running beside the form.
+  describe "probe/1 with settings nobody saved" do
+    test "answers with the account the site reports, and puts the config back" do
+      stub(fn conn ->
+        assert conn.request_path == "/wiki/rest/api/user/current"
+        Req.Test.json(conn, %{"displayName" => "Jane Doe", "email" => "jane@acme.test"})
+      end)
+
+      before = Application.get_env(:confluence_phx_mirror, HttpSource)
+
+      assert {:ok, %{display_name: "Jane Doe"}} =
+               HttpSource.probe(
+                 base_url: "https://other-acme.atlassian.net",
+                 email: "probe@acme.test",
+                 api_token: "probe-token",
+                 req_options: [plug: {Req.Test, __MODULE__}]
+               )
+
+      assert Application.get_env(:confluence_phx_mirror, HttpSource) == before
+    end
+  end
 end

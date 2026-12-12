@@ -8,6 +8,7 @@ defmodule ConfluencePhxMirrorWeb.AdminAuditExportTest do
   alias ConfluencePhxMirror.Accounts.User
   alias ConfluencePhxMirror.Audit
   alias ConfluencePhxMirror.Audit.{Entry, Export}
+  alias ConfluencePhxMirrorWeb.Admin.AuditExportController, as: Admin
 
   setup do
     :ok
@@ -85,6 +86,52 @@ defmodule ConfluencePhxMirrorWeb.AdminAuditExportTest do
       assert [_header, row] = String.split(body, "\n", trim: true)
       assert row =~ "no handler"
       assert row =~ ~s(""")
+    end
+  end
+
+  # The test adapter cannot stream, so the loop that writes the download is
+  # driven through its own `write` seam: what it has to guarantee is that the
+  # header goes first, every batch follows it, and a socket that has gone away
+  # stops the work instead of raising.
+  describe "the stream itself" do
+    test "the header goes first, then a chunk a batch" do
+      Audit.log(
+        Audit.system_actor(),
+        Entry.new("webhook.ignored", "webhook", 3, %{reason: "no handler"})
+      )
+
+      written =
+        Admin.send_rows([], :ndjson, fn written, data ->
+          {:ok, [written, data]}
+        end)
+        |> IO.iodata_to_binary()
+
+      expected =
+        [Export.header(:ndjson) | Export.batches() |> Enum.flat_map(&Export.encode(:ndjson, &1))]
+        |> IO.iodata_to_binary()
+
+      assert written == expected
+    end
+
+    test "a socket that has gone away stops the download at that chunk" do
+      for index <- 1..3 do
+        Audit.log(
+          Audit.system_actor(),
+          Entry.new("webhook.ignored", "webhook", index, %{reason: "no handler"})
+        )
+      end
+
+      {:ok, count} = Agent.start_link(fn -> 0 end)
+
+      written =
+        Admin.send_rows([], :ndjson, fn written, _data ->
+          attempt = Agent.get_and_update(count, &{&1 + 1, &1 + 1})
+
+          if attempt >= 2, do: {:error, :closed}, else: {:ok, [attempt | written]}
+        end)
+        |> Enum.reverse()
+
+      assert written == [1]
     end
   end
 

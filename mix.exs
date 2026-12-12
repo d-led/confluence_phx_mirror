@@ -311,11 +311,18 @@ defmodule ConfluencePhxMirror.MixProject do
       # threshold applies to the application code — the operator CLIs in
       # lib/mix/tasks are exercised by hand, not by the suite.
       #
+      # The ranking reads a *merged* export: the tool's engine cannot execute
+      # under Postgres, so its `:sqlite_only` tests are run on its own build and
+      # merged in (`scripts/merge-coverage.sh`). Without that, the FTS5 search was
+      # ranked as untested code — CRAP 20 at coverage 0.00 % — while the other leg
+      # was asking it real questions.
+      #
       # `cmd` on purpose: Mix refuses to run a task twice in one invocation, so
       # two plain `crap` entries would silently check only the first path.
       complexity: [
-        "cmd mix crap --path lib/confluence_phx_mirror --max-score 30 --verbose",
-        "cmd mix crap --path lib/confluence_phx_mirror_web --max-score 30 --verbose"
+        "cmd scripts/merge-coverage.sh",
+        "cmd mix crap --coverdata cover/merged.coverdata --path lib/confluence_phx_mirror --max-score 30 --verbose",
+        "cmd mix crap --coverdata cover/merged.coverdata --path lib/confluence_phx_mirror_web --max-score 30 --verbose"
       ],
       # What CI runs: the report script, which chains lint, cover and complexity
       # and prints one summary. `mix lint` and `mix cover` stay available alone.

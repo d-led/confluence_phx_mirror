@@ -31,4 +31,16 @@ defmodule ConfluencePhxMirror.Resources.DeviceTest do
       assert Device.from_volume(nil) == nil
     end
   end
+
+  describe "the volume root the system is asked about" do
+    test "a drive path is asked about at the drive, not the folder" do
+      assert Device.volume_root("d:/mirror/store") == ~c"d:/"
+      assert Device.volume_root("D:\\mirror\\store") == ~c"D:\\"
+    end
+
+    test "a share, and a path with no drive letter, are handed over whole" do
+      assert Device.volume_root("//server/share/mirror") == ~c"//server/share/mirror"
+      assert Device.volume_root("/var/lib/mirror") == ~c"/var/lib/mirror"
+    end
+  end
 end

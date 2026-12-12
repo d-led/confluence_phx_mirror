@@ -310,6 +310,12 @@ defmodule ConfluencePhxMirror.Accounts do
     end
   end
 
+  # Reached only by a race: `ensure_user/2` reads first, so an address that is
+  # already there never gets as far as an insert. This branch is a second
+  # request arriving between that read and its own insert, which needs two
+  # writers to happen — the suite runs one, so the branch is reasoned here
+  # rather than tested (and the `:racing` answer below is the same case one step
+  # later, when the winner has not committed yet).
   defp re_read(email) do
     case get_user_by_email(email) do
       nil -> {:error, :racing}
