@@ -5,6 +5,23 @@ This is a web application written using the Phoenix web framework.
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - Use the already included and available `:req` (`Req`) library for HTTP requests, **avoid** `:httpoison`, `:tesla`, and `:httpc`. Req is included by default and is the preferred HTTP client for Phoenix apps
 
+## Performance work
+
+- Measure with the scripts, never by hand — each one refuses to guess a database,
+  a size or a rate, and each prints the number to read:
+  - `scripts/profile.sh [reader|admin|all] [--size WxH] [--cpu]` — what one screen
+    costs in statements, bytes and milliseconds, on its own database partition.
+  - `scripts/capacity.sh [--rates "100 200"] [--duration 60s]` — how many readers a
+    **release** answers; it builds, starts, measures and stops the release.
+  - `scripts/load-test.sh smoke` — profiles against a server that is already up.
+- The loop — measure, find the cost, change one thing, re-measure, guard with a
+  budget, record — is `docs/performance.md#how-an-improvement-is-made`, together
+  with the noise floor (a difference under about 2 ms needs five medians of
+  eleven runs before it counts) and the rejected ideas, so they are not retried.
+- Numbers live in `docs/performance.md`. A change that makes a screen cheaper
+  lowers its budget in `scale_test.exs` (or `query_budget_test.exs`) in the same
+  commit, and a dev server is never a capacity number.
+
 ### Phoenix v1.8 guidelines
 
 - **Always** begin your LiveView templates with `<Layouts.app flash={@flash} ...>` which wraps all inner content

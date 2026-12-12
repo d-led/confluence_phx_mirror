@@ -10,11 +10,24 @@ The script refuses to start without either.
 scripts/load-test.sh            # smoke, 200, 2000
 scripts/load-test.sh smoke 200  # pick profiles
 BASE_URL=http://mirror:4000 scripts/load-test.sh 200
+RPS=400 DURATION=60s scripts/load-test.sh throughput   # capacity, at a rate
+
+scripts/capacity.sh             # same profile, on a release it builds and stops
 ```
 
 Profiles: `smoke` (2 VUs, 10 s), `200` (ramp to 200 VUs, 3 min), `2000` (ramp to
-2000 VUs, 5 min). Each run writes `var/k6/<profile>-<stamp>.json` and `.txt`,
-and the script prints one table across the runs (needs `jq`).
+2000 VUs, 5 min), `nav2000` (the same ramp, navigation only — no search), and
+`throughput` (a fixed arrival rate: `RPS`, `DURATION`). Each run writes
+`var/k6/<profile>-<stamp>.json` and `.txt`, and the script prints one table
+across the runs it just made (needs `jq`).
+
+**Which profile answers which question.** `200` and `2000` are closed-loop: each
+VU sleeps between iterations, so they cannot exceed `VUs / (think time +
+latency)` however fast the mirror is — they answer "does it hold up as readers
+arrive". `throughput` is open-loop and is the only one that measures capacity:
+raise `RPS` until the median and p95 part company, and read `dropped` — an
+arrival slot k6 had no worker free to take, which is the clearest sign the
+mirror, not the test, is the limit.
 
 **Done when** the table shows `http_req_failed` under 1% and p95 under 800 ms. A
 higher p95 with tiny latencies is almost always the reader rate limiter — see
@@ -45,4 +58,9 @@ Three things explain almost every surprising report:
   pool, the acceptor sockets, or the BEAM. Compare `-c 1` with `-c 50` on the
   same URL.
 * **A contended host is noise.** Run the mirror as a release on a machine that
-  is not also running k6, Postgres and a test suite.
+  is not also running k6, Postgres and a test suite. A development server is not
+  a capacity number at all — it annotates every HEEx node and reloads code per
+  request, and saturates under 200 rps where the same build as a release answers
+  200 rps with a 16 ms p95. `scripts/capacity.sh` builds and starts the release;
+  its numbers, and the rig they were taken on, are in
+  [performance.md](../docs/performance.md#where-the-wall-is).

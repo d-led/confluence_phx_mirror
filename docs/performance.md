@@ -10,10 +10,22 @@ Neither is a benchmark you "just run": a busy host, a shared Postgres and a
 development server with a code reloader all change the numbers. What follows is
 what to set up, how to run it, and how to read what comes out.
 
-* budgets in the suite: `test/confluence_phx_mirror_web/scale_test.exs`
-* load against a server: `scripts/load-test.sh`, `k6-load-tests/reader.js`, `hey`
+Three commands answer most questions; the sections below explain them.
+
+```bash
+scripts/profile.sh                 # what one screen costs: statements, bytes, ms
+scripts/capacity.sh                # how many readers a release answers (rps)
+scripts/load-test.sh smoke         # is a server already up behaving at all
+```
+
+* budgets in the suite: `test/confluence_phx_mirror_web/scale_test.exs`, run by
+  `scripts/profile.sh`
+* capacity: `scripts/capacity.sh` (builds, starts and stops the release) and
+  `scripts/load-test.sh` (against a server already running)
+* load generator: `k6-load-tests/reader.js`, `hey`
 * sample data: `ConfluencePhxMirror.Confluence.SyntheticContent` and
   `ConfluencePhxMirror.Confluence.SyntheticSource`
+* the loop itself: [how an improvement is made](#how-an-improvement-is-made)
 
 ## Where the data comes from
 
@@ -144,6 +156,19 @@ Two traps worth knowing:
 ## Part 1: reader budgets in the suite
 
 ```bash
+scripts/profile.sh                     # the reader screens, 20 × 300 pages
+scripts/profile.sh admin               # the administrator's screens
+scripts/profile.sh all --size 1000x1000   # the size the budgets hold for
+scripts/profile.sh reader --cpu        # plus cprof and eprof of a page view
+```
+
+The script owns the four things a run must get right, so a reader does not have
+to: its own database (`MIX_TEST_PARTITION=scale`, created and migrated if it is
+missing), the sizes (`--size`), which file to run (`reader`/`admin`), and the
+exit status (a broken budget fails it). What it does underneath, when you want a
+step of it by hand:
+
+```bash
 mix setup                                            # once: databases and demo content
 MIX_TEST_PARTITION=scale mix test --only scale       # 1000 spaces × 1000 pages
 
@@ -246,7 +271,13 @@ lower the number in the test in the same commit.
 (how much time it spends) over one page view. Use `cprof` when you suspect a
 function is called far more than the work needs, `eprof` when the milliseconds
 are somewhere unexpected. Both are in Erlang's `:tools` — no dependency, and they
-work on a release node through a remote shell.
+work on a release node through a remote shell. Neither writes a file.
+
+`:fprof` is the third tool and the one that does: its trace is written as
+`fprof.trace` in the working directory and on a page view that is tens to
+hundreds of megabytes (114 MB the one time it was reached for here), so point it
+at a scratch directory rather than the checkout. It answers questions `eprof`
+cannot — who *called* the expensive function — which is why it is worth the file.
 
 ## Part 2: load against a running server
 
@@ -255,14 +286,28 @@ scheduled pull), the two generators to reach for are `k6` for a reader journey
 and `hey` for one endpoint at a time.
 
 ```bash
-# A reader's journey — home, space, page, search — weighted 15/25/45/15.
+# Capacity, done properly: build and start a release, raise the rate, stop it.
+scripts/capacity.sh                            # 100, 200, 350, 400 rps
+scripts/capacity.sh --rates "400 800" --duration 30s
+
+# Against a server that is already up: does it hold as readers arrive?
 scripts/load-test.sh smoke        # 2 VUs, 10 s: is anything broken?
 scripts/load-test.sh 200          # ramp to 200 VUs for 3 minutes
+RPS=300 DURATION=60s scripts/load-test.sh throughput
 
 # One endpoint, 50 readers, 500 requests, with the latency distribution.
 hey -c 50 -n 500 http://localhost:4000/
 hey -c 50 -n 500 "http://localhost:4000/search?q=schema+migration"
 ```
+
+`capacity.sh` sets up what a capacity run must get right, because each of these
+was a measurement that lied before it was fixed: `LOG_LEVEL=warning` (a request
+line per request is a measurable cost), the sync off and the reader rate limit
+raised, `CM_CONFLUENCE_SITE` (a host that resolves to no mirrored site is `404`),
+and `MIRROR_AUTO_ADMIN` with the acknowledgement (a release refuses k6's content
+discovery through `/wiki/rest/api/*` anonymously, `401`). It also picks the
+database the dev server would use for that site, waits for `/health`, and stops
+the release with `kill -TERM` — `bin/<app> stop` wants the release's own cookie.
 
 `k6-load-tests/README.md` documents the profiles, the thresholds and what load
 testing found on this repository before the reader work; the numbers in the next
@@ -292,6 +337,59 @@ Everything above is measured on a development server, which compiles on the fly
 (CodeReloader), annotates every HEEx node (`debug_heex_annotations`) and runs
 Tailwind/esbuild watchers. A release is meaningfully faster; compare releases to
 releases and development to development.
+
+## How an improvement is made
+
+Six steps, in this order, because each is what keeps the next one honest. This is
+the loop the sections below were written from — the rejections included.
+
+1. **Name the symptom as a number.** "The page is slow" is not one; "28
+   statements and 15-19 ms in-process" is. Statements first: they are exact,
+   they do not move with the size of the mirror, and a budget can hold them.
+   Bytes second, because a screen that lists too much shows up there before it
+   shows up in a stopwatch. Milliseconds last, reported and never asserted.
+2. **Find where the cost actually is** before changing anything. The statement
+   list gives the *shape* — a repeated statement is an N+1, a statement the
+   screen has no business running is a missing or an extra `preload`.
+   `scripts/profile.sh --cpu` gives calls and time per function. `EXPLAIN
+   (ANALYZE)` on the same data gives the plan. Reading the code and guessing is
+   the expensive way: the page index rebuilt for every page
+   ([here](#the-page-index-was-rebuilt-for-every-page-2026-12-11)) and the
+   directory aggregate asked per mention
+   ([here](#a-mention-asked-the-directory-who-somebody-is-2026-12-11)) are both
+   invisible in a rendering profile, and each cost thousands of statements a run.
+3. **Change one thing.** Two changes in one measurement cannot be attributed.
+4. **Re-measure the same way.** Same fixture, same size, same script, same kind
+   of server. A different size, a cold plan cache, or the suite running beside
+   the measurement is a different experiment.
+5. **Decide with the noise floor in view.** On this laptop, differences under
+   about 2 ms are not measurable in a single run; five medians of eleven runs,
+   or interleaved A/B rounds in one process, are what settle one. If it is not
+   measurable, revert it — an unmeasured "improvement" is a maintenance cost
+   with no number behind it. Two renderer changes in this document were reverted
+   for exactly that reason.
+6. **Guard it, then record it.** Lower the budget in `scale_test.exs` (or
+   `query_budget_test.exs`) in the same commit, so the shape cannot come back
+   unnoticed. Then add the before and after, the rig it was measured on, and
+   what was rejected to [What it measured](#what-it-measured), in the format the
+   entries there already use. A change with no budget change is a change the
+   next agent can undo for free.
+
+Two rules decided several of the entries below:
+
+* **A cache that outlives the request is a permission question first.** A bundle
+  keyed by the reader's identities and groups may be kept; the same bundle keyed
+  by page id may not.
+* **Move work, do not hide it.** Reading a value the request already had is a
+  win; computing it later, or in a socket, moves the cost to another screen.
+
+| the number that moved | what it usually means | where to look |
+| --- | --- | --- |
+| statements grew | an N+1, or a lookup a screen did not need | the statement list, then `preload`/`assoc` |
+| SQL time grew, statements did not | a plan that reads the table: missing index, aggregate | `EXPLAIN (ANALYZE)`, `deploy/postgres-tuning.conf` |
+| bytes grew | an unbounded list | the template's list, and the catalog that should page it in the database |
+| median fine, p95 high | a queue, not a query | `scripts/capacity.sh`; the pool, the schedulers, host load |
+| in-process fast, the server slow | it was never the code | `scripts/capacity.sh` on a release before and after |
 
 ## What it measured
 
@@ -780,6 +878,8 @@ raise `RPS` until p95 breaks and the p50 climbs with it — that is the knee, an
 it is queueing, not a slow query.
 
 ```bash
+scripts/capacity.sh --rates "200 350 400 500"
+# the same thing on a server that is already up:
 k6 run -e PROFILE=throughput -e RPS=300 -e DURATION=60s \
   -e BASE_URL=http://localhost:4000 k6-load-tests/reader.js
 ```
@@ -885,29 +985,30 @@ The same page, the same `hey -n` and the same database, measured on both:
 | `mix phx.server` (dev) | 109 | 384 ms | 93,177 |
 | the release (`MIX_ENV=prod`) | 346 | 128 ms | 45,923 |
 
-The release in that table is the one to measure capacity with, and it is one
-build away from a checkout — `scripts/mix_release.sh`, then point it at the same
-database the dev server reads, with the request lines off and a site identity so
-pages resolve:
+The release in that table is the one to measure capacity with, and
+`scripts/capacity.sh` is what builds it, starts it and runs the rate curve; it
+picks the database from the configured site, so
 
 ```bash
-./scripts/mix_release.sh
-ulimit -n 65536                       # before starting, macOS defaults are low
-DATABASE_URL=ecto://postgres:postgres@localhost:5432/confluence_phx_mirror_dev_<site> \
-  SECRET_KEY_BASE=$(openssl rand -hex 64) POOL_SIZE=20 LOG_LEVEL=warning \
-  CM_CONFLUENCE_SITE=https://<site> CM_SOURCE=live CM_SYNC_INTERVAL_SECONDS=0 \
-  PHX_SERVER=true PORT=4100 \
-  _build/prod/rel/confluence_phx_mirror/bin/confluence_phx_mirror start
+CM_CONFLUENCE_SITE=https://<site> scripts/capacity.sh --rates "200 350 400 500"
 ```
 
-Two things a release does that a dev server does not, and both are correct: the
-`/wiki/rest/api/*` surface refuses an anonymous caller (`401`, the mirror's own
-API token or an OAuth access token is expected), and a request whose host
-resolves to no mirrored site is `404`. For a load run against a mirror of a real
-site, `MIRROR_AUTO_ADMIN=1` with `MIRROR_ALLOW_UNSAFE_IDENTITY=1` is the
-acknowledged way to give the reader an identity without a sign-in — the same
-reader the dev-server numbers above were taken with, which is what makes the two
-rows comparable.
+measures that mirror. What the script sets, for the record, and why:
+
+| it sets | because otherwise |
+| --- | --- |
+| `LOG_LEVEL=warning` | a request line per request is a measurable cost |
+| `CM_SYNC_INTERVAL_SECONDS=0`, `CM_READER_RATE_LIMIT_PER_MINUTE` raised | you measure the sync and the limiter, not the mirror |
+| `CM_CONFLUENCE_SITE` | a host that resolves to no mirrored site answers `404`, so the release serves an empty shell |
+| `MIRROR_AUTO_ADMIN=1` + `MIRROR_ALLOW_UNSAFE_IDENTITY=1` | k6 discovers content through `/wiki/rest/api/*`, which a release refuses anonymously (`401`). This is a local rig on a local database, not a deployment |
+| `ulimit -n 65536`, `POOL_SIZE`, a free port, a wait for `/health` | a pool that cannot open, or a first run against a cold server |
+| `kill -TERM` on the listener | `bin/<app> stop` wants the release's own cookie and answers `:noconnection` |
+
+The reader those numbers were taken with is the auto-admin one, which is also
+the reader the dev-server rows above were taken with, which is what makes the
+two comparable. A deployment's anonymous reader does more work (the permission
+rule is consulted rather than answered by an administrator's scope), so a
+deployment's capacity is at or below this figure, never above it.
 
 Three dev-only things account for it: `debug_heex_annotations` puts a comment
 per rendered component into the markup (`config/dev.exs` — twice the bytes, and

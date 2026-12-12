@@ -204,6 +204,10 @@ feel:
 MIX_ENV=prod PHX_SERVER=true POOL_SIZE=40 CM_SYNC_CONCURRENCY=4 \
   PORT=4000 bin/confluence_phx_mirror start
 scripts/load-test.sh 200 2000      # different host from the mirror, ideally
+
+# Or let the repository build, start, measure and stop one for you, and raise
+# the arrival rate until the tail breaks (that is the pool's real ceiling):
+POOL_SIZE=40 scripts/capacity.sh --rates "200 400 800"
 ```
 
 **Measured.** With only `POOL_SIZE` changed, throughput peaked near a hundred

@@ -241,7 +241,9 @@ claim about them.
 * **`:scale` — excluded everywhere.** The seven tests in `scale_test.exs` build a
   mirror of a thousand spaces of a thousand pages before they measure anything,
   because a page view that reads its whole space looks fast on a dozen demo
-  pages. Opt in with `MIX_TEST_PARTITION=scale mix test --only scale`, and
+  pages. Opt in with `scripts/profile.sh` (which runs them on their own database
+  partition and takes the size from `--size`), or by hand with
+  `MIX_TEST_PARTITION=scale mix test --only scale`, where
   `CM_SCALE_SPACES=20 CM_SCALE_PAGES=200` makes the same run cheap while
   working.
 * **`:postgres_only` — excluded in the SQLite job only.** These describe what the
