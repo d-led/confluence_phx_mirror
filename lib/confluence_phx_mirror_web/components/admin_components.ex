@@ -607,21 +607,25 @@ defmodule ConfluencePhxMirrorWeb.AdminComponents do
     """
   end
 
-  # One address per admin page. Kept beside the section list so a new entry
-  # without a path fails to compile rather than rendering a dead link.
-  defp page_path(:overview), do: ~p"/admin"
-  defp page_path(:jobs), do: ~p"/admin/jobs"
-  defp page_path(:mail), do: ~p"/admin/mail"
-  defp page_path(:sync_log), do: ~p"/admin/sync-log"
-  defp page_path(:webhooks), do: ~p"/admin/webhooks"
-  defp page_path(:plugins), do: ~p"/admin/plugins"
-  defp page_path(:audit), do: ~p"/admin/audit"
-  defp page_path(:trash), do: ~p"/admin/trash"
-  defp page_path(:spaces), do: ~p"/admin/spaces"
-  defp page_path(:upstream), do: ~p"/admin/upstream"
-  defp page_path(:users), do: ~p"/admin/users"
-  defp page_path(:identities), do: ~p"/admin/identities"
-  defp page_path(:groups), do: ~p"/admin/groups"
-  defp page_path(:permissions), do: ~p"/admin/permissions"
-  defp page_path(:settings), do: ~p"/admin/settings"
+  # One address per admin page, as a table: a screen with no row raises here
+  # rather than rendering a dead link, and the nav's own tests walk the routes.
+  @paths %{
+    overview: "/admin",
+    jobs: "/admin/jobs",
+    mail: "/admin/mail",
+    sync_log: "/admin/sync-log",
+    webhooks: "/admin/webhooks",
+    plugins: "/admin/plugins",
+    audit: "/admin/audit",
+    trash: "/admin/trash",
+    spaces: "/admin/spaces",
+    upstream: "/admin/upstream",
+    users: "/admin/users",
+    identities: "/admin/identities",
+    groups: "/admin/groups",
+    permissions: "/admin/permissions",
+    settings: "/admin/settings"
+  }
+
+  defp page_path(screen), do: Map.fetch!(@paths, screen)
 end

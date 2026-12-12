@@ -87,23 +87,32 @@ defmodule ConfluencePhxMirrorWeb.Admin.IdentitiesLive do
   # Every event is a name and a handler, so this function reads as the table of
   # what the page can be asked to do.
   @impl true
-  def handle_event("filter_identities", params, socket), do: filter_identities(params, socket)
-  def handle_event("pick_account", params, socket), do: pick_account(params, socket)
-  def handle_event("search_accounts", params, socket), do: search_accounts(params, socket)
-  def handle_event("confirm_link", params, socket), do: confirm_link(params, socket)
-  def handle_event("cancel_pick", params, socket), do: cancel_pick(params, socket)
-  def handle_event("unlink_identity", params, socket), do: unlink_identity(params, socket)
+  # Linking a row to an account is eight names, the search is one, and asking the
+  # site again is its own — each area's clauses in its own table.
+  @identity_events ~w(pick_account search_accounts search_pick_accounts pick_identity search_identity unlink_identity confirm_link cancel_pick)
 
-  def handle_event("search_pick_accounts", params, socket),
+  def handle_event(event, params, socket) when event in @identity_events,
+    do: identity_event(event, params, socket)
+
+  def handle_event("filter_identities", params, socket), do: filter_identities(params, socket)
+  def handle_event("sync_people", _params, socket), do: sync_people(socket)
+
+  defp identity_event("pick_account", params, socket), do: pick_account(params, socket)
+  defp identity_event("search_accounts", params, socket), do: search_accounts(params, socket)
+  defp identity_event("confirm_link", params, socket), do: confirm_link(params, socket)
+  defp identity_event("cancel_pick", params, socket), do: cancel_pick(params, socket)
+  defp identity_event("unlink_identity", params, socket), do: unlink_identity(params, socket)
+
+  defp identity_event("search_pick_accounts", params, socket),
     do: search_pick_accounts(params, socket)
 
-  def handle_event("pick_identity", params, socket), do: pick_identity(params, socket)
-  def handle_event("search_identity", params, socket), do: search_identity(params, socket)
+  defp identity_event("pick_identity", params, socket), do: pick_identity(params, socket)
+  defp identity_event("search_identity", params, socket), do: search_identity(params, socket)
 
   # Asking Confluence again is a run of its own: it reads who is in which group,
   # and no page at all. It is queued rather than awaited, because the answer is
   # seconds to minutes away and the screen has nothing to show until then.
-  def handle_event("sync_people", _params, socket) do
+  defp sync_people(socket) do
     case Sync.request_people("the identities screen, by #{socket.assigns.current_user.email}") do
       {:ok, job} ->
         {:noreply,
