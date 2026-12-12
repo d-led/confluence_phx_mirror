@@ -165,6 +165,36 @@ defmodule ConfluencePhxMirrorWeb.OAuthTest do
       refute URI.parse(url).query =~ "code="
     end
 
+    # A form that is posted without an answer is a refusal. Approving is the
+    # deliberate act; anything else is not consent.
+    test "a decision posted without one is a refusal", %{conn: conn} do
+      reader = user_fixture(%{email: "silent@example.com"})
+      client = register(conn)
+
+      url =
+        conn
+        |> signed_in(reader)
+        |> post("/oauth/authorize", authorize_params(client["client_id"]))
+        |> redirected_to()
+
+      assert URI.parse(url).query =~ "error=access_denied"
+    end
+
+    # The session can end between the consent page and the answer, and the
+    # answer must then sign the reader in rather than hand out a code.
+    test "a decision posted after signing out sends the reader to sign in", %{conn: conn} do
+      client = register(conn)
+
+      conn =
+        conn
+        |> post(
+          "/oauth/authorize",
+          authorize_params(client["client_id"]) |> Map.put("decision", "approve")
+        )
+
+      assert redirected_to(conn) == "/session"
+    end
+
     test "an unregistered redirect URI is refused before anything is sent back", %{conn: conn} do
       reader = user_fixture(%{email: "bad-redirect@example.com"})
       client = register(conn)

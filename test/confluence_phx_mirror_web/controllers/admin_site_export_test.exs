@@ -127,6 +127,34 @@ defmodule ConfluencePhxMirrorWeb.AdminSiteExportTest do
       assert conn |> get_resp_header("content-range") == ["bytes */#{bytes}"]
     end
 
+    # A range that names both ends sends exactly those bytes; one that names
+    # only its start stops at the last byte of the file.
+    test "a range that names both of its ends sends exactly them", %{conn: conn} do
+      bytes = prepare_archive()
+
+      conn =
+        conn
+        |> signed_in(user_fixture(%{email: "ops@example.com", role: "admin"}))
+        |> put_req_header("range", "bytes=10-19")
+        |> get(~p"/admin/export/site.zip")
+
+      assert conn.status == 206
+      assert conn |> get_resp_header("content-range") == ["bytes 10-19/#{bytes}"]
+      assert byte_size(conn.resp_body) == 10
+    end
+
+    test "a range that is not a range is refused", %{conn: conn} do
+      prepare_archive()
+
+      conn =
+        conn
+        |> signed_in(user_fixture(%{email: "ops@example.com", role: "admin"}))
+        |> put_req_header("range", "bytes=100")
+        |> get(~p"/admin/export/site.zip")
+
+      assert conn.status == 416
+    end
+
     test "an archive older than the content is not the one served", %{conn: conn} do
       # A file built from content that has since moved would hand an operator
       # yesterday's site with today's timestamp in its name.

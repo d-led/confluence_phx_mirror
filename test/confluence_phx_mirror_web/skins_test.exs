@@ -174,5 +174,57 @@ defmodule ConfluencePhxMirrorWeb.SkinsTest do
 
       assert conn.resp_cookies["mirror_theme"].value == "system"
     end
+
+    # A reader who picks a variant is put back where they were reading, and the
+    # only place this will send them is this site: an address on another site is
+    # an open redirect, and a request naming one goes back to the page it came
+    # from instead.
+    test "returns to the page it was asked to return to", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("referer", "http://localhost/ignored")
+        |> get(~p"/theme/dark?redirect=/spaces/ENG")
+
+      assert redirected_to(conn) == "/spaces/ENG"
+    end
+
+    test "does not return to another site, but to the page it came from", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("referer", "http://localhost/spaces/ENG/pages/1002")
+        |> get(~p"/theme/dark?redirect=https://elsewhere.test/x")
+
+      assert redirected_to(conn) == "/spaces/ENG/pages/1002"
+    end
+
+    test "returns to the page the browser came from" do
+      conn =
+        build_conn()
+        |> put_req_header("referer", "http://localhost/spaces/ENG/pages")
+        |> get(~p"/theme/dark")
+
+      assert redirected_to(conn) == "/spaces/ENG/pages"
+    end
+
+    test "returns home when nothing says where that was", %{conn: conn} do
+      assert conn |> get(~p"/theme/dark") |> redirected_to() == "/"
+    end
+
+    # Only the path of the referer is used, so a reader who came from another
+    # site still lands on this site's page — and never on the other one.
+    test "a referer from another site returns to the path, not the site", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("referer", "https://elsewhere.test/spaces/ENG")
+        |> get(~p"/theme/dark")
+
+      assert redirected_to(conn) == "/spaces/ENG"
+    end
+
+    test "a referer that is not a path returns home", %{conn: conn} do
+      conn = conn |> put_req_header("referer", "mailto:ops@example.com") |> get(~p"/theme/dark")
+
+      assert redirected_to(conn) == "/"
+    end
   end
 end

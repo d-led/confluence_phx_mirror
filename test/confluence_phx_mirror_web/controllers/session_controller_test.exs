@@ -59,6 +59,68 @@ defmodule ConfluencePhxMirrorWeb.SessionControllerTest do
     end
   end
 
+  # Asking for a link says the same thing whether or not that address has
+  # access: the sentence is not a way to find out who has an account here.
+  describe "asking for a link" do
+    test "an address nobody holds is answered like any other", %{conn: conn} do
+      conn = conn |> post(~p"/session", %{"user" => %{"email" => "nobody@example.com"}})
+
+      assert redirected_to(conn) == "/"
+      assert Flash.get(conn.assigns.flash, :info) =~ "a sign-in link is on its way"
+    end
+
+    test "a disabled account is told, because the person cannot fix it", %{conn: conn} do
+      user = user_fixture(%{email: "disabled@example.com"})
+      Accounts.set_disabled(user, true, {:system, "a test"})
+
+      conn = conn |> post(~p"/session", %{"user" => %{"email" => "disabled@example.com"}})
+
+      assert redirected_to(conn) == "/session"
+      assert Flash.get(conn.assigns.flash, :error) =~ "disabled"
+    end
+
+    # A relay that refuses the message is not a wrong address: the reader is
+    # told the e-mail could not be sent, and the form stays there to try again.
+    test "a message the relay refuses is said in words, not as a success", %{conn: conn} do
+      user_fixture(%{email: "reader@example.com"})
+
+      ConfluencePhxMirror.TestConfig.put(
+        ConfluencePhxMirror.Mailer,
+        Keyword.put(
+          Application.get_env(:confluence_phx_mirror, ConfluencePhxMirror.Mailer, []),
+          :adapter,
+          ConfluencePhxMirror.FailingMailer
+        )
+      )
+
+      conn = conn |> post(~p"/session", %{"user" => %{"email" => "reader@example.com"}})
+
+      assert conn.status == 502
+      assert conn.resp_body =~ "Could not send the sign-in e-mail"
+    end
+  end
+
+  describe "signing out" do
+    # The cookie the session lives in is Plug's to delete (`configure_session(drop: true)`),
+    # and this harness cannot see that header: the test session is handed in
+    # rather than read from a cookie, so there is no cookie to delete. What is
+    # the mirror's own is asserted here: the answer, the sentence and the log.
+    test "says so, returns home, and leaves a line in the log", %{conn: conn} do
+      user = user_fixture(%{email: "leaving@example.com"})
+
+      conn =
+        conn
+        |> Plug.Test.init_test_session(%{"user_id" => user.id})
+        |> delete(~p"/session")
+
+      assert redirected_to(conn) == "/"
+      assert Flash.get(conn.assigns.flash, :info) == "Signed out."
+
+      assert [%{action: "user.signed_out", actor_email: "leaving@example.com"}] =
+               ConfluencePhxMirror.Audit.search(action: "user.signed_out")
+    end
+  end
+
   # The plaintext leaves the mirror only in the e-mail, so a test reads it the
   # way a reader does: from the message that was sent.
   defp link_for(email) do
