@@ -90,33 +90,45 @@ defmodule ConfluencePhxMirror.Mirror.Search do
         {:ok, [], []}
 
       q != "" and not fields? ->
-        {:ok, results} = text_postgres(q, scan_opts(opts))
-        {:ok, page(results, opts), text_terms(q)}
+        text_only(q, opts)
 
       q == "" ->
-        case Filters.to_cql(field_params) do
-          {:ok, cql, _terms} ->
-            case search(cql, scan_opts(opts)) do
-              {:ok, results} -> {:ok, page(results, opts), []}
-              {:error, message} -> {:error, message}
-            end
-
-          :empty ->
-            {:ok, [], []}
-        end
+        filtered(field_params, opts)
 
       true ->
         # Text and fields are both present: rank by text, keep only pages that
         # satisfy the field filters. The bound keeps the intersection cheap.
-        {:ok, field_cql, _} = Filters.to_cql(field_params)
-        {:ok, field_results} = search(field_cql, limit: max_result_scan())
-        allowed = MapSet.new(field_results, & &1.page.id)
-
-        {:ok, text_results} = text_postgres(q, limit: max_result_scan())
-
-        results = Enum.filter(text_results, &MapSet.member?(allowed, &1.page.id))
-        {:ok, page(results, opts), text_terms(q)}
+        both(q, field_params, opts)
     end
+  end
+
+  defp text_only(q, opts) do
+    {:ok, results} = text_postgres(q, scan_opts(opts))
+    {:ok, page(results, opts), text_terms(q)}
+  end
+
+  defp filtered(field_params, opts) do
+    case Filters.to_cql(field_params) do
+      {:ok, cql, _terms} ->
+        case search(cql, scan_opts(opts)) do
+          {:ok, results} -> {:ok, page(results, opts), []}
+          {:error, message} -> {:error, message}
+        end
+
+      :empty ->
+        {:ok, [], []}
+    end
+  end
+
+  defp both(q, field_params, opts) do
+    {:ok, field_cql, _} = Filters.to_cql(field_params)
+    {:ok, field_results} = search(field_cql, limit: max_result_scan())
+    allowed = MapSet.new(field_results, & &1.page.id)
+
+    {:ok, text_results} = text_postgres(q, limit: max_result_scan())
+
+    results = Enum.filter(text_results, &MapSet.member?(allowed, &1.page.id))
+    {:ok, page(results, opts), text_terms(q)}
   end
 
   # Sorting by recency is a different question from "what matches best", so the
