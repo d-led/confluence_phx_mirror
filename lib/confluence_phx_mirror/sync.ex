@@ -1068,7 +1068,15 @@ defmodule ConfluencePhxMirror.Sync do
      |> Map.merge(%{"spaces" => 0, "group_members" => 0}), []}
   end
 
-  defp do_run(:snapshot, source, opts) do
+  # One clause per mode, and each mode's phases in its own function: a run is
+  # five different jobs, and the dispatcher is the list of them.
+  defp do_run(:snapshot, source, opts), do: run_snapshot(source, opts)
+  defp do_run(:space, source, opts), do: run_space(source, opts)
+  defp do_run(:people, source, opts), do: run_people(source, opts)
+  defp do_run(:page, source, opts), do: run_page(source, opts)
+  defp do_run(:incremental, source, opts), do: run_incremental(source, opts)
+
+  defp run_snapshot(source, opts) do
     case source.spaces(opts) do
       {:ok, space_dtos} ->
         # Who may read what comes first: membership decides access, so it is
@@ -1137,7 +1145,7 @@ defmodule ConfluencePhxMirror.Sync do
     end
   end
 
-  defp do_run(:space, source, opts) do
+  defp run_space(source, opts) do
     space_key = Keyword.fetch!(opts, :space_key)
 
     case ensure_space(source, space_key, opts) do
@@ -1186,7 +1194,7 @@ defmodule ConfluencePhxMirror.Sync do
   # asked which groups it is in, and every group the site lists is read for its
   # members — the direction that reaches people who never authored anything.
   # No page is listed and no page body is read.
-  defp do_run(:people, source, opts) do
+  defp run_people(source, opts) do
     # The operator asked exactly this question, so the per-run cap that keeps a
     # snapshot bounded does not apply — and neither does a request to leave the
     # people alone, which is the opposite of what this run is.
@@ -1209,7 +1217,7 @@ defmodule ConfluencePhxMirror.Sync do
     |> then(fn {stats, errors} -> {:ok, stats, errors} end)
   end
 
-  defp do_run(:page, source, opts) do
+  defp run_page(source, opts) do
     confluence_id = Keyword.fetch!(opts, :confluence_id)
     previous = Page |> Repo.get_by(confluence_id: confluence_id) |> light()
 
@@ -1226,7 +1234,7 @@ defmodule ConfluencePhxMirror.Sync do
     end
   end
 
-  defp do_run(:incremental, source, opts) do
+  defp run_incremental(source, opts) do
     since = Keyword.get(opts, :since, default_since())
 
     case source.changed_since(since, anonymous_body(opts, nil)) do
