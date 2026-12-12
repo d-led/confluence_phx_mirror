@@ -799,16 +799,18 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
 
   @doc false
   def parse_page(content, space_key, base) do
-    ancestors = for ancestor <- content["ancestors"] || [], id = parse_id(ancestor["id"]), do: id
+    ancestors =
+      for ancestor <- text(content, "ancestors", []), id = parse_id(ancestor["id"]), do: id
+
     site = WebAddress.site_of(content["_links"], base)
 
     %{
       id: parse_id(content["id"]),
-      type: content["type"] || "page",
-      status: content["status"] || "current",
+      type: text(content, "type", "page"),
+      status: text(content, "status", "current"),
       # "live" for a live doc; absent for an ordinary page.
       subtype: content["subtype"],
-      title: content["title"] || "Untitled",
+      title: text(content, "title", "Untitled"),
       space_key: space_key,
       parent_id: List.last(ancestors),
       ancestors: ancestors,
@@ -828,6 +830,9 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
         )
     }
   end
+
+  # A body field that may be absent or null takes its default.
+  defp text(map, key, default), do: map[key] || default
 
   defp parse_version(nil), do: %{number: 1, message: nil, when: nil, by: %{}}
 
