@@ -60,4 +60,35 @@ defmodule ConfluencePhxMirrorWeb.HomeChangesTest do
     assert Enum.count(LazyHTML.query(document, "#latest-changes li")) == 8
     assert LazyHTML.query(document, "#latest-changes li") |> LazyHTML.text() =~ "Change 12"
   end
+
+  # A card is read across the mirror, so its link is built from the row's own
+  # space: a link built for one space would name a page another space does not
+  # have. What a card draws is a projection of the page row, and this is what
+  # holds the space in it.
+  test "each change links into its own space", %{conn: conn} do
+    eng = space_fixture(%{key: "ENGX", name: "Engineering"})
+    ops = space_fixture(%{key: "OPSX", name: "Operations"})
+
+    page_fixture(eng, %{
+      title: "Engine notes",
+      confluence_id: 93_201,
+      external_updated_at: ~U[2026-10-23 10:00:00Z]
+    })
+
+    page_fixture(ops, %{
+      title: "Ops notes",
+      confluence_id: 93_202,
+      external_updated_at: ~U[2026-10-23 11:00:00Z]
+    })
+
+    document = conn |> get(~p"/") |> html_response(200) |> LazyHTML.from_fragment()
+
+    hrefs =
+      document
+      |> LazyHTML.query("#latest-changes a[href*='/pages/']")
+      |> LazyHTML.attribute("href")
+
+    assert Enum.any?(hrefs, &String.starts_with?(&1, "/spaces/ENGX/pages/93201"))
+    assert Enum.any?(hrefs, &String.starts_with?(&1, "/spaces/OPSX/pages/93202"))
+  end
 end

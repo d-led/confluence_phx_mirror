@@ -88,7 +88,7 @@
       >
         <li :for={page <- @recent_pages}>
           <.link
-            navigate={ConfluencePhxMirror.Mirror.URLs.content_path(page.space.key, page)}
+            navigate={ConfluencePhxMirror.Mirror.URLs.content_path(page.space_key, page)}
             class="group flex items-center gap-3 px-4 py-2.5 transition hover:bg-base-200/40"
           >
             <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-base-200 text-base-content/70">
@@ -106,7 +106,7 @@
               <%!-- Who and where: a change without a name is a change nobody
               recognises. --%>
               <span class="block truncate text-[11px] text-base-content/70">
-                {page.space.name} · {page.author_name || "unknown author"}
+                {page.space_name} · {page.author_name || "unknown author"}
               </span>
             </span>
             <span class="shrink-0 whitespace-nowrap text-[10px] uppercase tracking-wide text-base-content/70">

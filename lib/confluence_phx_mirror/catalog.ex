@@ -316,6 +316,32 @@ defmodule ConfluencePhxMirror.Catalog do
     |> page(opts)
   end
 
+  @doc """
+  A page of the newest changes, as the rows a change card draws.
+
+  The home page and `/recent` list the last pages that moved, and a row draws a
+  title, the space it lives in, a kind, an author, an age and — on `/recent` —
+  the opening of the page's own words. A whole page row is every column a page
+  has, `body_storage` and `body_export` included: 37 kB of row data for the home
+  page's nine and 59 kB for the recent page's twenty-six on the 130 000-page
+  mirror, where the fields a card draws are 1.3 kB and 4.8 kB. The excerpt is
+  cut in the database, as the blog card's is.
+
+  `recent/2` stays the whole rows: the API and the MCP tool answer with a page
+  and hand it to code that expects one.
+  """
+  @spec recent_cards(Scope.t(), keyword()) :: page()
+  def recent_cards(%Scope{} = scope, opts \\ []) do
+    scope
+    |> readable_pages_query(opts)
+    |> order_by([p], desc: p.external_updated_at)
+    |> cards()
+    # A change says whether it created the page or edited it, which Confluence
+    # spells as "still at its first version".
+    |> select_merge([p], %{version_number: p.version_number})
+    |> page(opts)
+  end
+
   @doc "How many pages the reader may open. Options: `:space_id`."
   @spec count_pages(Scope.t(), keyword()) :: non_neg_integer()
   def count_pages(%Scope{} = scope, opts \\ []) do

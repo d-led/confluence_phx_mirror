@@ -580,6 +580,26 @@ cards. Eight rows of that read were **36 kB** on the 130 000-page mirror and cam
 with a second statement for the spaces; the fields the cards draw are **1 kB**,
 with the space key in the same join.
 
+### The change feed reads its cards too (2026-12-12)
+
+The two screens that list the newest changes — the home page's "Latest changes"
+and `/recent` — were the last readers of `Catalog.recent/2`, i.e. whole page
+rows with `body_storage` and `body_export`, to draw a title, a space, a kind, an
+author and an age. `Catalog.recent_cards/2` is the same readable query and the
+same window with the cards' projection, plus the version number the "created"
+mark needs. `/recent`'s excerpt is `substr(body_text, 1, 280)` in the statement,
+as the blog card's is. The statement counts did not move; the rows did, measured
+with `pg_column_size` over what the query returns on the 130 000-page mirror:
+
+```
+                   whole rows   the fields a card draws
+home (9 rows)        37 kB                  1.3 kB
+/recent (26 rows)    59 kB                  4.8 kB
+```
+
+`Catalog.recent/2` stays for the API's listing and the MCP tool: both answer with
+a page and hand it to code that expects one.
+
 ### What a sync spends per page (2026-12-11)
 
 The reader screens are measured to the statement; the ingest had never been.

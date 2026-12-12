@@ -43,7 +43,7 @@ defmodule ConfluencePhxMirrorWeb.PageController do
 
   defp render_home(conn) do
     spaces = readable_spaces(conn)
-    %{items: changes} = Catalog.recent(scope(conn), limit: @recent_changes)
+    %{items: changes} = Catalog.recent_cards(scope(conn), limit: @recent_changes)
 
     render(conn, :home,
       page_title: "Home",
@@ -181,7 +181,9 @@ defmodule ConfluencePhxMirrorWeb.PageController do
   # twenty-five" instead of loading every page and slicing the list in memory.
   def recent(conn, params) do
     offset = offset(params)
-    %{items: pages, more?: more?} = Catalog.recent(scope(conn), limit: @list_page, offset: offset)
+
+    %{items: pages, more?: more?} =
+      Catalog.recent_cards(scope(conn), limit: @list_page, offset: offset)
 
     render(conn, :recent,
       page_title: "Recently updated",

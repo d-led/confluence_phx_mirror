@@ -68,7 +68,7 @@
               <%!-- The overlay makes the whole row clickable without nesting links;
               the anchor keeps the title's text for the keyboard and for copying. --%>
               <.link
-                navigate={ConfluencePhxMirror.Mirror.URLs.content_path(page.space.key, page)}
+                navigate={ConfluencePhxMirror.Mirror.URLs.content_path(page.space_key, page)}
                 class="min-w-0 max-w-[36ch] truncate font-medium after:absolute after:inset-0 after:content-[''] group-hover:text-primary focus-visible:outline-none"
               >
                 {page.title}
@@ -84,12 +84,12 @@
               <%!-- The width a table row has to spare goes to the page's own words:
               a title alone says what a page is called, not what changed on it. --%>
               <span class="hidden min-w-0 flex-1 truncate text-xs text-base-content/45 md:block">
-                {excerpt(page.body_text)}
+                {excerpt(page.excerpt)}
               </span>
             </span>
           </td>
           <td class="hidden px-2 py-2 text-xs text-base-content/70 md:table-cell">
-            <span class="block truncate" title={page.space.name}>{page.space.name}</span>
+            <span class="block truncate" title={page.space_name}>{page.space_name}</span>
           </td>
           <td class="hidden px-2 py-2 text-xs text-base-content/70 lg:table-cell">
             <span class="block truncate">{page.author_name || "unknown author"}</span>

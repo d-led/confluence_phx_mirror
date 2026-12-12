@@ -13,9 +13,10 @@ defmodule ConfluencePhxMirrorWeb.PageHTML do
   @doc """
   The opening of a page's own words, for a feed that has one line to spare.
 
-  `body_text` is the plain text search already keeps, so a list that reads whole
-  rows pays nothing extra for it. Whitespace collapses, because a row cannot show
-  a paragraph's layout, and a cut gets an ellipsis so it never reads as a
+  A catalog quotes `body_text` — the plain text search already keeps — cut to its
+  first few hundred characters in the same statement, so a row carries a line of
+  the page rather than the page. Whitespace collapses here, because a row cannot
+  show a paragraph's layout, and a cut gets an ellipsis so it never reads as a
   sentence the author stopped writing.
   """
   def excerpt(nil), do: ""
