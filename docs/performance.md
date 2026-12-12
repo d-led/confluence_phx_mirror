@@ -601,6 +601,28 @@ home (9 rows)        37 kB                  1.3 kB
 `Catalog.recent/2` stays for the API's listing and the MCP tool: both answer with
 a page and hand it to code that expects one.
 
+### The suite's own fixture, re-measured at 150 000 pages (2026-12-12)
+
+`scripts/profile.sh reader` on a box that was also running another suite, so the
+times are an upper bound and the statement counts are the part that holds. The
+fixture is the suite's (150 spaces of 1 000 pages — the script now seeds at most
+150 000 and refuses more, because a statement count does not move with size and
+a bigger fixture only costs seeding time):
+
+| screen | statements | in SQL | median | bytes |
+| --- | --- | --- | --- | --- |
+| a page view | 3 | 1.33 ms | 2.54 ms | 58.4 KB |
+| a space catalog | 11 | 6.11 ms | 11.31 ms | 112.8 KB |
+| search, a word every page carries | 13 | 1 721.88 ms | 1 775 ms | 79.5 KB |
+
+The search number is one statement: `ts_rank_cd` over `search_vector` took
+**1 709.72 ms** of the 1 721.88. At 40 000 pages the same query answered in
+175 ms, so this is the documented shape — the ranking reads every match before
+it can sort them — not a regression. It also tripped the suite's own sanity
+limit (3 000 ms worst on a loaded box, 4 036 ms measured), which is the check
+doing its job: a word in every page of 150 000 is a pathological query, and the
+number belongs beside the corpus size, never alone.
+
 ### What a sync spends per page (2026-12-11)
 
 The reader screens are measured to the statement; the ingest had never been.

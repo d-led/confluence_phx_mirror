@@ -47,7 +47,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # The CRAP threshold lives in mix.exs, next to the alias that applies it.
-threshold=$(grep -o 'max-score [0-9]\+' mix.exs | awk 'NR == 1 { print $2 }')
+threshold=$(grep -o 'max-score [0-9.]\+' mix.exs | awk 'NR == 1 { print $2 }')
 threshold=${threshold:-30}
 
 report=$(mktemp -t quality-report.XXXXXX)

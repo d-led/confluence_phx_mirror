@@ -321,8 +321,8 @@ defmodule ConfluencePhxMirror.MixProject do
       # two plain `crap` entries would silently check only the first path.
       complexity: [
         "cmd scripts/merge-coverage.sh",
-        "cmd mix crap --coverdata cover/merged.coverdata --path lib/confluence_phx_mirror --max-score 30 --verbose",
-        "cmd mix crap --coverdata cover/merged.coverdata --path lib/confluence_phx_mirror_web --max-score 30 --verbose"
+        "cmd mix crap --coverdata cover/merged.coverdata --path lib/confluence_phx_mirror --max-score 9.99 --verbose",
+        "cmd mix crap --coverdata cover/merged.coverdata --path lib/confluence_phx_mirror_web --max-score 9.99 --verbose"
       ],
       # What CI runs: the report script, which chains lint, cover and complexity
       # and prints one summary. `mix lint` and `mix cover` stay available alone.

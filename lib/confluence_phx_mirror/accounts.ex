@@ -914,19 +914,19 @@ defmodule ConfluencePhxMirror.Accounts do
 
   defp login_user(email) do
     case get_user_by_email(email) do
-      nil ->
-        # Seeded administrators (CM_ADMINS) can always sign in: otherwise a new
-        # deployment would need self sign-up just to reach the admin screens.
-        # Everybody else is the deployment's `UserPolicy` to admit.
-        if Admins.seeded?(email) or
-             UserPolicy.allows?(%{email: email}, :sign_in) do
-          ensure_user(email)
-        else
-          {:error, :unknown_email}
-        end
+      nil -> admit(email)
+      user -> if User.disabled?(user), do: {:error, :disabled}, else: {:ok, user}
+    end
+  end
 
-      user ->
-        if User.disabled?(user), do: {:error, :disabled}, else: {:ok, user}
+  # Seeded administrators (CM_ADMINS) can always sign in: otherwise a new
+  # deployment would need self sign-up just to reach the admin screens. Everybody
+  # else is the deployment's `UserPolicy` to admit.
+  defp admit(email) do
+    if Admins.seeded?(email) or UserPolicy.allows?(%{email: email}, :sign_in) do
+      ensure_user(email)
+    else
+      {:error, :unknown_email}
     end
   end
 
