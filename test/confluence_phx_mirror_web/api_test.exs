@@ -272,6 +272,7 @@ defmodule ConfluencePhxMirrorWeb.ApiTest do
     # The client that speaks this route sends `start` and `limit` as text, and a
     # limit it cannot read is the default page rather than a refusal: the query
     # is what it came for.
+    @tag :postgres_only
     test "paging that cannot be read is the default page", %{conn: conn} do
       body =
         conn
@@ -282,6 +283,7 @@ defmodule ConfluencePhxMirrorWeb.ApiTest do
       assert body["start"] == 0
     end
 
+    @tag :postgres_only
     test "a larger page than served is capped, and the start is honoured", %{conn: conn} do
       body =
         conn
