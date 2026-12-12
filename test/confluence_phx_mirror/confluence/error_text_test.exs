@@ -93,4 +93,32 @@ defmodule ConfluencePhxMirror.Confluence.ErrorTextTest do
   test "a sentence that is already words is left alone" do
     assert ErrorText.describe("the site said no") == "the site said no"
   end
+
+  # Each transport reason says where to look, because a timeout and a misspelt
+  # address are different repairs — and the generic answer still names the
+  # reason it was given.
+  test "every transport failure says what it is" do
+    answers = [
+      {:timeout, "did not answer in time"},
+      {:econnrefused, "nothing is listening"},
+      {:nxdomain, "does not resolve"},
+      {:closed, "closed before the site answered"},
+      {:not_connected, "could not be reached"}
+    ]
+
+    for {reason, expected} <- answers do
+      assert ErrorText.describe(%Req.TransportError{reason: reason}) =~ expected
+      assert ErrorText.describe(reason) =~ expected
+    end
+  end
+
+  test "a Mint transport error, an exception and an unknown map all read as words" do
+    assert ErrorText.describe(%Mint.TransportError{reason: :timeout}) =~ "did not answer in time"
+    assert ErrorText.describe(%RuntimeError{message: "boom"}) == "boom"
+    assert ErrorText.describe(%{some: :map}) =~ "the site could not be read"
+  end
+
+  test "a throttled answer says how long the site asked to be left alone" do
+    assert ErrorText.describe({:throttled, 30}) =~ "left alone for 30s"
+  end
 end
