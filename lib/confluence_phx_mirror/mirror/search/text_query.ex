@@ -57,7 +57,13 @@ defmodule ConfluencePhxMirror.Mirror.Search.TextQuery do
   defp tokenize(<<"(", rest::binary>>, acc), do: tokenize(rest, [:lparen | acc])
   defp tokenize(<<")", rest::binary>>, acc), do: tokenize(rest, [:rparen | acc])
 
-  defp tokenize(<<"\"", rest::binary>>, acc) do
+  defp tokenize(<<"\"", rest::binary>>, acc), do: quoted(rest, acc)
+
+  defp tokenize(<<"-", rest::binary>>, acc), do: tokenize(rest, [:not | acc])
+
+  defp tokenize(input, acc), do: word(input, acc)
+
+  defp quoted(rest, acc) do
     case :binary.split(rest, "\"") do
       [phrase, rest] ->
         case lexemes(phrase) do
@@ -70,9 +76,7 @@ defmodule ConfluencePhxMirror.Mirror.Search.TextQuery do
     end
   end
 
-  defp tokenize(<<"-", rest::binary>>, acc), do: tokenize(rest, [:not | acc])
-
-  defp tokenize(input, acc) do
+  defp word(input, acc) do
     {word, rest} = take_word(input, "")
 
     case word do

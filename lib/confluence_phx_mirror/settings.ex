@@ -670,40 +670,58 @@ defmodule ConfluencePhxMirror.Settings do
 
   defp term(key), do: {__MODULE__, key}
 
-  defp configured(key), do: Application.get_env(:confluence_phx_mirror, key)
+  # Where each default comes from, in three shapes: an atom key is a flag this
+  # deployment's environment may set (`{env key, answer when it says nothing}`),
+  # a `{group, key, floor}` names one group of the deployment's own
+  # configuration, and a `{name, what}` is a value assembled from more than one
+  # place. The tables are the whole decision — a new flag or group is a row.
+  @flags %{
+    theme: {:theme, nil},
+    landing_page: {:landing_page, "home"},
+    embed_hosts: {:embed_hosts, []},
+    mail_paused: {:mail_paused, false},
+    no_additions: {nil, []},
+    export_personal_spaces: {:export_personal_spaces, false},
+    export_prepared: {:export_prepared, false}
+  }
 
-  # Where each default comes from: the same keys the environment sets, so a
-  # setting and its variable can never drift apart.
-  defp resolve(:theme), do: configured(:theme)
+  # Groups read the same way: a keyword list under this application, with the
+  # catalogue's floor as the answer when the deployment said nothing.
+  @groups [:search, :sync, :mail_daily, :accounts, :trash]
 
-  # `CM_EMBED_HOSTS` is the deployment's answer; a stored list replaces it.
-  defp resolve(:embed_hosts), do: configured(:embed_hosts) || []
+  defp resolve(key) when is_atom(key), do: key |> then(&Map.fetch!(@flags, &1)) |> flag()
+  defp resolve({group, key, floor}), do: grouped(group, key, floor)
+  defp resolve({name, part}), do: assembled(name, part)
 
-  # What a deployment says about the mail queue: `MIRROR_MAIL_PAUSED`.
-  defp resolve(:mail_paused), do: Application.get_env(:confluence_phx_mirror, :mail_paused, false)
+  # A `nil` env key is a constant: some keys have no variable behind them.
+  defp flag({nil, default}), do: default
+  defp flag({env_key, default}), do: Application.get_env(:confluence_phx_mirror, env_key, default)
 
-  # What the mirror does when an administrator has not chosen: its own home
-  # screen, which is what every mirror did before this setting existed.
-  defp resolve(:landing_page) do
-    Application.get_env(:confluence_phx_mirror, :landing_page, "home")
+  defp grouped(group, key, floor) when group in @groups, do: env(group, key, floor)
+
+  # The source's own options, the way `Sync` reads them: a demo snapshot keeps
+  # its own values even when the HTTP source is configured for a live site.
+  defp grouped(:source, key, floor) do
+    env(ConfluencePhxMirror.Confluence.Source.source(), key, floor)
   end
 
-  defp resolve({:reader_limit, scope, floor}), do: reader_default(scope, floor)
-  defp resolve({:notification, key, floor}), do: notification_default(key, floor)
-
-  # The mail server is the one setting whose default *is* the adapter config, so
-  # it is read from where `config/runtime.exs` put it.
-  defp resolve({:mail, key, floor}) do
-    :confluence_phx_mirror
-    |> Application.get_env(ConfluencePhxMirror.Mailer, [])
-    |> Keyword.get(key, floor)
-    |> mail_value(key)
-  end
+  defp grouped(:reader_limit, scope, floor), do: reader_default(scope, floor)
+  defp grouped(:notification, key, floor), do: notification_default(key, floor)
+  defp grouped(:mail, key, floor), do: mail_default(key, floor)
+  defp grouped(:webhook, :enabled, default), do: env(:webhooks, :enabled, default)
 
   # The sender is one deployment value with two halves, and it belongs to no
   # adapter: `:mail_from` is where `config/runtime.exs` puts `MIRROR_MAIL_FROM`
   # and `MIRROR_MAIL_FROM_NAME`.
-  defp resolve({:mail_from, part}) do
+  defp assembled(:mail_from, part), do: mail_from(part)
+  defp assembled(:webhook, :require_signature), do: env(:webhooks, :require_signature, false)
+  defp assembled(:webhook, :limit), do: env(:webhook_rate_limit, :limit, 60)
+
+  defp assembled(:admin_stats_refresh_seconds, floor) do
+    Application.get_env(:confluence_phx_mirror, :admin_stats_refresh_seconds, floor)
+  end
+
+  defp mail_from(part) do
     {name, address} =
       Application.get_env(:confluence_phx_mirror, :mail_from, @default_sender)
 
@@ -713,44 +731,13 @@ defmodule ConfluencePhxMirror.Settings do
     end
   end
 
-  defp resolve({:webhook, :enabled, default}), do: env(:webhooks, :enabled, default)
-
-  defp resolve({:webhook, :require_signature}) do
-    env(:webhooks, :require_signature, false)
-  end
-
-  defp resolve({:webhook, :limit}), do: env(:webhook_rate_limit, :limit, 60)
-
-  defp resolve({:search, key, floor}), do: env(:search, key, floor)
-
-  defp resolve({:mail_daily, key, floor}), do: env(:mail_daily, key, floor)
-
-  defp resolve({:sync, key, floor}), do: env(:sync, key, floor)
-
-  # The source's own options, the way `Sync` reads them: a demo snapshot keeps
-  # its own values even when the HTTP source is configured for a live site.
-  defp resolve({:source, key, floor}) do
-    env(ConfluencePhxMirror.Confluence.Source.source(), key, floor)
-  end
-
-  defp resolve({:accounts, key, floor}), do: env(:accounts, key, floor)
-
-  defp resolve({:trash, key, floor}), do: env(:trash, key, floor)
-
-  defp resolve({:admin_stats_refresh_seconds, floor}) do
-    Application.get_env(:confluence_phx_mirror, :admin_stats_refresh_seconds, floor)
-  end
-
-  # The runtime list adds to the deployment's, so its own default is "nothing
-  # added" — `Sync.SpaceScope` is what merges the two.
-  defp resolve(:no_additions), do: []
-
-  defp resolve(:export_personal_spaces) do
-    Application.get_env(:confluence_phx_mirror, :export_personal_spaces, false)
-  end
-
-  defp resolve(:export_prepared) do
-    Application.get_env(:confluence_phx_mirror, :export_prepared, false)
+  # The mail server is the one setting whose default *is* the adapter config, so
+  # it is read from where `config/runtime.exs` put it.
+  defp mail_default(key, floor) do
+    :confluence_phx_mirror
+    |> Application.get_env(ConfluencePhxMirror.Mailer, [])
+    |> Keyword.get(key, floor)
+    |> mail_value(key)
   end
 
   defp reader_default(scope, floor) do

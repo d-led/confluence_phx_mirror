@@ -65,41 +65,39 @@ defmodule ConfluencePhxMirror.Export.Markdown do
 
   defp hidden?(_node), do: false
 
+  # A `{tag, class}` wrapper around its children, a void tag printed whole, a
+  # container whose own markup says nothing (a figure's picture and caption are
+  # what it says), or `:inline` for a tag drawn as its words.
+  @shells ~w(ul ol pre blockquote table hr br details img)
+  @containers ~w(div section article header footer main figure)
+  @inline_tags ~w(span strong b em i code a u s del)
+
   defp block({"h" <> level, _attrs, kids}, ctx) when level in ~w(1 2 3 4 5 6) do
     "\n" <> String.duplicate("#", String.to_integer(level)) <> " " <> inline(kids, ctx) <> "\n\n"
   end
 
   defp block({"p", _attrs, kids}, ctx), do: inline(kids, ctx) <> "\n\n"
+  defp block({tag, attrs, kids}, ctx) when tag in @shells, do: shell(tag, attrs, kids, ctx)
 
-  defp block({"ul", _, items}, ctx), do: list(items, ctx, "- ")
-  defp block({"ol", _, items}, ctx), do: list(items, ctx, "1. ")
+  defp block({tag, _attrs, kids}, ctx) when tag in @containers, do: blocks(kids, ctx)
 
-  defp block({"pre", attrs, kids}, _ctx), do: code_block(attrs, kids)
-  defp block({"blockquote", _, kids}, ctx), do: quote_block(blocks(kids, ctx))
-  defp block({"table", _, _} = node, ctx), do: table(node, ctx)
-  defp block({"hr", _, _}, _ctx), do: "\n---\n\n"
-  defp block({"br", _, _}, _ctx), do: "  \n"
+  defp block({"figcaption", _attrs, kids}, ctx), do: "\n" <> inline(kids, ctx) <> "\n\n"
 
-  defp block({"details", _, kids}, ctx), do: details(kids, ctx)
-
-  defp block({"img", attrs, _}, ctx), do: image(attrs, ctx) <> "\n\n"
-
-  defp block({tag, _, kids}, ctx) when tag in ~w(div section article header footer main) do
-    blocks(kids, ctx)
-  end
-
-  # A drawing is a picture to the page and a caption plus its words here: the
-  # roadmap's own figure carries what the picture says in text.
-  defp block({"figure", _, kids}, ctx), do: blocks(kids, ctx)
-
-  defp block({"figcaption", _, kids}, ctx), do: "\n" <> inline(kids, ctx) <> "\n\n"
-
-  defp block({tag, _, kids}, ctx) when tag in ~w(span strong b em i code a u s del) do
-    inline([{tag, [], kids}], ctx)
-  end
+  defp block({tag, _attrs, kids}, ctx) when tag in @inline_tags,
+    do: inline([{tag, [], kids}], ctx)
 
   defp block(text, _ctx) when is_binary(text), do: escape(String.trim(text))
   defp block(_node, _ctx), do: ""
+
+  defp shell("ul", _attrs, items, ctx), do: list(items, ctx, "- ")
+  defp shell("ol", _attrs, items, ctx), do: list(items, ctx, "1. ")
+  defp shell("pre", attrs, kids, _ctx), do: code_block(attrs, kids)
+  defp shell("blockquote", _attrs, kids, ctx), do: quote_block(blocks(kids, ctx))
+  defp shell("table", attrs, kids, ctx), do: table({"table", attrs, kids}, ctx)
+  defp shell("hr", _attrs, _kids, _ctx), do: "\n---\n\n"
+  defp shell("br", _attrs, _kids, _ctx), do: "  \n"
+  defp shell("details", _attrs, kids, ctx), do: details(kids, ctx)
+  defp shell("img", attrs, _kids, ctx), do: image(attrs, ctx) <> "\n\n"
 
   # ---------------------------------------------------------------------------
   # Lists
@@ -256,16 +254,23 @@ defmodule ConfluencePhxMirror.Export.Markdown do
   defp inline_nodes(nodes, ctx) when is_list(nodes),
     do: Enum.map_join(nodes, "", &inline_node(&1, ctx))
 
+  defp inline_node({tag, attrs, kids}, ctx), do: inline_tag(tag, attrs, kids, ctx)
   defp inline_node(text, _ctx) when is_binary(text), do: collapse(text)
-  defp inline_node({"strong", _, kids}, ctx), do: "**" <> inline_nodes(kids, ctx) <> "**"
-  defp inline_node({"b", _, kids}, ctx), do: "**" <> inline_nodes(kids, ctx) <> "**"
-  defp inline_node({"em", _, kids}, ctx), do: "*" <> inline_nodes(kids, ctx) <> "*"
-  defp inline_node({"i", _, kids}, ctx), do: "*" <> inline_nodes(kids, ctx) <> "*"
-  defp inline_node({"code", _, kids}, _ctx), do: "`" <> Floki.text(kids) <> "`"
-  defp inline_node({"br", _, _}, _ctx), do: "  \n"
-  defp inline_node({"img", attrs, _}, ctx), do: image(attrs, ctx)
+  defp inline_node(_node, _ctx), do: ""
 
-  defp inline_node({"a", attrs, kids}, ctx) do
+  defp inline_tag(tag, _attrs, kids, ctx) when tag in ~w(strong b em i),
+    do: emphasis(tag) <> inline_nodes(kids, ctx) <> emphasis(tag)
+
+  defp inline_tag("code", _attrs, kids, _ctx), do: "`" <> Floki.text(kids) <> "`"
+  defp inline_tag("br", _attrs, _kids, _ctx), do: "  \n"
+  defp inline_tag("img", attrs, _kids, ctx), do: image(attrs, ctx)
+  defp inline_tag("a", attrs, kids, ctx), do: inline_link(attrs, kids, ctx)
+  defp inline_tag(_tag, _attrs, kids, ctx), do: inline_nodes(kids, ctx)
+
+  defp emphasis(tag) when tag in ~w(strong b), do: "**"
+  defp emphasis(_italic), do: "*"
+
+  defp inline_link(attrs, kids, ctx) do
     href = resolve(attr(attrs, "href"), ctx)
     label = kids |> inline_nodes(ctx) |> String.trim()
 
@@ -275,9 +280,6 @@ defmodule ConfluencePhxMirror.Export.Markdown do
       {label, href} -> "[" <> label <> "](" <> href <> ")"
     end
   end
-
-  defp inline_node({_tag, _attrs, kids}, ctx), do: inline_nodes(kids, ctx)
-  defp inline_node(_node, _ctx), do: ""
 
   # Collapses whitespace the way HTML rendering does, but keeps one space
   # between inline siblings.

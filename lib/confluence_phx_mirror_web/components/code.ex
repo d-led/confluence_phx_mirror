@@ -65,11 +65,24 @@ defmodule ConfluencePhxMirrorWeb.Code do
   defp emit({"h" <> level, _attrs, children, _meta}) when level in ~w(1 2 3 4 5 6),
     do: ~s(<p class="mt-3 mb-1 font-semibold">#{children(children)}</p>)
 
-  defp emit({"p", _attrs, children, _meta}), do: ~s(<p class="mb-2">#{children(children)}</p>)
+  # What each tag is drawn as: a `{tag, class}` wrapper around its children, a
+  # void tag printed whole, or `:words` for a tag whose markup a reader does not
+  # need (a link's target, a table's cells, anything else).
+  @shapes %{
+    "p" => {"p", "mb-2"},
+    "pre" => {"div", "my-2 overflow-auto rounded-lg bg-base-200/60 p-3 font-mono text-[11px]"},
+    "ul" => {"ul", "my-2 list-disc pl-5"},
+    "ol" => {"ol", "my-2 list-decimal pl-5"},
+    "li" => {"li", nil},
+    "blockquote" => {"blockquote", "my-2 border-l-2 border-base-300 pl-3 text-base-content/70"},
+    "strong" => {"strong", nil},
+    "em" => {"em", nil},
+    "hr" => {:void, ~s(<hr class="my-3 border-base-300"/>)},
+    "br" => {:void, "<br/>"},
+    "a" => :words
+  }
 
-  defp emit({"pre", _attrs, children, _meta}) do
-    ~s(<div class="my-2 overflow-auto rounded-lg bg-base-200/60 p-3 font-mono text-[11px]">#{children(children)}</div>)
-  end
+  defp emit({"pre", _attrs, children, _meta}), do: shape(Map.fetch!(@shapes, "pre"), children)
 
   defp emit({"code", attrs, children, _meta}) do
     text = children |> Enum.map_join("", fn child -> if is_binary(child), do: child, else: "" end)
@@ -82,30 +95,17 @@ defmodule ConfluencePhxMirrorWeb.Code do
     end
   end
 
-  defp emit({"ul", _attrs, children, _meta}),
-    do: ~s(<ul class="my-2 list-disc pl-5">#{children(children)}</ul>)
-
-  defp emit({"ol", _attrs, children, _meta}),
-    do: ~s(<ol class="my-2 list-decimal pl-5">#{children(children)}</ol>)
-
-  defp emit({"li", _attrs, children, _meta}), do: ~s(<li>#{children(children)}</li>)
-
-  defp emit({"blockquote", _attrs, children, _meta}),
-    do:
-      ~s(<blockquote class="my-2 border-l-2 border-base-300 pl-3 text-base-content/70">#{children(children)}</blockquote>)
-
-  defp emit({"hr", _attrs, _children, _meta}), do: ~s(<hr class="my-3 border-base-300"/>)
-  defp emit({"br", _attrs, _children, _meta}), do: "<br/>"
-  defp emit({"strong", _attrs, children, _meta}), do: ~s(<strong>#{children(children)}</strong>)
-  defp emit({"em", _attrs, children, _meta}), do: ~s(<em>#{children(children)}</em>)
-  # A link's target is an address in somebody else's manual; the words are what a
-  # reader needs here, and a mirror that follows it must decide that separately.
-  defp emit({"a", _attrs, children, _meta}), do: children(children)
   defp emit(text) when is_binary(text), do: escape(text)
 
-  # Anything else (a table, an image, raw HTML a doc string carried) is printed as
-  # its words rather than dropped: a reader loses the layout, not the sentence.
-  defp emit({_tag, _attrs, children, _meta}), do: children(children)
+  defp emit({tag, _attrs, children, _meta}), do: shape(Map.get(@shapes, tag, :words), children)
+
+  defp shape({:void, html}, _children), do: html
+  defp shape({tag, nil}, children), do: "<#{tag}>#{children(children)}</#{tag}>"
+
+  defp shape({tag, class}, children),
+    do: ~s(<#{tag} class="#{class}">#{children(children)}</#{tag}>)
+
+  defp shape(:words, children), do: children(children)
 
   defp children(children), do: Enum.map_join(children, "", &emit/1)
 

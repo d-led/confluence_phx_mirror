@@ -411,27 +411,46 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
 
   defp remove(filters, key, _value), do: Map.put(filters, key, "")
 
+  # What a filter chip says, as data: most chips are their title and the value,
+  # and the three that phrase the value differently — sort, type, age — are
+  # tables of their own. `label_of/1` carries the argument the chip stands for,
+  # so it keeps its default for a key this screen does not name.
+  @chip_titles %{
+    "phrase" => "Phrase: ",
+    "any" => "Any of: ",
+    "none" => "None of: ",
+    "creator" => "By: ",
+    "from" => "Modified after ",
+    "to" => "Modified before ",
+    "space" => "Space: ",
+    "labels" => "Label: "
+  }
+
   defp chip_label("q", value), do: value
-  defp chip_label("phrase", value), do: "Phrase: #{value}"
-  defp chip_label("any", value), do: "Any of: #{value}"
-  defp chip_label("none", value), do: "None of: #{value}"
   defp chip_label("spaces", value), do: "Spaces: #{String.replace(value, ",", ", ")}"
-  defp chip_label("creator", value), do: "By: #{value}"
-  defp chip_label("from", value), do: "Modified after #{value}"
-  defp chip_label("to", value), do: "Modified before #{value}"
-  defp chip_label("sort", "newest"), do: "Sort: newest first"
-  defp chip_label("sort", "oldest"), do: "Sort: oldest first"
-  defp chip_label("space", value), do: "Space: #{value}"
-  defp chip_label("labels", value), do: "Label: #{value}"
-  defp chip_label("types", "page"), do: "Type: pages"
-  defp chip_label("types", "blogpost"), do: "Type: blog posts"
-  defp chip_label("types", value), do: "Type: #{value}"
-  defp chip_label("updated", "7d"), do: "Past 7 days"
-  defp chip_label("updated", "30d"), do: "Past 30 days"
-  defp chip_label("updated", "90d"), do: "Past 90 days"
-  defp chip_label("updated", "365d"), do: "Past year"
-  defp chip_label("updated", value), do: "Updated: #{value}"
-  defp chip_label(key, value), do: "#{key}: #{value}"
+  defp chip_label("sort", value), do: sort_chip(value)
+  defp chip_label("types", value), do: type_chip(value)
+  defp chip_label("updated", value), do: updated_chip(value)
+  defp chip_label(key, value), do: label_of(key) <> value
+
+  defp label_of(key), do: Map.get(@chip_titles, key, "#{key}: ")
+
+  defp sort_chip(value) do
+    Map.get(%{"newest" => "Sort: newest first", "oldest" => "Sort: oldest first"}, value) ||
+      "sort: #{value}"
+  end
+
+  defp type_chip(value) do
+    Map.get(%{"page" => "Type: pages", "blogpost" => "Type: blog posts"}, value) ||
+      "Type: #{value}"
+  end
+
+  defp updated_chip(value) do
+    Map.get(
+      %{"7d" => "Past 7 days", "30d" => "Past 30 days", "90d" => "Past 90 days", "365d" => "Past year"},
+      value
+    ) || "Updated: #{value}"
+  end
 
   defp label_values(value) do
     value

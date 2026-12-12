@@ -629,7 +629,23 @@ defmodule ConfluencePhxMirror.Mirror.Search do
 
   # Comparisons ---------------------------------------------------------------
 
-  defp comparison(:text, :contains, value, builder) do
+  defp comparison(field, op, value, builder) when op in [:contains, :not_contains],
+    do: text_comparison(field, op, value, builder)
+
+  defp comparison(field, op, value, builder) when field in [:title, :space, :label, :type, :status],
+    do: case_folded(field, op, value, builder)
+
+  defp comparison(field, op, value, builder) when field in [:creator, :ancestor, :parent, :id],
+    do: identity(field, op, value, builder)
+
+  defp comparison(field, op, value, builder) when field in [:version, :created, :lastmodified],
+    do: scalar(order_column_name(field), op, value, builder)
+
+  defp comparison(field, op, _value, _builder) do
+    raise ArgumentError, "unsupported CQL comparison: #{field} #{op}"
+  end
+
+  defp text_comparison(:text, :contains, value, builder) do
     {placeholder, builder} = param(builder, value)
     matches = "websearch_to_tsquery('#{@language}', #{placeholder})"
 
@@ -646,7 +662,7 @@ defmodule ConfluencePhxMirror.Mirror.Search do
     {condition, builder}
   end
 
-  defp comparison(:title, :contains, value, builder) do
+  defp text_comparison(:title, :contains, value, builder) do
     {placeholder, builder} = param(builder, value)
 
     {"to_tsvector('#{@language}', p.title) @@ websearch_to_tsquery('#{@language}', #{placeholder})",
@@ -655,77 +671,59 @@ defmodule ConfluencePhxMirror.Mirror.Search do
 
   # "does not contain" is the negation of a match, not a separate index lookup:
   # one definition of what containing means, so the two cannot drift apart.
-  defp comparison(:text, :not_contains, value, builder) do
-    {condition, builder} = comparison(:text, :contains, value, builder)
+  defp text_comparison(field, :not_contains, value, builder) do
+    {condition, builder} = text_comparison(field, :contains, value, builder)
     {"(NOT #{condition})", builder}
   end
 
-  defp comparison(:title, :not_contains, value, builder) do
-    {condition, builder} = comparison(:title, :contains, value, builder)
-    {"(NOT #{condition})", builder}
-  end
-
-  defp comparison(:title, op, value, builder) when op in [:eq, :neq] do
+  defp case_folded(:title, op, value, builder) do
     {placeholder, builder} = param(builder, value)
     sql_op = if op == :eq, do: "=", else: "!="
     {"(lower(p.title) #{sql_op} lower(#{placeholder}))", builder}
   end
 
-  defp comparison(:space, op, value, builder) when op in [:eq, :neq] do
+  defp case_folded(:space, op, value, builder) do
     {placeholder, builder} = param(builder, value)
     sql_op = if op == :eq, do: "=", else: "!="
     {"(upper(s.key) #{sql_op} upper(#{placeholder}))", builder}
   end
 
-  defp comparison(:label, op, value, builder) when op in [:eq, :neq] do
+  defp case_folded(:label, op, value, builder) do
     {placeholder, builder} = param(builder, String.downcase(String.trim(value)))
     sql = "#{placeholder} = ANY(p.labels)"
     {if(op == :eq, do: "(#{sql})", else: "(NOT #{sql})"), builder}
   end
 
-  defp comparison(:type, op, value, builder) when op in [:eq, :neq] do
+  defp case_folded(:type, op, value, builder) do
     {placeholder, builder} = param(builder, String.downcase(value))
     sql_op = if op == :eq, do: "=", else: "!="
     {"(p.type #{sql_op} #{placeholder})", builder}
   end
 
-  defp comparison(:status, op, value, builder) when op in [:eq, :neq] do
+  defp case_folded(:status, op, value, builder) do
     {placeholder, builder} = param(builder, String.downcase(value))
     sql_op = if op == :eq, do: "=", else: "!="
     {"(p.status #{sql_op} #{placeholder})", builder}
   end
 
-  defp comparison(:creator, :eq, value, builder) do
+  defp identity(:creator, :eq, value, builder) do
     {placeholder, builder} = param(builder, value)
     {"(lower(p.author_name) = lower(#{placeholder}))", builder}
   end
 
-  defp comparison(:ancestor, :eq, value, builder) do
+  defp identity(:ancestor, :eq, value, builder) do
     {placeholder, builder} = param(builder, value)
     {"(#{placeholder} = ANY(p.ancestors))", builder}
   end
 
-  defp comparison(:parent, :eq, value, builder) do
+  defp identity(:parent, :eq, value, builder) do
     {placeholder, builder} = param(builder, value)
     {"(p.parent_id IN (SELECT id FROM pages WHERE confluence_id = #{placeholder}))", builder}
   end
 
-  defp comparison(:id, :eq, value, builder) do
+  defp identity(:id, :eq, value, builder) do
     {placeholder, builder} = param(builder, value)
     {"(p.confluence_id = #{placeholder})", builder}
-  end
-
-  defp comparison(:version, op, value, builder),
-    do: scalar("p.version_number", op, value, builder)
-
-  defp comparison(:created, op, value, builder),
-    do: scalar("p.external_created_at", op, value, builder)
-
-  defp comparison(:lastmodified, op, value, builder),
-    do: scalar("p.external_updated_at", op, value, builder)
-
-  defp comparison(field, op, _value, _builder) do
-    raise ArgumentError, "unsupported CQL comparison: #{field} #{op}"
   end
 
   defp scalar(column, op, value, builder) do

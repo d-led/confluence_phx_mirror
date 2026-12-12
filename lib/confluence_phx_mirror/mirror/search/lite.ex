@@ -234,76 +234,71 @@ defmodule ConfluencePhxMirror.Mirror.Search.Lite do
   @spec where_clause(map()) :: {String.t(), [term()]}
   def where_clause(params) do
     params
-    |> Enum.reduce({[], []}, fn
-      {_key, value}, acc when value in [nil, ""] ->
-        acc
-
-      {"q", _value}, acc ->
-        acc
-
-      {"phrase", _value}, acc ->
-        acc
-
-      {"any", _value}, acc ->
-        acc
-
-      {"none", _value}, acc ->
-        acc
-
-      {"space", key}, {sql, values} ->
-        {sql ++ ["s.key = ?"], values ++ [upcase(key)]}
-
-      {"spaces", keys}, {sql, values} ->
-        in_space(sql, values, keys)
-
-      {"label", name}, acc ->
-        exists_label(acc, name)
-
-      {"labels", names}, acc ->
-        names
-        |> String.split(",", trim: true)
-        |> Enum.map(&String.trim/1)
-        |> Enum.reduce(acc, &exists_label(&2, &1))
-
-      {"type", type}, {sql, values} ->
-        {sql ++ ["p.type = ?"], values ++ [String.downcase(type)]}
-
-      {"types", types}, {sql, values} ->
-        list =
-          types
-          |> String.split(",", trim: true)
-          |> Enum.map(&String.trim/1)
-          |> Enum.map(&String.downcase/1)
-
-        {sql ++ ["p.type IN (#{Enum.map_join(list, ",", fn _ -> "?" end)})"], values ++ list}
-
-      {"creator", creator}, {sql, values} ->
-        {sql ++ ["(p.author_account_id = ? OR p.author_name = ?)"], values ++ [creator, creator]}
-
-      {"ancestor", id}, {sql, values} ->
-        {sql ++ ["EXISTS (SELECT 1 FROM json_each(p.ancestors) WHERE value = ?)"], values ++ [id]}
-
-      {"updated", value}, acc ->
-        after_date(acc, value)
-
-      {"updated_after", value}, acc ->
-        after_date(acc, value)
-
-      {"from", value}, acc ->
-        before_or_after(acc, value, ">")
-
-      {"to", value}, acc ->
-        before_or_after(acc, value, "<")
-
-      {"title", title}, {sql, values} ->
-        {sql ++ ["lower(coalesce(p.title, '')) LIKE lower(?)"],
-         values ++ ["%#{escape_like(title)}%"]}
-
-      {_unknown, _value}, acc ->
-        acc
-    end)
+    |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+    |> Enum.reduce({[], []}, fn {key, value}, acc -> filter(key, value, acc) end)
     |> then(fn {sql, values} -> {Enum.map_join(sql, "", &("\n      AND " <> &1)), values} end)
   end
+
+  # One clause per family of filter; the reader's words ("q", "phrase", "any",
+  # "none") are the MATCH expression rather than a WHERE clause, so they fall
+  # through as unknown here.
+  defp filter(key, value, acc) when key in ["space", "spaces"], do: space_filter(key, value, acc)
+
+  defp filter(key, value, acc) when key in ["label", "labels", "type", "types"],
+    do: taxonomy_filter(key, value, acc)
+
+  defp filter(key, value, acc) when key in ["creator", "ancestor", "title"],
+    do: content_filter(key, value, acc)
+
+  defp filter(key, value, acc) when key in ["updated", "updated_after", "from", "to"],
+    do: date_filter(key, value, acc)
+
+  defp filter(_unknown, _value, acc), do: acc
+
+  defp space_filter("space", key, {sql, values}),
+    do: {sql ++ ["s.key = ?"], values ++ [upcase(key)]}
+
+  defp space_filter("spaces", keys, {sql, values}), do: in_space(sql, values, keys)
+
+  defp taxonomy_filter("label", name, acc), do: exists_label(acc, name)
+
+  defp taxonomy_filter("labels", names, acc) do
+    names
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reduce(acc, &exists_label(&2, &1))
+  end
+
+  defp taxonomy_filter("type", type, {sql, values}),
+    do: {sql ++ ["p.type = ?"], values ++ [String.downcase(type)]}
+
+  defp taxonomy_filter("types", types, {sql, values}) do
+    list =
+      types
+      |> String.split(",", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.map(&String.downcase/1)
+
+    {sql ++ ["p.type IN (#{Enum.map_join(list, ",", fn _ -> "?" end)})"], values ++ list}
+  end
+
+  defp content_filter("creator", creator, {sql, values}) do
+    {sql ++ ["(p.author_account_id = ? OR p.author_name = ?)"], values ++ [creator, creator]}
+  end
+
+  defp content_filter("ancestor", id, {sql, values}) do
+    {sql ++ ["EXISTS (SELECT 1 FROM json_each(p.ancestors) WHERE value = ?)"], values ++ [id]}
+  end
+
+  defp content_filter("title", title, {sql, values}) do
+    {sql ++ ["lower(coalesce(p.title, '')) LIKE lower(?)"],
+     values ++ ["%#{escape_like(title)}%"]}
+  end
+
+  defp date_filter("updated", value, acc), do: after_date(acc, value)
+  defp date_filter("updated_after", value, acc), do: after_date(acc, value)
+  defp date_filter("from", value, acc), do: before_or_after(acc, value, ">")
+  defp date_filter("to", value, acc), do: before_or_after(acc, value, "<")
 
   defp in_space(sql, values, keys) do
     keys =

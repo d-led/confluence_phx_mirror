@@ -761,12 +761,8 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   # A frame is content only where this deployment allowed the host it loads (or
   # the host is a player the mirror knows), and no stranger may reach the body;
   # anything else is replaced with the notice below.
-  defp replace_node({"iframe", attrs, _children}, declarations, context) do
-    case frame(attrs, context) do
-      {:ok, frame} -> {[frame], declarations}
-      {:refused, reason} -> {List.wrap(refused_frame(reason, context)), declarations}
-    end
-  end
+  defp replace_node({"iframe", attrs, _children}, declarations, context),
+    do: frame_node(attrs, declarations, context)
 
   defp replace_node({tag, _attrs, _children}, declarations, context)
        when tag in @live_only_elements,
@@ -782,7 +778,30 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
   # with the parameters the storage declares (the picture carries the name and
   # nothing else). Everything else becomes the widget the renderer uses for a
   # macro it cannot draw.
-  defp replace_node({"img", attrs, _children} = node, declarations, context) do
+  defp replace_node({"img", _attrs, _children} = node, declarations, context),
+    do: image_node(node, declarations, context)
+
+  defp replace_node({tag, _attrs, _children} = node, declarations, context)
+       when tag in @macro_tags,
+       do: macro_node(node, declarations, context)
+
+  # Any other element may still hold one of the above inside it.
+  defp replace_node({tag, attrs, children}, declarations, context) do
+    {children, declarations} = replace_nodes(children, declarations, context)
+
+    {[{tag, attrs, children}], declarations}
+  end
+
+  defp replace_node(other, declarations, _context), do: {[other], declarations}
+
+  defp frame_node(attrs, declarations, context) do
+    case frame(attrs, context) do
+      {:ok, frame} -> {[frame], declarations}
+      {:refused, reason} -> {List.wrap(refused_frame(reason, context)), declarations}
+    end
+  end
+
+  defp image_node({"img", attrs, _children} = node, declarations, context) do
     case placeholder_macro(attrs) do
       nil ->
         {[node], declarations}
@@ -805,8 +824,7 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
     end
   end
 
-  defp replace_node({tag, attrs, children} = node, declarations, context)
-       when tag in @macro_tags do
+  defp macro_node({_tag, attrs, children} = node, declarations, context) do
     # Children first: a macro may wrap other macros (a tab holding a panel), and
     # the wrapping macro is drawn from children that are already mirror-ready —
     # which is what the bottom-up traversal this replaced gave it.
@@ -817,30 +835,22 @@ defmodule ConfluencePhxMirror.Sync.Renderer do
         {List.wrap(excerpt_region(children)), declarations}
 
       {"ac:name", name} ->
-        parameters = parameters(children)
-        body = rich_text_body(children)
-
-        drawn =
-          case VendorMacros.draw(name, Map.new(parameters), body) do
-            {:ok, drawn} -> drawn
-            :error -> unresolved(name, parameters, body, plain_text_body(children), context)
-          end
-
-        {List.wrap(drawn), declarations}
+        {List.wrap(drawn_macro(name, children, context)), declarations}
 
       nil ->
         {[node], declarations}
     end
   end
 
-  # Any other element may still hold one of the above inside it.
-  defp replace_node({tag, attrs, children}, declarations, context) do
-    {children, declarations} = replace_nodes(children, declarations, context)
+  defp drawn_macro(name, children, context) do
+    parameters = parameters(children)
+    body = rich_text_body(children)
 
-    {[{tag, attrs, children}], declarations}
+    case VendorMacros.draw(name, Map.new(parameters), body) do
+      {:ok, drawn} -> drawn
+      :error -> unresolved(name, parameters, body, plain_text_body(children), context)
+    end
   end
-
-  defp replace_node(other, declarations, _context), do: {[other], declarations}
 
   # Two questions, the same two `Renderers.WidgetConnector` asks before it writes a
   # frame: may this address be framed, and may a stranger read this body? The

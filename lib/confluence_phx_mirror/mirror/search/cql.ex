@@ -147,39 +147,61 @@ defmodule ConfluencePhxMirror.Mirror.Search.CQL do
 
   defp tokenize(cql), do: tokenize(cql, [])
 
+  # The symbols a query is made of, longest spelling first: `!~` before `!` and
+  # `~`, `!=` before `!`, `>=` before `>`. One row per symbol, so the tokenizer
+  # does not grow a clause for each.
+  @symbols [
+    {"!~", {:op, :not_contains}},
+    {"!=", {:op, :neq}},
+    {">=", {:op, :gte}},
+    {"<=", {:op, :lte}},
+    {"~", {:op, :contains}},
+    {"=", {:op, :eq}},
+    {">", {:op, :gt}},
+    {"<", {:op, :lt}},
+    {"(", :lparen},
+    {")", :rparen},
+    {",", :comma}
+  ]
+
   defp tokenize("", acc), do: {:ok, Enum.reverse(acc)}
 
   defp tokenize(<<char::utf8, rest::binary>>, acc) when char in [?\s, ?\t, ?\n, ?\r],
     do: tokenize(rest, acc)
 
-  defp tokenize(<<?(, rest::binary>>, acc), do: tokenize(rest, [:lparen | acc])
-  defp tokenize(<<?), rest::binary>>, acc), do: tokenize(rest, [:rparen | acc])
-  defp tokenize(<<?,, rest::binary>>, acc), do: tokenize(rest, [:comma | acc])
-
-  defp tokenize(<<?~, rest::binary>>, acc), do: tokenize(rest, [{:op, :contains} | acc])
-  defp tokenize(<<?!, ?~, rest::binary>>, acc), do: tokenize(rest, [{:op, :not_contains} | acc])
-  defp tokenize(<<?!, ?=, rest::binary>>, acc), do: tokenize(rest, [{:op, :neq} | acc])
-  defp tokenize(<<?>, ?=, rest::binary>>, acc), do: tokenize(rest, [{:op, :gte} | acc])
-  defp tokenize(<<?<, ?=, rest::binary>>, acc), do: tokenize(rest, [{:op, :lte} | acc])
-  defp tokenize(<<?=, rest::binary>>, acc), do: tokenize(rest, [{:op, :eq} | acc])
-  defp tokenize(<<?>, rest::binary>>, acc), do: tokenize(rest, [{:op, :gt} | acc])
-  defp tokenize(<<?<, rest::binary>>, acc), do: tokenize(rest, [{:op, :lt} | acc])
+  defp tokenize(<<char, _rest::binary>> = input, acc) when char in ~c"~!=<>()," do
+    {token, rest} = symbol(input)
+    tokenize(rest, [token | acc])
+  end
 
   defp tokenize(<<quote, rest::binary>>, acc) when quote in [?", ?'] do
+    quoted(quote, rest, acc)
+  end
+
+  defp tokenize(input, acc), do: word(input, acc)
+
+  # `find_value` keeps the table's order, which is what makes `>=` outrank `>`.
+  defp symbol(input) do
+    Enum.find_value(@symbols, fn {spelling, token} ->
+      if String.starts_with?(input, spelling), do: {token, drop(input, spelling)}
+    end)
+  end
+
+  defp drop(input, prefix) do
+    binary_part(input, byte_size(prefix), byte_size(input) - byte_size(prefix))
+  end
+
+  defp quoted(quote, rest, acc) do
     case :binary.split(rest, <<quote>>) do
       [value, rest] -> tokenize(rest, [{:string, value} | acc])
       [_] -> {:error, "unterminated string"}
     end
   end
 
-  defp tokenize(input, acc) do
+  defp word(input, acc) do
     case Regex.run(~r/^([A-Za-z_][A-Za-z0-9_.]*|-?\d+(?:\.\d+)?)/, input) do
-      [matched, word] ->
-        rest = binary_part(input, byte_size(matched), byte_size(input) - byte_size(matched))
-        tokenize(rest, [token(word) | acc])
-
-      nil ->
-        {:error, "unexpected character #{inspect(String.first(input))}"}
+      [matched, word] -> tokenize(drop(input, matched), [token(word) | acc])
+      nil -> {:error, "unexpected character #{inspect(String.first(input))}"}
     end
   end
 
