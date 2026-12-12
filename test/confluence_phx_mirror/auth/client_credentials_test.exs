@@ -87,6 +87,42 @@ defmodule ConfluencePhxMirror.Auth.ClientCredentialsTest do
     assert {:ok, %{expires_in: 3_600}} = ClientCredentials.fetch(settings(), "s3cret")
   end
 
+  # OAuth says the lifetime is a number; providers that publish it as a string
+  # are common, so the number in the string is the lifetime.
+  test "a lifetime written as text is read as the number in it" do
+    stub(fn conn -> Req.Test.json(conn, %{"access_token" => "at-4", "expires_in" => "1800"}) end)
+
+    assert {:ok, %{expires_in: 1_800}} = ClientCredentials.fetch(settings(), "s3cret")
+  end
+
+  test "a lifetime that says nothing usable is an hour" do
+    stub(fn conn ->
+      Req.Test.json(conn, %{"access_token" => "at-5", "expires_in" => "until revoked"})
+    end)
+
+    assert {:ok, %{expires_in: 3_600}} = ClientCredentials.fetch(settings(), "s3cret")
+  end
+
+  # A refusal that names only its error code is still the provider's words, and
+  # an answer that is not a document at all is quoted rather than swallowed.
+  test "a refusal with no sentence of its own keeps its code" do
+    stub(fn conn ->
+      conn |> Plug.Conn.put_status(401) |> Req.Test.json(%{"error" => "invalid_grant"})
+    end)
+
+    assert {:error, {:http, 401, "invalid_grant"}} =
+             ClientCredentials.fetch(settings(), "s3cret")
+  end
+
+  test "a refusal that is not a document is quoted" do
+    stub(fn conn ->
+      conn |> Plug.Conn.put_status(502) |> Plug.Conn.send_resp(502, "<html>Bad gateway</html>")
+    end)
+
+    assert {:error, {:http, 502, body}} = ClientCredentials.fetch(settings(), "s3cret")
+    assert body =~ "Bad gateway"
+  end
+
   test "a refusal says what the provider said, and never the secret" do
     stub(fn conn ->
       conn

@@ -41,4 +41,12 @@ defmodule ConfluencePhxMirror.Sync.SyncRunTest do
 
     assert %{errors: 2} = SyncRun.summary(%SyncRun{stats: %{"errors" => errors}})
   end
+
+  # The screen names the question the run asked, and "people" is not one of the
+  # words an operator reading a sync log would recognise.
+  test "each mode is named for the question it asked" do
+    labels = for mode <- ["people", "page", "space", "full", nil], do: SyncRun.mode_label(mode)
+
+    assert labels == ["identities", "one page", "one space", "full", "sync"]
+  end
 end

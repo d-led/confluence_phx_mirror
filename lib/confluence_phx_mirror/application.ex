@@ -156,16 +156,24 @@ defmodule ConfluencePhxMirror.Application do
     end
   end
 
-  defp log_startup_pull(:off), do: :ok
-  defp log_startup_pull(:not_empty), do: :ok
+  @doc """
+  Says what the startup pull did, in one line — or nothing, when it did nothing
+  because there was nothing to do.
 
-  defp log_startup_pull(:paused),
+  Public so the line itself can be checked: a replica's whole answer about its
+  bootstrap is this sentence, and a sentence is only read by capturing it.
+  """
+  @spec log_startup_pull(term()) :: :ok
+  def log_startup_pull(:off), do: :ok
+  def log_startup_pull(:not_empty), do: :ok
+
+  def log_startup_pull(:paused),
     do: Logger.info("bootstrap sync skipped: the mirror is paused")
 
-  defp log_startup_pull({:ok, _job}),
+  def log_startup_pull({:ok, _job}),
     do: Logger.info("bootstrap sync queued: the mirror is empty")
 
-  defp log_startup_pull({:error, reason}),
+  def log_startup_pull({:error, reason}),
     do: Logger.warning("could not queue the bootstrap sync: #{inspect(reason)}")
 
   defp rate_limiter_spec do

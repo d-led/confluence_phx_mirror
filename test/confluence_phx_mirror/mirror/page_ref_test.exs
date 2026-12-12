@@ -41,6 +41,32 @@ defmodule ConfluencePhxMirror.Mirror.PageRefTest do
     assert Mirror.page_ref_by_title("REF", "No Such Page") == nil
   end
 
+  # A repair pass over an already-rendered body holds no index, so it asks for
+  # one page at a time — by the id a link carries, which a body writes as text
+  # as often as it writes it as a number.
+  test "one page's identity is answered by its id, however the link wrote it" do
+    page = page_fixture(space_fixture(%{key: "ONE"}), %{title: "Here", slug: "Here"})
+
+    assert %{space_key: "ONE", slug: "Here", confluence_id: confluence_id} =
+             Mirror.page_ref(page.confluence_id)
+
+    assert confluence_id == page.confluence_id
+    assert Mirror.page_ref(to_string(page.confluence_id)) == Mirror.page_ref(page.confluence_id)
+  end
+
+  test "a link to a page the mirror does not hold has no identity" do
+    space = space_fixture(%{key: "ONE"})
+    trashed = page_fixture(space, %{title: "It Was Here"})
+
+    Repo.update_all(from(p in Page, where: p.id == ^trashed.id),
+      set: [deleted_at: DateTime.utc_now()]
+    )
+
+    assert Mirror.page_ref(trashed.confluence_id) == nil
+    assert Mirror.page_ref("not an id") == nil
+    assert Mirror.page_ref(999_999_999) == nil
+  end
+
   # `/download/attachments/embedded-page/KEY/Title/file` names the page that owns
   # the file by its title, not its id — the shape a page include leaves behind.
   test "a file named by its page's title is resolved to the file's address" do

@@ -63,6 +63,17 @@ defmodule ConfluencePhxMirror.Mcp.ToolsTest do
 
       refute Enum.any?(results, &(&1["title"] == Demo.restricted_page_title()))
     end
+
+    # A hit inside a comment quotes words the page never said, so the text line
+    # names the comment they came from.
+    @tag :postgres_only
+    test "a hit found in a comment says whose comment it was", %{scope: scope} do
+      {:ok, %{text: text, structured: %{"results" => results}}} =
+        call("confluence_search", %{"query" => "checklist"}, scope)
+
+      assert text =~ "matched in a comment by Sam Rivera"
+      assert [%{"matchedComment" => %{"author" => "Sam Rivera"}}] = results
+    end
   end
 
   describe "reading a page" do

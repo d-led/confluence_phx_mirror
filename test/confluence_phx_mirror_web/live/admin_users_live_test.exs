@@ -13,6 +13,7 @@ defmodule ConfluencePhxMirrorWeb.Live.AdminUsersLiveTest do
   alias ConfluencePhxMirror.Accounts
   alias ConfluencePhxMirror.Accounts.User
   alias ConfluencePhxMirror.Mirror
+  alias ConfluencePhxMirror.Settings
   alias ConfluencePhxMirror.Sync.PeopleWorker
   alias ConfluencePhxMirror.TestConfig
 
@@ -378,5 +379,43 @@ defmodule ConfluencePhxMirrorWeb.Live.AdminUsersLiveTest do
       |> render_submit(%{"email" => "already@example.com", "role" => "member"})
 
     assert html =~ "has already been taken"
+  end
+
+  # "A welcome was sent" when the deployment has no mail server is a lie about
+  # the one thing the administrator cannot see, so the screen says what happened.
+  test "a welcome nobody can send is reported as not sent", %{conn: conn} do
+    {:ok, _} = Settings.update(%{"notifications.enabled" => "false"}, {:system, "test"})
+
+    {:ok, view, _html} = live(conn, ~p"/admin/users")
+
+    html =
+      view
+      |> element("#new-user-form")
+      |> render_submit(%{"email" => "quiet@example.com", "role" => "member"})
+
+    assert html =~ "quiet@example.com was added"
+    assert html =~ "No welcome was sent: mail is switched off"
+    refute_email_sent()
+  end
+
+  # The allowance being spent is not a failure: the account is real and the
+  # message waits for tomorrow, which is what the screen has to say.
+  test "a welcome the day's allowance cannot pay for says so, and the account is real", %{
+    conn: conn
+  } do
+    # One message a day, and the day's one is already taken.
+    {:ok, _} = Settings.update(%{"mail.per_day" => "1"}, {:system, "test"})
+    {:ok, _send} = ConfluencePhxMirror.Mail.Budget.claim("the day's digest, already sent")
+
+    {:ok, view, _html} = live(conn, ~p"/admin/users")
+
+    html =
+      view
+      |> element("#new-user-form")
+      |> render_submit(%{"email" => "spent@example.com", "role" => "member"})
+
+    assert html =~ "No welcome was sent"
+    assert html =~ "mail allowance is spent"
+    assert Accounts.get_user_by_email("spent@example.com")
   end
 end
