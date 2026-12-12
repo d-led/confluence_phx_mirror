@@ -113,6 +113,10 @@ defmodule ConfluencePhxMirrorWeb.McpController do
 
   # The endpoint's parser hands over a map for a JSON object and a list for a
   # batch; MCP has no batches, and an empty body is not a message either.
+  # Plug hands a JSON array body back as `%{"_json" => [...]}`; a batch is not a
+  # message, and the transport says so before the protocol is asked.
+  defp message(%{body_params: %{"_json" => _body}}), do: {:error, :message}
+
   defp message(%{body_params: params}) when is_map(params) and map_size(params) > 0,
     do: {:ok, params}
 

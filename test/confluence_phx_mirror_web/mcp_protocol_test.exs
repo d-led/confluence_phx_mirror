@@ -322,4 +322,77 @@ defmodule ConfluencePhxMirrorWeb.McpProtocolTest do
   defp configure(pairs) do
     Enum.each(pairs, fn {key, value} -> TestConfig.put(key, value) end)
   end
+
+  # What a caller that is not speaking JSON-RPC 2.0 gets: a JSON-RPC error,
+  # not a crash and not a 500. Each shape has its own sentence, because "wrong
+  # version", "no method" and "a batch" are three different mistakes.
+  describe "a message that is not a request" do
+    test "a version that is not 2.0 is refused", %{conn: conn} do
+      body =
+        conn
+        |> post_json(%{"jsonrpc" => "1.0", "method" => "ping", "id" => 1})
+        |> json_response(400)
+
+      assert body["error"]["code"] == -32_600
+      assert body["error"]["message"] =~ "JSON-RPC 2.0"
+    end
+
+    test "a message without a method is refused", %{conn: conn} do
+      body =
+        conn
+        |> post_json(%{"jsonrpc" => "2.0", "id" => 1})
+        |> json_response(400)
+
+      assert body["error"]["message"] =~ "`method`"
+    end
+
+    test "a batch is refused over the wire before the protocol sees it", %{conn: conn} do
+      body = conn |> post_json([%{"jsonrpc" => "2.0", "method" => "ping"}]) |> json_response(400)
+
+      assert body["error"]["message"] =~ "one JSON-RPC 2.0 message"
+    end
+
+    # The transport refuses a batch as a body; the protocol refuses one if it is
+    # ever handed one directly, so the rule lives in both places on purpose.
+    test "the protocol itself refuses a batch" do
+      assert {:invalid_request, %{"error" => %{"message" => message}}} =
+               ConfluencePhxMirrorWeb.Mcp.Protocol.handle(
+                 [%{"jsonrpc" => "2.0", "method" => "ping"}],
+                 nil
+               )
+
+      assert message =~ "one message"
+    end
+
+    test "a method nobody serves is answered as not found", %{conn: conn} do
+      body = conn |> rpc("no/such/method", %{}) |> json_response(200)
+
+      assert body["error"]["code"] == -32_601
+      assert body["error"]["message"] =~ "no/such/method"
+    end
+
+    test "a tool call without a name says what is missing", %{conn: conn} do
+      body =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/api/mcp",
+          JSON.encode!(%{
+            "jsonrpc" => "2.0",
+            "id" => 7,
+            "method" => "tools/call",
+            "params" => %{"arguments" => %{}}
+          })
+        )
+        |> json_response(200)
+
+      assert body["error"]["message"] =~ "`name`"
+    end
+  end
+
+  defp post_json(conn, message) do
+    conn
+    |> put_req_header("content-type", "application/json")
+    |> post("/api/mcp", JSON.encode!(message))
+  end
 end

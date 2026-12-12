@@ -40,7 +40,10 @@ defmodule ConfluencePhxMirrorWeb.Mcp.Protocol do
     end
   end
 
-  def handle(%{"jsonrpc" => _other}, _scope) do
+  # A map that names a version other than 2.0 is the one case that is neither a
+  # request nor a message without a method — and a map that names 2.0 and no
+  # method keeps its own sentence below.
+  def handle(%{"jsonrpc" => other}, _scope) when other != "2.0" do
     {:invalid_request, error(nil, -32_600, "Only JSON-RPC 2.0 messages are supported.")}
   end
 
@@ -68,27 +71,28 @@ defmodule ConfluencePhxMirrorWeb.Mcp.Protocol do
     {:reply, result(id, %{"tools" => Tools.definitions()})}
   end
 
-  defp dispatch("tools/call", params, id, scope) do
+  defp dispatch("tools/call", params, id, scope), do: call_tool(params, id, scope)
+
+  defp dispatch(method, _params, id, _scope) do
+    {:reply, error(id, -32_601, "Method not found: #{method}")}
+  end
+
+  # A tool call is three answers — the tool's text, its refusal, or a name that
+  # is not a tool — plus the two refusals of its own parameters.
+  defp call_tool(params, id, scope) do
     with {:ok, name} <- tool_name(params),
          {:ok, arguments} <- tool_arguments(params) do
-      case Tools.call(name, arguments, scope) do
-        {:ok, %{text: text} = ok} ->
-          {:reply, result(id, tool_result(text, Map.get(ok, :structured)))}
-
-        {:error, message} ->
-          {:reply, result(id, tool_error(message))}
-
-        :unknown_tool ->
-          {:reply, error(id, -32_602, "Unknown tool: #{name}")}
-      end
+      answer(Tools.call(name, arguments, scope), name, id)
     else
       {:error, message} -> {:reply, error(id, -32_602, message)}
     end
   end
 
-  defp dispatch(method, _params, id, _scope) do
-    {:reply, error(id, -32_601, "Method not found: #{method}")}
-  end
+  defp answer({:ok, %{text: text} = ok}, _name, id),
+    do: {:reply, result(id, tool_result(text, Map.get(ok, :structured)))}
+
+  defp answer({:error, message}, _name, id), do: {:reply, result(id, tool_error(message))}
+  defp answer(:unknown_tool, name, id), do: {:reply, error(id, -32_602, "Unknown tool: #{name}")}
 
   defp version(%{"protocolVersion" => version}), do: version
   defp version(_params), do: nil
