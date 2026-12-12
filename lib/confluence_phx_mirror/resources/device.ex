@@ -48,8 +48,17 @@ defmodule ConfluencePhxMirror.Resources.Device do
   defp from_df(path) do
     with target when is_binary(target) <- existing(path),
          {:ok, output} <- df_report(target),
-         [_header, line | _rest] <- String.split(output, "\n", trim: true),
-         [_filesystem, total, used, free, capacity | mount] <- String.split(line),
+         [_header, line | _rest] <- String.split(output, "\n", trim: true) do
+      parse_df_line(line)
+    else
+      _not_reported -> nil
+    end
+  end
+
+  # `df -P` columns: filesystem, total, used, free, capacity, then the mount
+  # point (which may hold spaces, so it is the rest of the line, joined back).
+  defp parse_df_line(line) do
+    with [_filesystem, total, used, free, capacity | mount] <- String.split(line),
          {:ok, total} <- integer(total),
          {:ok, used} <- integer(used),
          {:ok, free} <- integer(free),
@@ -62,7 +71,7 @@ defmodule ConfluencePhxMirror.Resources.Device do
         percent: percent
       }
     else
-      _not_reported -> nil
+      _not_a_report -> nil
     end
   end
 

@@ -146,16 +146,20 @@ defmodule ConfluencePhxMirror.Sync.Emoticons do
   def from_image(attrs) do
     src = attribute(attrs, "src") || ""
 
-    if emoticon_image?(attrs, src) do
-      character(attribute(attrs, "data-emoji-fallback")) ||
-        emoji(attribute(attrs, "data-emoji-shortname")) ||
-        emoji(attribute(attrs, "data-emoji-id")) ||
-        named(attribute(attrs, "data-emoticon-name")) ||
-        named(attribute(attrs, "data-emoji-shortname")) ||
-        named(attribute(attrs, "alt")) ||
-        named(image_name(src)) ||
-        codepoints(image_name(src))
-    end
+    if emoticon_image?(attrs, src), do: text(attrs, src)
+  end
+
+  # A fallback chain, in one place: the name the site wrote beside the image is
+  # read first, then the name in the address.
+  defp text(attrs, src) do
+    character(attribute(attrs, "data-emoji-fallback")) ||
+      emoji(attribute(attrs, "data-emoji-shortname")) ||
+      emoji(attribute(attrs, "data-emoji-id")) ||
+      named(attribute(attrs, "data-emoticon-name")) ||
+      named(attribute(attrs, "data-emoji-shortname")) ||
+      named(attribute(attrs, "alt")) ||
+      named(image_name(src)) ||
+      codepoints(image_name(src))
   end
 
   @doc """

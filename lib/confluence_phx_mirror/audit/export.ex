@@ -79,15 +79,21 @@ defmodule ConfluencePhxMirror.Audit.Export do
     Jason.encode!(Map.new(@columns, fn column -> {column, field(event, column)} end))
   end
 
-  defp field(event, "id"), do: event.id
+  # The columns an export can ask for, and the event field each one reads. The
+  # row's own time is the one written as ISO; everything else is the field.
+  @fields %{
+    "id" => :id,
+    "action" => :action,
+    "entity_type" => :entity_type,
+    "entity_id" => :entity_id,
+    "actor_type" => :actor_type,
+    "actor_name" => :actor_name,
+    "actor_email" => :actor_email,
+    "actor_account_id" => :actor_account_id,
+    "actor_label" => :actor_label,
+    "metadata" => :metadata
+  }
+
   defp field(event, "inserted_at"), do: DateTime.to_iso8601(event.inserted_at)
-  defp field(event, "action"), do: event.action
-  defp field(event, "entity_type"), do: event.entity_type
-  defp field(event, "entity_id"), do: event.entity_id
-  defp field(event, "actor_type"), do: event.actor_type
-  defp field(event, "actor_name"), do: event.actor_name
-  defp field(event, "actor_email"), do: event.actor_email
-  defp field(event, "actor_account_id"), do: event.actor_account_id
-  defp field(event, "actor_label"), do: event.actor_label
-  defp field(event, "metadata"), do: event.metadata
+  defp field(event, name), do: Map.fetch!(event, Map.fetch!(@fields, name))
 end

@@ -181,7 +181,11 @@ defmodule ConfluencePhxMirror.Export.Site.Content do
   defp site_path("/people/" <> _rest = path, _context), do: path
   defp site_path("/labels/" <> _rest = path, _context), do: path
 
-  defp site_path(href, context) do
+  defp site_path(href, context), do: strip_origin(href, context)
+
+  # The body may have used the full address; the site's origins are the ones it
+  # could have. The first that matches is stripped and the walk starts again.
+  defp strip_origin(href, context) do
     Enum.find_value(Map.get(context, :origins, []), fn origin ->
       case String.replace_prefix(href, origin, "") do
         ^href -> nil

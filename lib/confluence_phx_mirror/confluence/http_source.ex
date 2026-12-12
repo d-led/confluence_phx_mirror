@@ -478,16 +478,23 @@ defmodule ConfluencePhxMirror.Confluence.HttpSource do
     end
   end
 
-  defp download_host?(url) do
-    host = url |> URI.parse() |> Map.get(:host) || ""
-    site = config()[:base_url] |> URI.parse() |> Map.get(:host)
-    allowed = [site | List.wrap(config()[:download_hosts] || default_download_hosts())]
+  defp download_host?(url), do: url |> host_of() |> in_allowed(hosts())
 
-    Enum.any?(allowed, fn suffix -> is_binary(suffix) and suffix != "" and host == suffix end) or
-      Enum.any?(allowed, fn suffix ->
-        is_binary(suffix) and host != "" and String.ends_with?(host, "." <> suffix)
-      end)
+  defp host_of(url), do: url |> URI.parse() |> Map.get(:host) || ""
+
+  defp hosts do
+    site = config()[:base_url] |> URI.parse() |> Map.get(:host)
+    [site | List.wrap(config()[:download_hosts] || default_download_hosts())]
   end
+
+  defp in_allowed(host, allowed) do
+    Enum.any?(allowed, &same_host?(&1, host)) or Enum.any?(allowed, &under_host?(&1, host))
+  end
+
+  defp same_host?(suffix, host), do: is_binary(suffix) and suffix != "" and host == suffix
+
+  defp under_host?(suffix, host),
+    do: is_binary(suffix) and host != "" and String.ends_with?(host, "." <> suffix)
 
   # The media API sits on these domains; a deployment can narrow or extend it
   # with `:download_hosts`.
