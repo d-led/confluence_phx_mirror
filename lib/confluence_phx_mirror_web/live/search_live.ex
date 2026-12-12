@@ -197,9 +197,15 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
   end
 
   # On a phone the filter row is folded behind one button; this is that button.
-  defp menu("toggle_filters", _params, socket), do: toggle_assign(socket, :filters_open?)
-
-  defp menu("toggle_advanced", _params, socket), do: toggle_assign(socket, :advanced?)
+  # The menu's rows, most of them one assignment or one filter patch. The two
+  # families that repeat — a toggle and a single-value pick — are tables, so a
+  # new one is a row.
+  @menu_toggles %{"toggle_filters" => :filters_open?, "toggle_advanced" => :advanced?}
+  @menu_picks %{
+    "set_creator" => {:creator, "creator"},
+    "set_space" => {:space, "space"},
+    "set_updated" => {:updated, "updated"}
+  }
 
   defp menu("toggle_menu", %{"menu" => menu}, socket) do
     assign(socket, :open_menu, if(socket.assigns.open_menu == menu, do: nil, else: menu))
@@ -219,13 +225,15 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
     |> patch(Map.put(current_filters(socket), "sort", clean(value)))
   end
 
+  defp menu("toggle_" <> _ = event, _params, socket),
+    do: toggle_assign(socket, Map.fetch!(@menu_toggles, event))
+
   # The single-value picks: the assign is named after the filter it sets, so one
   # rule serves all three.
-  defp menu("set_creator", %{"creator" => value}, socket), do: choose(socket, :creator, value)
-
-  defp menu("set_space", %{"space" => value}, socket), do: choose(socket, :space, value)
-
-  defp menu("set_updated", %{"updated" => value}, socket), do: choose(socket, :updated, value)
+  defp menu("set_" <> _ = event, params, socket) do
+    {field, key} = Map.fetch!(@menu_picks, event)
+    choose(socket, field, params[key])
+  end
 
   defp filter("toggle_type", %{"type" => value}, socket),
     do: toggle_values(socket, :types, value)

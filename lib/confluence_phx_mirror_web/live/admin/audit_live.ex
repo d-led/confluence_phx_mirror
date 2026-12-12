@@ -281,33 +281,30 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLive do
   # pairs and counts the rest: what changed belongs here, every byte of it does
   # not.
   defp fact(value) when is_map(value) do
-    pairs =
-      value
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.map(fn {key, inner} -> "#{key}=#{fact(inner)}" end)
-
-    case pairs do
-      [] ->
-        "—"
-
-      pairs when length(pairs) <= @pairs_on_a_line ->
-        Enum.join(pairs, ", ")
-
-      pairs ->
-        Enum.join(Enum.take(pairs, @pairs_on_a_line), ", ") <>
-          " +#{length(pairs) - @pairs_on_a_line}"
-    end
+    value
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {key, inner} -> "#{key}=#{fact(inner)}" end)
+    |> line()
   end
 
-  defp fact(value) when is_list(value) do
-    case Enum.map(value, &fact/1) do
-      [] -> "—"
-      parts -> Enum.join(parts, ", ")
-    end
-  end
+  defp fact(value) when is_list(value), do: value |> Enum.map(&fact/1) |> listed()
 
   defp fact(nil), do: "—"
+
   defp fact(value) when is_binary(value), do: value
   defp fact(value) when is_number(value) or is_atom(value), do: to_string(value)
   defp fact(value), do: inspect(value)
+
+  defp listed([]), do: "—"
+  defp listed(parts), do: Enum.join(parts, ", ")
+
+  # The first few pairs and a count of the rest: what changed belongs on the
+  # line, every byte of it does not.
+  defp line([]), do: "—"
+  defp line(pairs) when length(pairs) <= @pairs_on_a_line, do: Enum.join(pairs, ", ")
+
+  defp line(pairs) do
+    Enum.join(Enum.take(pairs, @pairs_on_a_line), ", ") <>
+      " +#{length(pairs) - @pairs_on_a_line}"
+  end
 end

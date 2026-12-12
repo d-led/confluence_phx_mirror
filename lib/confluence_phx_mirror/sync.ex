@@ -2467,33 +2467,35 @@ defmodule ConfluencePhxMirror.Sync do
   defp change_of(nil, _attrs, _force?), do: :created
 
   defp change_of(previous, attrs, force?) do
-    cond do
-      # A live doc is edited continuously by design, so its version moves
-      # constantly and each move would be a full read, render and detail pass for
-      # a body that differs only in the typing. A page that embeds a database, a
-      # board or a deck has the same problem from the other side: the embedded
-      # content moves and the page does not. The mirror reads both at most every
-      # `sync.live_doc_refresh_seconds` and leaves the copy it has alone until
-      # then — which is why such a page says how old its copy is. A forced read
-      # has already happened, so it judges the change it found.
-      live_doc_fresh?(previous) and not force? -> :unchanged
-      previous.version_number != attrs.version_number -> :updated
-      previous.title != attrs.title -> :updated
-      previous.type != attrs.type -> :updated
-      not previous.rendered? -> :updated
-      # The page did not change; the rules that draw it did. Without this a
-      # corrected renderer reaches only the pages edited after it.
-      previous.render_revision != attrs.render_revision -> :updated
-      # A page we hold as absent, or as vanished, is behind the site whatever its
-      # version says. Confluence does not bump a version when it restores a page
-      # from its trash, and nothing else would ever write that page again — the
-      # version test alone leaves it dead for good. Writing it counts as an
-      # update, because that is what it is: a record rewritten, with a reason.
-      # A page an administrator trashed stays `current?` on purpose: a sync does
-      # not undo a person's decision, and rewriting it every run would say it had.
-      not previous.current? -> :updated
-      true -> :unchanged
+    # A live doc is edited continuously by design, so its version moves constantly
+    # and each move would be a full read, render and detail pass for a body that
+    # differs only in the typing. A page that embeds a database, a board or a deck
+    # has the same problem from the other side: the embedded content moves and the
+    # page does not. The mirror reads both at most every
+    # `sync.live_doc_refresh_seconds` and leaves the copy it has alone until then
+    # — which is why such a page says how old its copy is. A forced read has
+    # already happened, so it judges the change it found.
+    if live_doc_fresh?(previous) and not force? do
+      :unchanged
+    else
+      if differs?(previous, attrs), do: :updated, else: :unchanged
     end
+  end
+
+  # A page is behind the site when any of the things a render reads moved, or when
+  # the mirror holds it as something other than a current page. The revision test
+  # is here because a corrected renderer must reach pages nobody edited; the
+  # `current?` test because Confluence does not bump a version when it restores a
+  # page from its trash, so the version test alone would leave it dead for good.
+  # A page an administrator trashed stays `current?` on purpose: a sync does not
+  # undo a person's decision, and rewriting it every run would say it had.
+  defp differs?(previous, attrs) do
+    previous.version_number != attrs.version_number or
+      previous.title != attrs.title or
+      previous.type != attrs.type or
+      not previous.rendered? or
+      previous.render_revision != attrs.render_revision or
+      not previous.current?
   end
 
   # A page DTO as the row it becomes. Public so the scale fixture
