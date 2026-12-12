@@ -316,12 +316,15 @@ defmodule ConfluencePhxMirror.Accounts do
   # writers to happen — the suite runs one, so the branch is reasoned here
   # rather than tested (and the `:racing` answer below is the same case one step
   # later, when the winner has not committed yet).
-  defp re_read(email) do
-    case get_user_by_email(email) do
-      nil -> {:error, :racing}
-      user -> {:ok, user}
-    end
-  end
+  #
+  # The row that took the address is the answer; no row at all means the winner
+  # has not committed, which is the answer a retry reads next time.
+  defp re_read(email),
+    do:
+      email
+      |> get_user_by_email()
+      |> List.wrap()
+      |> Enum.find_value({:error, :racing}, &{:ok, &1})
 
   def ensure_user!(email, attrs \\ %{}) do
     case ensure_user(email, attrs) do
