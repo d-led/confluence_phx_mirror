@@ -10,13 +10,18 @@ Neither is a benchmark you "just run": a busy host, a shared Postgres and a
 development server with a code reloader all change the numbers. What follows is
 what to set up, how to run it, and how to read what comes out.
 
-Three commands answer most questions; the sections below explain them.
+One question, one entry point. Every script below sets up what it needs, refuses
+to guess a database or a size, and prints the number to read; the sections after
+this explain them.
 
-```bash
-scripts/profile.sh                 # what one screen costs: statements, bytes, ms
-scripts/capacity.sh                # how many readers a release answers (rps)
-scripts/load-test.sh smoke         # is a server already up behaving at all
-```
+| the question | the entry point |
+| --- | --- |
+| does a screen stay bounded — statements, bytes, milliseconds? | `scripts/profile.sh [reader\|admin\|all] [--size WxH] [--cpu]` |
+| how many readers does a **release** answer? | `scripts/capacity.sh [--rates "100 200"] [--duration 60s]` |
+| does a server that is already up hold as readers arrive? | `scripts/load-test.sh smoke`, `RPS=300 scripts/load-test.sh throughput`, `hey -c 50 -n 500` |
+| is the search path faster after a change? | `MIX_ENV=dev mix run scripts/bench/search_bench.exs` |
+| one directory or fan-out, for an archive of a million files? | `mix run --no-start scripts/bench/archive_layout_bench.exs` |
+| did coverage or complexity regress? | `scripts/quality.sh [--fast\|--no-tests]`, `mix complexity` |
 
 * budgets in the suite: `test/confluence_phx_mirror_web/scale_test.exs`, run by
   `scripts/profile.sh`
