@@ -157,6 +157,47 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.RoadmapTest do
     assert expand(captured()) =~ "Nov 2026 – Oct 2027"
   end
 
+  # The editor chooses the step the timeline is drawn in, and a plan of three
+  # years is unreadable a month at a time. The step decides which column a bar
+  # starts in, so each one is drawn here.
+  describe "the step the timeline is drawn in" do
+    test "a week plan has a column for each week it spans" do
+      html = expand(at(captured(), "WEEK"))
+
+      # The plan opens on a Friday; its first column is that week's Monday.
+      assert columns(html) |> Enum.take(2) == ["02 Nov", "09 Nov"]
+    end
+
+    test "a quarter plan has a column for each quarter it spans" do
+      assert columns(expand(at(captured(), "QUARTER"))) == ~w(Q4 Q1 Q2 Q3 Q4)
+    end
+
+    test "a year plan has a column for each year it spans" do
+      assert columns(expand(at(captured(), "YEAR"))) == ~w(2026 2027)
+    end
+
+    test "a day plan has a column for each day it spans" do
+      plan = at(captured(), "DAY")
+
+      plan =
+        put_in(plan["timeline"], %{
+          plan["timeline"]
+          | "endDate" => "2026-11-09 00:00:00"
+        })
+
+      assert columns(expand(plan)) == ["06 Nov", "07 Nov", "08 Nov", "09 Nov"]
+    end
+
+    # Sixty columns is as wide as the block can be drawn; a year drawn a day at
+    # a time is three hundred and more, and says so rather than shrinking.
+    test "a step that would need more columns than fit says so" do
+      html = expand(at(captured(), "DAY"))
+
+      assert text(html) =~ "too long to draw"
+      assert titles(html) == []
+    end
+  end
+
   test "a macro that carries no roadmap says so instead of drawing an empty chart" do
     html = expand(nil)
 
@@ -255,6 +296,9 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.RoadmapTest do
   end
 
   defp lane(title, bars), do: %{"title" => title, "color" => %{}, "bars" => bars}
+
+  defp at(plan, option),
+    do: put_in(plan["timeline"], %{plan["timeline"] | "displayOption" => option})
 
   defp columns(html) do
     html
