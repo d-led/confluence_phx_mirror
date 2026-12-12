@@ -757,6 +757,34 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert {:error, {:http, 500}} = DcHttpSource.attachment_data(attachment, [])
     end
 
+    # A file that redirects to itself is a loop, not a walk: the fourth answer
+    # is the last one asked for.
+    test "a redirect that comes back to itself is not followed forever" do
+      {:ok, asked} = Agent.start_link(fn -> 0 end)
+
+      stub(fn conn ->
+        Agent.update(asked, &(&1 + 1))
+
+        conn
+        |> Plug.Conn.put_resp_header("location", @base_url <> conn.request_path)
+        |> Plug.Conn.send_resp(302, "")
+      end)
+
+      attachment = %{download_url: "/download/attachments/1/loop.png"}
+
+      assert {:error, {:http, 302}} = DcHttpSource.attachment_data(attachment, [])
+      assert Agent.get(asked, & &1) == 4
+    end
+
+    test "a download the install never answers is a transport error" do
+      stub(fn conn -> Req.Test.transport_error(conn, :econnrefused) end)
+
+      attachment = %{download_url: "/download/attachments/1/lost.png"}
+
+      assert {:error, {:transport, %Req.TransportError{reason: :econnrefused}}} =
+               DcHttpSource.attachment_data(attachment, [])
+    end
+
     # A page with fifteen images sends fifteen requests, and they were the one
     # part of the client that skipped the limiter: the read that found them was
     # politely paced and the fifteen that followed were not, which is the burst a

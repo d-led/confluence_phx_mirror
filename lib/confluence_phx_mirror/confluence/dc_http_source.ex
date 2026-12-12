@@ -886,52 +886,75 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
   defp jitter(wait_ms), do: wait_ms + :rand.uniform(div(wait_ms, 4) + 1) - 1
 
   # An attachment is walked one redirect at a time and answered like any other
-  # call: paced, counted, retried when the site is throttling.
+  # call: paced, counted, retried when the site is throttling. The answer's
+  # shape picks the family; each family's own conditions live beside it.
   defp fetch_bytes(url, shape, attempt \\ 1) do
-    case send_get(url) do
-      {{:ok, %Req.Response{status: status} = response}, elapsed, _waited}
-      when status in 200..299 ->
-        Traffic.request(status, elapsed, byte_size(response.body))
-        {:ok, shape.(response)}
+    {response, elapsed, _waited} = send_get(url)
+    answer(response, elapsed, url, shape, attempt)
+  end
 
-      {{:ok, %Req.Response{status: status} = response}, elapsed, _waited}
-      when status in [301, 302, 303, 307, 308] and attempt < 4 ->
-        Traffic.request(status, elapsed, 0)
+  defp answer({:error, reason}, _elapsed, _url, _shape, _attempt) do
+    Traffic.failed(:transport)
+    {:error, {:transport, reason}}
+  end
 
-        location = List.wrap(response.headers["location"]) |> List.first()
+  defp answer({:ok, %Req.Response{status: status} = response}, elapsed, _url, shape, _attempt)
+       when status in 200..299 do
+    Traffic.request(status, elapsed, byte_size(response.body))
+    {:ok, shape.(response)}
+  end
 
-        with true <- is_binary(location),
-             target = url |> URI.merge(location) |> URI.to_string(),
-             true <- download_host?(target) do
-          fetch_bytes(target, shape, attempt + 1)
-        else
-          _ -> {:error, {:redirect_not_allowed, location}}
-        end
+  defp answer({:ok, %Req.Response{status: status} = response}, elapsed, url, shape, attempt)
+       when status in [301, 302, 303, 307, 308],
+       do: follow_redirect(response, elapsed, url, shape, attempt)
 
-      {{:ok, %Req.Response{status: 429} = response}, elapsed, _waited} ->
-        Traffic.request(429, elapsed, 0)
-        throttle(url, response, attempt, &fetch_bytes(url, shape, &1))
+  defp answer({:ok, %Req.Response{status: 429} = response}, elapsed, url, shape, attempt) do
+    Traffic.request(429, elapsed, 0)
+    throttle(url, response, attempt, &fetch_bytes(url, shape, &1))
+  end
 
-      {{:ok, %Req.Response{status: status}}, elapsed, _waited} when status >= 500 ->
-        Traffic.request(status, elapsed, 0)
+  defp answer({:ok, %Req.Response{status: status} = response}, elapsed, url, shape, attempt)
+       when status >= 500,
+       do: retry_download(response, elapsed, url, shape, attempt)
 
-        if attempt < max_attempts() do
-          Traffic.retry()
-          Process.sleep(backoff(attempt))
-          fetch_bytes(url, shape, attempt + 1)
-        else
-          Traffic.failed(status)
-          {:error, {:http, status}}
-        end
+  defp answer({:ok, %Req.Response{status: status}}, elapsed, _url, _shape, _attempt) do
+    Traffic.request(status, elapsed, 0)
+    Traffic.failed(status)
+    {:error, {:http, status}}
+  end
 
-      {{:ok, %Req.Response{status: status}}, elapsed, _waited} ->
-        Traffic.request(status, elapsed, 0)
-        Traffic.failed(status)
-        {:error, {:http, status}}
+  # A redirect is followed only to a host this client may download from, and
+  # only four times: an address that never settles is a loop, not a walk.
+  defp follow_redirect(response, elapsed, _url, _shape, attempt) when attempt >= 4 do
+    Traffic.request(response.status, elapsed, 0)
+    Traffic.failed(response.status)
+    {:error, {:http, response.status}}
+  end
 
-      {{:error, reason}, _elapsed, _waited} ->
-        Traffic.failed(:transport)
-        {:error, {:transport, reason}}
+  defp follow_redirect(response, elapsed, url, shape, attempt) do
+    Traffic.request(response.status, elapsed, 0)
+
+    location = List.wrap(response.headers["location"]) |> List.first()
+
+    with true <- is_binary(location),
+         target = url |> URI.merge(location) |> URI.to_string(),
+         true <- download_host?(target) do
+      fetch_bytes(target, shape, attempt + 1)
+    else
+      _ -> {:error, {:redirect_not_allowed, location}}
+    end
+  end
+
+  defp retry_download(response, elapsed, url, shape, attempt) do
+    Traffic.request(response.status, elapsed, 0)
+
+    if attempt < max_attempts() do
+      Traffic.retry()
+      Process.sleep(backoff(attempt))
+      fetch_bytes(url, shape, attempt + 1)
+    else
+      Traffic.failed(response.status)
+      {:error, {:http, response.status}}
     end
   end
 
