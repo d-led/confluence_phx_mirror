@@ -125,6 +125,28 @@ defmodule ConfluencePhxMirror.Mirror.Search.CQLTest do
       assert {:error, message} = CQL.parse(~s{created > now("soon")})
       assert message =~ "expected an increment"
     end
+
+    # A number is a value the parser accepts, so it reaches the function and is
+    # refused there rather than crashing on a call that expects text.
+    test "refuses an argument that is not written as an increment" do
+      assert {:error, message} = CQL.parse("created > now(4)")
+      assert message =~ "expected an increment"
+    end
+
+    test "refuses a call whose arguments are not a value at all" do
+      assert {:error, message} = CQL.parse("created > now(,)")
+      assert message =~ "expected a function argument"
+    end
+
+    test "refuses a call with more than one argument" do
+      assert {:error, message} = CQL.parse(~s{created > now("-7d", "+1w")})
+      assert message =~ "takes at most one increment"
+    end
+
+    test "refuses arguments that are not separated by a comma" do
+      assert {:error, message} = CQL.parse(~s{created > now("-7d" 4)})
+      assert message =~ "expected , or ) in the function arguments"
+    end
   end
 
   describe "boolean logic" do

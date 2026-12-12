@@ -75,7 +75,7 @@ defmodule ConfluencePhxMirror.Mirror.Search.CQL.Functions do
   defp increment([]), do: {:ok, {:plus, 0, "d"}}
 
   defp increment([argument]) do
-    case Regex.run(@increment, String.trim(argument)) do
+    case Regex.run(@increment, argument |> to_string() |> String.trim()) do
       [_, sign, number, unit] ->
         {:ok, {if(sign == "-", do: :minus, else: :plus), String.to_integer(number), unit}}
 

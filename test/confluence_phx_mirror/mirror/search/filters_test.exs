@@ -49,6 +49,52 @@ defmodule ConfluencePhxMirror.Mirror.Search.FiltersTest do
     end
   end
 
+  describe "the field filters a request names" do
+    test "an ancestor is a page id, kept as the number it is" do
+      assert cql(%{"q" => "roadmap", "ancestor" => "1234"}) ==
+               ~s(text ~ "roadmap" AND ancestor = 1234)
+    end
+
+    test "an ancestor that is not a number adds no filter" do
+      assert cql(%{"q" => "roadmap", "ancestor" => "MFS"}) == ~s(text ~ "roadmap")
+    end
+
+    # The screens send lists and the API sends strings; both name the same
+    # spaces, so both have to read the same way.
+    test "several spaces are any of them, whether written as a list or as commas" do
+      from_list = cql(%{"q" => "roadmap", "spaces" => ["DS", "MFS"]})
+
+      assert from_list == cql(%{"q" => "roadmap", "spaces" => " DS, MFS "})
+      assert from_list == ~s{text ~ "roadmap" AND (space = "DS" OR space = "MFS")}
+    end
+
+    test "a filter left empty is not a filter" do
+      assert cql(%{"q" => "roadmap", "space" => nil, "creator" => "  "}) ==
+               ~s(text ~ "roadmap")
+    end
+
+    test "a window of dates is a lower and an upper bound" do
+      assert cql(%{"q" => "roadmap", "from" => "2026-01-01", "to" => "2026-06-30"}) ==
+               ~s{text ~ "roadmap" AND lastmodified > "2026-01-01" AND lastmodified < "2026-06-30"}
+    end
+
+    test "a bound that is not a date binds nothing" do
+      assert cql(%{"q" => "roadmap", "from" => "soon", "to" => "whenever"}) ==
+               ~s(text ~ "roadmap")
+    end
+
+    test "one type is a type, several are any of them" do
+      assert cql(%{"q" => "roadmap", "type" => "page"}) == ~s{text ~ "roadmap" AND type = page}
+
+      assert cql(%{"q" => "roadmap", "types" => "page,blogpost"}) ==
+               ~s{text ~ "roadmap" AND (type = page OR type = blogpost)}
+    end
+
+    test "a type the mirror does not hold adds no filter" do
+      assert cql(%{"q" => "roadmap", "type" => "folder"}) == ~s(text ~ "roadmap")
+    end
+  end
+
   defp cql(params) do
     assert {:ok, cql, _terms} = Filters.to_cql(params)
     cql

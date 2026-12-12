@@ -267,16 +267,20 @@ defmodule ConfluencePhxMirror.Mirror.Search.CQL do
     end
   end
 
-  defp parse_primary([{:word, field} | rest]) do
+  defp parse_primary([{:word, field} | rest]), do: parse_comparison(field, rest)
+
+  defp parse_primary([]), do: {:error, "unexpected end of query"}
+  defp parse_primary([token | _]), do: {:error, "unexpected token #{inspect(token)}"}
+
+  # `field op value`, in that order: the field decides which operators exist, so
+  # it is validated first and the operator against what the field takes.
+  defp parse_comparison(field, rest) do
     with {:ok, field} <- validate_field(field),
          {:ok, op, rest} <- parse_operator(rest),
          :ok <- validate_operator(field, op) do
       parse_operand(field, op, rest)
     end
   end
-
-  defp parse_primary([]), do: {:error, "unexpected end of query"}
-  defp parse_primary([token | _]), do: {:error, "unexpected token #{inspect(token)}"}
 
   defp parse_operator([{:op, op} | rest]), do: {:ok, op, rest}
   defp parse_operator([{:keyword, "not"}, {:keyword, "in"} | rest]), do: {:ok, :not_in, rest}
