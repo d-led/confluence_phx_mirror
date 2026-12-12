@@ -387,23 +387,26 @@ defmodule ConfluencePhxMirror.Accounts do
   @spec welcome(User.t(), ConfluencePhxMirror.Audit.actor()) ::
           {:ok, :sent} | {:ok, :not_configured} | {:ok, :over_budget} | {:error, term()}
   def welcome(%User{} = user, actor \\ ConfluencePhxMirror.Audit.system_actor()) do
-    if mail_configured?() do
-      user
-      |> ConfluencePhxMirror.Accounts.Emails.welcome(
-        site: ConfluencePhxMirror.Sites.name(),
-        url: ConfluencePhxMirror.Sites.url()
-      )
-      |> ConfluencePhxMirror.Mailer.send(
-        ConfluencePhxMirror.Mail.Budget.key(:welcome, user),
-        actor
-      )
-      |> case do
-        {:ok, _} -> {:ok, :sent}
-        {:error, :spent, _seconds} -> {:ok, :over_budget}
-        {:error, reason} -> {:error, reason}
-      end
-    else
-      {:ok, :not_configured}
+    if mail_configured?(), do: send_welcome(user, actor), else: {:ok, :not_configured}
+  end
+
+  # The answer says what happened to the message, because a screen that says
+  # "sent" when the allowance was spent is lying about the one thing the
+  # administrator cannot check.
+  defp send_welcome(user, actor) do
+    user
+    |> ConfluencePhxMirror.Accounts.Emails.welcome(
+      site: ConfluencePhxMirror.Sites.name(),
+      url: ConfluencePhxMirror.Sites.url()
+    )
+    |> ConfluencePhxMirror.Mailer.send(
+      ConfluencePhxMirror.Mail.Budget.key(:welcome, user),
+      actor
+    )
+    |> case do
+      {:ok, _} -> {:ok, :sent}
+      {:error, :spent, _seconds} -> {:ok, :over_budget}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -716,6 +719,17 @@ defmodule ConfluencePhxMirror.Accounts do
   defp do_link_identity(%User{} = user, account_id, actor) do
     linked = user.identity_account_ids || []
 
+    case link_refusal(user, account_id, linked) do
+      :ok -> write_link(user, account_id, linked, actor)
+      refusal -> refusal
+    end
+  end
+
+  # What stops a link being written: nothing to link, something already linked,
+  # an identity another account holds, or one the mirror has never seen. Each is
+  # a different answer to the administrator, which is why they are asked here and
+  # not folded into one "refused".
+  defp link_refusal(user, account_id, linked) do
     cond do
       account_id == "" ->
         {:error, :blank}
@@ -730,14 +744,18 @@ defmodule ConfluencePhxMirror.Accounts do
         {:error, :unknown_identity}
 
       true ->
-        with {:ok, user} <-
-               user
-               |> User.identity_changeset(%{identity_account_ids: [account_id | linked]})
-               |> Repo.update() do
-          Audit.log(actor, User.audit_event_identity_linked(user, account_id))
-          notify_linked(user, account_id, actor)
-          {:ok, user}
-        end
+        :ok
+    end
+  end
+
+  defp write_link(user, account_id, linked, actor) do
+    with {:ok, user} <-
+           user
+           |> User.identity_changeset(%{identity_account_ids: [account_id | linked]})
+           |> Repo.update() do
+      Audit.log(actor, User.audit_event_identity_linked(user, account_id))
+      notify_linked(user, account_id, actor)
+      {:ok, user}
     end
   end
 
@@ -921,22 +939,19 @@ defmodule ConfluencePhxMirror.Accounts do
              where: t.token_hash == ^hash(plain) and is_nil(t.used_at),
              preload: [:user]
          ) do
-      nil ->
-        {:error, :invalid}
+      nil -> {:error, :invalid}
+      %LoginToken{} = token -> use_login(token, now)
+    end
+  end
 
-      %LoginToken{} = token ->
-        cond do
-          DateTime.compare(token.expires_at, now) == :lt ->
-            {:error, :expired}
-
-          # The link may have been requested before the account was switched
-          # off; consuming it must not undo that.
-          User.disabled?(token.user) ->
-            {:error, :disabled}
-
-          true ->
-            sign_in(token, now)
-        end
+  # A link is one use, and only while it is valid and its account is on. The
+  # link may have been requested before the account was switched off;
+  # consuming it must not undo that.
+  defp use_login(token, now) do
+    cond do
+      DateTime.compare(token.expires_at, now) == :lt -> {:error, :expired}
+      User.disabled?(token.user) -> {:error, :disabled}
+      true -> sign_in(token, now)
     end
   end
 
@@ -1110,13 +1125,16 @@ defmodule ConfluencePhxMirror.Accounts do
     query
     |> where([t], t.token_prefix == ^prefix_of(plain))
     |> Repo.all()
-    |> Enum.find_value({:error, :invalid_token}, fn token ->
-      case TokenHash.verify(plain, token.token_hash) do
-        :error -> nil
-        :current -> {:ok, token}
-        :legacy -> {:ok, upgrade_digest(token, plain)}
-      end
-    end)
+    |> Enum.find_value({:error, :invalid_token}, &verified(&1, plain))
+  end
+
+  # A digest that matches is the token; a legacy one is upgraded as it is found.
+  defp verified(token, plain) do
+    case TokenHash.verify(plain, token.token_hash) do
+      :error -> nil
+      :current -> {:ok, token}
+      :legacy -> {:ok, upgrade_digest(token, plain)}
+    end
   end
 
   defp upgrade_digest(%ApiToken{} = token, plain) do

@@ -112,7 +112,20 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
   # A row's own refresh: the job the overview's "Sync one space" queues, reached
   # from the list an administrator is already reading rather than through a find
   # box that has to be told which space they mean.
-  defp syncing("sync", %{"key" => key}, socket) do
+  defp syncing("sync", params, socket), do: refresh_space(params, socket)
+
+  # The caret beside it: every page of this space, changed or not. The job s
+  # says so in its arguments, which is what makes the run re-read a page whose
+  # version stood still — and it is behind a caret with its cost on the confirm,
+  # because it spends a request per page.
+  defp syncing("ask_sync_forced", params, socket), do: ask_to_reread(params, socket)
+
+  defp syncing("dismiss_confirm", _params, socket),
+    do: {:noreply, assign(socket, :confirm, nil)}
+
+  defp syncing("sync_forced", params, socket), do: reread_everything(params, socket)
+
+  defp refresh_space(%{"key" => key}, socket) do
     case Sync.enqueue(SpaceWorker, %{"space_key" => key, "trigger" => requested_by(socket)}) do
       {:ok, _job} ->
         {:noreply, put_flash(socket, :info, "A refresh of #{key} is queued.")}
@@ -123,11 +136,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
     end
   end
 
-  # The caret beside it: every page of this space, changed or not. The job says so
-  # in its arguments, which is what makes the run re-read a page whose version
-  # stood still — and it is behind a caret with its cost on the confirm, because
-  # it spends a request per page.
-  defp syncing("ask_sync_forced", %{"key" => key}, socket) do
+  defp ask_to_reread(%{"key" => key}, socket) do
     {:noreply,
      assign(socket, :confirm, %{
        title: "Read every page of #{key} again, changed or not?",
@@ -137,10 +146,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
      })}
   end
 
-  defp syncing("dismiss_confirm", _params, socket),
-    do: {:noreply, assign(socket, :confirm, nil)}
-
-  defp syncing("sync_forced", %{"key" => key}, socket) do
+  defp reread_everything(%{"key" => key}, socket) do
     args = %{
       "space_key" => key,
       "force" => true,
