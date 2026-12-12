@@ -111,46 +111,61 @@ defmodule ConfluencePhxMirrorWeb.Admin.SyncLogLive do
   @impl true
   # The words are the form's; the level is a menu, so a pick is its own event
   # and leaves what the reader typed alone.
-  def handle_event("filter", %{"q" => query}, socket) do
+  # Three areas of the screen — what the tail shows, the menu, and whether it
+  # follows — and emptying it. Each area's clauses are its own table.
+  @filter_events ~w(filter set_level)
+  @menu_events ~w(toggle_menu close_menu)
+  @follow_events ~w(toggle_follow scrolled follow_newest)
+
+  def handle_event(event, params, socket) when event in @filter_events,
+    do: filter_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @menu_events,
+    do: menu_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @follow_events,
+    do: follow_event(event, params, socket)
+
+  def handle_event("clear", _params, socket) do
+    Log.clear()
+
+    {:noreply, refilter(socket)}
+  end
+
+  defp filter_event("filter", %{"q" => query}, socket) do
     {:noreply, socket |> assign(:query, String.trim(query || "")) |> refilter()}
   end
 
-  def handle_event("set_level", %{"value" => level}, socket) do
+  defp filter_event("set_level", %{"value" => level}, socket) do
     level = if level in Map.keys(@levels) or level == "all", do: level, else: "all"
 
     {:noreply, socket |> assign(level: level, open_menu: nil) |> refilter()}
   end
 
-  def handle_event("toggle_menu", %{"menu" => menu}, socket) do
+  defp menu_event("toggle_menu", %{"menu" => menu}, socket) do
     open = if socket.assigns.open_menu == menu, do: nil, else: menu
     {:noreply, assign(socket, :open_menu, open)}
   end
 
-  def handle_event("close_menu", _params, socket) do
+  defp menu_event("close_menu", _params, socket) do
     {:noreply, assign(socket, :open_menu, nil)}
   end
 
   # The tail is followed by default. Pressing the button (or scrolling back, which
   # the page reports the same way) stops the page from dragging the reader away
   # from what they are reading; the lines keep arriving either way.
-  def handle_event("toggle_follow", _params, socket) do
+  defp follow_event("toggle_follow", _params, socket) do
     {:noreply, assign(socket, :follow?, not socket.assigns.follow?)}
   end
 
-  def handle_event("scrolled", %{"follow" => follow}, socket) when is_boolean(follow) do
+  defp follow_event("scrolled", %{"follow" => follow}, socket) when is_boolean(follow) do
     {:noreply, assign(socket, :follow?, follow)}
   end
 
   # The arrow over the log's corner says "back to the newest line", which is the
   # same thing as following again — the hook scrolls when that turns on.
-  def handle_event("follow_newest", _params, socket) do
+  defp follow_event("follow_newest", _params, socket) do
     {:noreply, assign(socket, :follow?, true)}
-  end
-
-  def handle_event("clear", _params, socket) do
-    Log.clear()
-
-    {:noreply, refilter(socket)}
   end
 
   @impl true

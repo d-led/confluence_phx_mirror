@@ -56,13 +56,25 @@ defmodule ConfluencePhxMirrorWeb.Admin.SettingsLive do
      |> assign_settings()}
   end
 
-  def handle_event("filter", %{"q" => q}, socket) do
+  # The space draft, and the two ways a group is written (save its values, or
+  # let it follow the preconfigured ones). Each area's clauses are its own
+  # table; each save's conditions are its own function.
+  @draft_events ~w(filter suggest_spaces pick_space)
+  @save_events ~w(save_theme save_group use_default)
+
+  @impl true
+  def handle_event(event, params, socket) when event in @draft_events,
+    do: draft_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @save_events,
+    do: save_event(event, params, socket)
+
+  defp draft_event("filter", %{"q" => q}, socket) do
     # Typed into, not navigated to: one history entry, not one per keystroke.
     {:noreply, push_patch(socket, to: ~p"/admin/settings?#{[q: q]}", replace: true)}
   end
 
-  @impl true
-  def handle_event("suggest_spaces", %{"values" => values}, socket) do
+  defp draft_event("suggest_spaces", %{"values" => values}, socket) do
     draft = Map.get(values, "sync.spaces", "")
 
     {:noreply, put_draft(socket, draft)}
@@ -71,7 +83,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SettingsLive do
   # A picked space goes where the operator was typing. The field is the only
   # place this screen holds unsaved text, so the draft — not the stored value —
   # is what a completion rewrites, and the browser is told to show it.
-  def handle_event("pick_space", %{"key" => key}, socket) do
+  defp draft_event("pick_space", %{"key" => key}, socket) do
     draft = KeyField.complete(socket.assigns.space_draft, key)
 
     {:noreply,
@@ -81,8 +93,11 @@ defmodule ConfluencePhxMirrorWeb.Admin.SettingsLive do
      |> push_event("space_key_value", %{value: draft})}
   end
 
-  @impl true
-  def handle_event("save_theme", %{"theme" => name}, socket) do
+  defp save_event("save_theme", %{"theme" => name}, socket), do: save_theme(socket, name)
+  defp save_event("save_group", params, socket), do: save_group(socket, params)
+  defp save_event("use_default", %{"group" => key}, socket), do: use_default(socket, key)
+
+  defp save_theme(socket, name) do
     if Skins.theme?(name) do
       {:ok, _applied} = Settings.put_theme(name, actor(socket))
 
@@ -97,7 +112,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SettingsLive do
     end
   end
 
-  def handle_event("save_group", %{"group" => key} = params, socket) do
+  defp save_group(socket, %{"group" => key} = params) do
     values = Map.get(params, "values", %{})
 
     with %{title: title} = group <- group(key),
@@ -114,7 +129,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SettingsLive do
     end
   end
 
-  def handle_event("use_default", %{"group" => key}, socket) do
+  defp use_default(socket, key) do
     case group(key) do
       nil ->
         {:noreply, socket}

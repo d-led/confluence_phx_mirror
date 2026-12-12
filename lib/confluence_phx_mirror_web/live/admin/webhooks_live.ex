@@ -43,15 +43,26 @@ defmodule ConfluencePhxMirrorWeb.Admin.WebhooksLive do
   def handle_info(:refresh, socket), do: {:noreply, load(socket)}
 
   # The switches live here rather than on the settings page because this is the
-  # page that shows what an unauthenticated intake costs.
+  # page that shows what an unauthenticated intake costs. Two areas — whether a
+  # signature is required, and whether deliveries are taken at all — each with
+  # its own table.
+  @signature_events ~w(require_signatures allow_unsigned use_configured_signatures)
+  @intake_events ~w(set_intake_limit reset_intake_limit switch_off_intake accept_deliveries use_configured_intake)
+
   @impl true
-  def handle_event("require_signatures", _params, socket) do
+  def handle_event(event, params, socket) when event in @signature_events,
+    do: signature_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @intake_events,
+    do: intake_event(event, params, socket)
+
+  defp signature_event("require_signatures", _params, socket) do
     Settings.put_webhook_require_signature(true, actor(socket))
 
     {:noreply, socket |> put_flash(:info, "Webhook signatures are now required.") |> load()}
   end
 
-  def handle_event("allow_unsigned", _params, socket) do
+  defp signature_event("allow_unsigned", _params, socket) do
     Settings.put_webhook_require_signature(false, actor(socket))
 
     {:noreply,
@@ -60,7 +71,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.WebhooksLive do
      |> load()}
   end
 
-  def handle_event("use_configured_signatures", _params, socket) do
+  defp signature_event("use_configured_signatures", _params, socket) do
     Settings.put_webhook_require_signature(nil, actor(socket))
 
     {:noreply,
@@ -69,7 +80,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.WebhooksLive do
      |> load()}
   end
 
-  def handle_event("set_intake_limit", %{"limit" => value}, socket) do
+  defp intake_event("set_intake_limit", %{"limit" => value}, socket) do
     case Integer.parse(String.trim(to_string(value))) do
       {per_minute, ""} when per_minute > 0 ->
         Settings.put_webhook_rate_limit(per_minute, actor(socket))
@@ -84,7 +95,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.WebhooksLive do
     end
   end
 
-  def handle_event("reset_intake_limit", _params, socket) do
+  defp intake_event("reset_intake_limit", _params, socket) do
     Settings.put_webhook_rate_limit(nil, actor(socket))
 
     {:noreply,
@@ -93,7 +104,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.WebhooksLive do
      |> load()}
   end
 
-  def handle_event("switch_off_intake", _params, socket) do
+  defp intake_event("switch_off_intake", _params, socket) do
     Settings.put_webhook_enabled(false, actor(socket))
 
     {:noreply,
@@ -105,13 +116,13 @@ defmodule ConfluencePhxMirrorWeb.Admin.WebhooksLive do
      |> load()}
   end
 
-  def handle_event("accept_deliveries", _params, socket) do
+  defp intake_event("accept_deliveries", _params, socket) do
     Settings.put_webhook_enabled(true, actor(socket))
 
     {:noreply, socket |> put_flash(:info, "Deliveries are accepted again.") |> load()}
   end
 
-  def handle_event("use_configured_intake", _params, socket) do
+  defp intake_event("use_configured_intake", _params, socket) do
     Settings.put_webhook_enabled(nil, actor(socket))
 
     {:noreply,

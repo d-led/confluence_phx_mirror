@@ -112,54 +112,73 @@ defmodule ConfluencePhxMirrorWeb.Admin.PermissionsLive do
   end
 
   @impl true
-  def handle_event("filter", %{"q" => q}, socket) do
+  # Four areas: the list, the grant dialog, the readers, and the page's own
+  # screen. Each area's clauses are its own table.
+  @list_events ~w(filter inspect inspect_page)
+  @grant_events ~w(grant_open grant_close grant_search grant_add grant_revoke)
+  @reader_events ~w(remove_subject restore_subject)
+  @page_events ~w(close_page close)
+
+  def handle_event(event, params, socket) when event in @list_events,
+    do: list_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @grant_events,
+    do: grant_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @reader_events,
+    do: reader_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @page_events,
+    do: page_event(event, params, socket)
+
+  defp list_event("filter", %{"q" => q}, socket) do
     {:noreply, push_patch(socket, to: list_path(q, 1))}
   end
 
-  def handle_event("inspect", %{"space_key" => key}, socket) do
+  defp list_event("inspect", %{"space_key" => key}, socket) do
     {:noreply, push_patch(socket, to: ~p"/admin/permissions/#{key}")}
   end
 
   # A page's own restrictions are the half of the answer the space view cannot
   # give: the space decides, and then the page narrows it further.
-  def handle_event("inspect_page", %{"page_id" => page_id}, socket) do
+  defp list_event("inspect_page", %{"page_id" => page_id}, socket) do
     {:noreply,
      push_patch(socket, to: ~p"/admin/permissions/#{socket.assigns.space.key}/pages/#{page_id}")}
   end
 
-  def handle_event("grant_open", %{"level" => level}, socket) do
+  defp grant_event("grant_open", %{"level" => level}, socket) do
     {:noreply, socket |> assign(dialog_level: level, grant_query: "") |> search_grants()}
   end
 
-  def handle_event("grant_close", _params, socket) do
+  defp grant_event("grant_close", _params, socket) do
     {:noreply, clear_grant_dialog(socket)}
   end
 
-  def handle_event("grant_search", %{"term" => term}, socket) do
+  defp grant_event("grant_search", %{"term" => term}, socket) do
     {:noreply, socket |> assign(grant_query: term) |> search_grants()}
   end
 
   # Confluence's own dialog asks one question — who? — and answers with people and
   # groups in one list. So does this one, from what the mirror has read.
-  def handle_event("grant_add", params, socket),
+  defp grant_event("grant_add", params, socket),
     do: answered(socket, params, &add_grant/4, &clear_grant_dialog/1)
 
-  def handle_event("grant_revoke", params, socket),
+  defp grant_event("grant_revoke", params, socket),
     do: answered(socket, params, &remove_grant/4)
 
   # An identity the site lists is not ours to delete, so it is *removed*: the
   # row stays, marked, and every run leaves it alone.
-  def handle_event("remove_subject", params, socket),
+  defp reader_event("remove_subject", params, socket),
     do: answered(socket, params, &remove_reader/4)
 
-  def handle_event("restore_subject", params, socket),
+  defp reader_event("restore_subject", params, socket),
     do: answered(socket, params, &restore_reader/4)
 
-  def handle_event("close_page", _params, socket) do
+  defp page_event("close_page", _params, socket) do
     {:noreply, push_patch(socket, to: ~p"/admin/permissions/#{socket.assigns.space.key}")}
   end
 
-  def handle_event("close", _params, socket) do
+  defp page_event("close", _params, socket) do
     {:noreply, push_patch(socket, to: list_path(socket.assigns.q, socket.assigns.list_page || 1))}
   end
 

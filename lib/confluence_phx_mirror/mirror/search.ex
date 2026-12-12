@@ -632,8 +632,9 @@ defmodule ConfluencePhxMirror.Mirror.Search do
   defp comparison(field, op, value, builder) when op in [:contains, :not_contains],
     do: text_comparison(field, op, value, builder)
 
-  defp comparison(field, op, value, builder) when field in [:title, :space, :label, :type, :status],
-    do: case_folded(field, op, value, builder)
+  defp comparison(field, op, value, builder)
+       when field in [:title, :space, :label, :type, :status],
+       do: case_folded(field, op, value, builder)
 
   defp comparison(field, op, value, builder) when field in [:creator, :ancestor, :parent, :id],
     do: identity(field, op, value, builder)

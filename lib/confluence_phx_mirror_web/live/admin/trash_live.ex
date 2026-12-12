@@ -38,45 +38,60 @@ defmodule ConfluencePhxMirrorWeb.Admin.TrashLive do
      |> load()}
   end
 
+  # Three things a person does here — empty it, decide how long it is kept, and
+  # drop one row — each with its own table.
+  @empty_events ~w(ask_to_empty cancel_empty empty)
+  @retention_events ~w(retention_days ask_to_purge_due cancel_purge_due purge_due)
+  @row_events ~w(purge_space purge_page)
+
+  @impl true
+  def handle_event(event, params, socket) when event in @empty_events,
+    do: empty_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @retention_events,
+    do: retention_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @row_events,
+    do: row_event(event, params, socket)
+
   def handle_event("filter", %{"q" => q}, socket) do
     # Typed into, not navigated to: one history entry, not one per keystroke.
     {:noreply, push_patch(socket, to: ~p"/admin/trash?#{[q: q, page: 1]}", replace: true)}
   end
 
-  @impl true
-  def handle_event("ask_to_empty", _params, socket) do
+  defp empty_event("ask_to_empty", _params, socket) do
     {:noreply, assign(socket, confirming: true)}
   end
 
-  def handle_event("cancel_empty", _params, socket) do
+  defp empty_event("cancel_empty", _params, socket) do
     {:noreply, assign(socket, confirming: false)}
   end
 
-  def handle_event("retention_days", %{"days" => days}, socket) do
-    {:noreply, change_retention(socket, days)}
-  end
-
-  def handle_event("ask_to_purge_due", _params, socket) do
-    {:noreply, assign(socket, retention_confirming: true)}
-  end
-
-  def handle_event("cancel_purge_due", _params, socket) do
-    {:noreply, assign(socket, retention_confirming: false)}
-  end
-
-  def handle_event("purge_due", _params, socket) do
-    {:noreply, queue_retention_purge(socket)}
-  end
-
-  def handle_event("empty", _params, socket) do
+  defp empty_event("empty", _params, socket) do
     {:noreply, purge_everything(socket)}
   end
 
-  def handle_event("purge_space", %{"key" => key}, socket) do
+  defp retention_event("retention_days", %{"days" => days}, socket) do
+    {:noreply, change_retention(socket, days)}
+  end
+
+  defp retention_event("ask_to_purge_due", _params, socket) do
+    {:noreply, assign(socket, retention_confirming: true)}
+  end
+
+  defp retention_event("cancel_purge_due", _params, socket) do
+    {:noreply, assign(socket, retention_confirming: false)}
+  end
+
+  defp retention_event("purge_due", _params, socket) do
+    {:noreply, queue_retention_purge(socket)}
+  end
+
+  defp row_event("purge_space", %{"key" => key}, socket) do
     {:noreply, purge_space(socket, key)}
   end
 
-  def handle_event("purge_page", %{"id" => id}, socket) do
+  defp row_event("purge_page", %{"id" => id}, socket) do
     {:noreply, purge_page(socket, id)}
   end
 

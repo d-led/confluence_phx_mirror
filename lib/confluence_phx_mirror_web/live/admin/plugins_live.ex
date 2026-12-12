@@ -48,56 +48,70 @@ defmodule ConfluencePhxMirrorWeb.Admin.PluginsLive do
   # Typing narrows the list; it does not change what the playground is pointed
   # at. Confirming does — the rule every assisted selector on the site follows.
   @impl true
-  def handle_event("find", %{"q" => q}, socket),
+  # Three areas: choosing a page, writing in the playground, and running what
+  # was written. Each area's clauses are its own table.
+  @finder_events ~w(find confirm-page pick)
+  @editor_events ~w(functions document close-document hook macro source load_script)
+  @run_events ~w(stubs reload evaluate)
+
+  def handle_event(event, params, socket) when event in @finder_events,
+    do: finder_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @editor_events,
+    do: editor_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @run_events,
+    do: run_event(event, params, socket)
+
+  defp finder_event("find", %{"q" => q}, socket),
     do: {:noreply, assign(socket, q: q, matches: search(q))}
 
-  def handle_event("confirm-page", %{"q" => q}, socket),
+  defp finder_event("confirm-page", %{"q" => q}, socket),
     do: {:noreply, confirm_page(socket, q)}
 
-  def handle_event("pick", %{"id" => id}, socket),
+  defp finder_event("pick", %{"id" => id}, socket),
     do: {:noreply, pick_page(socket, id)}
 
   # The help panel's search: type `find` and see that `Floki.find/2` exists,
   # because a module list alone does not tell anybody what to write next.
-  def handle_event("functions", %{"query" => query}, socket),
+  defp editor_event("functions", %{"query" => query}, socket),
     do: {:noreply, assign(socket, function_query: query, functions: Playground.functions(query))}
 
   # A signature is not an explanation. The modal shows the function's own
   # documentation and types, read from the module the sandbox is running.
-  def handle_event("document", %{"subject" => subject}, socket),
+  defp editor_event("document", %{"subject" => subject}, socket),
     do: {:noreply, assign(socket, function_doc: document(subject))}
 
-  def handle_event("close-document", _params, socket),
+  defp editor_event("close-document", _params, socket),
     do: {:noreply, assign(socket, function_doc: nil)}
 
-  def handle_event("hook", %{"hook" => hook}, socket)
-      when hook in ["html", "markdown", "macro"],
-      do: {:noreply, swap_draft(socket, hook)}
+  defp editor_event("hook", %{"hook" => hook}, socket)
+       when hook in ["html", "markdown", "macro"],
+       do: {:noreply, swap_draft(socket, hook)}
 
-  def handle_event("macro", params, socket),
+  defp editor_event("macro", params, socket),
     do: {:noreply, remember_macro(socket, params)}
 
   # The draft is the textarea; a file from the folder is only ever *read* into it,
   # so trying a configured script never edits the deployment's folder from here.
   # Editing the draft drops the answer below it: a box that keeps showing the
   # previous script's output beside a changed script is a box that lies.
-  def handle_event("source", %{"source" => source}, socket),
+  defp editor_event("source", %{"source" => source}, socket),
     do: {:noreply, assign(socket, source: source, starter: :edited, outcome: nil)}
 
-  def handle_event("load_script", %{"path" => path}, socket),
+  defp editor_event("load_script", %{"path" => path}, socket),
     do: {:noreply, load_script(socket, path)}
 
   # Only where the folder is the operator's own: a hosted mirror does not write
   # into its own disk, and a button that did would be one nobody could see the
   # result of.
-  def handle_event("stubs", _params, %{assigns: %{local_files?: false}} = socket),
+  defp run_event("stubs", _params, %{assigns: %{local_files?: false}} = socket),
     do: {:noreply, put_flash(socket, :error, "This instance does not write into its folder.")}
 
-  def handle_event("stubs", _params, socket), do: {:noreply, generate_stubs(socket)}
+  defp run_event("stubs", _params, socket), do: {:noreply, generate_stubs(socket)}
+  defp run_event("reload", _params, socket), do: {:noreply, read_again(socket)}
 
-  def handle_event("reload", _params, socket), do: {:noreply, read_again(socket)}
-
-  def handle_event("evaluate", %{"source" => source}, socket),
+  defp run_event("evaluate", %{"source" => source}, socket),
     do: {:noreply, evaluate(socket, source)}
 
   defp confirm_page(socket, q) do

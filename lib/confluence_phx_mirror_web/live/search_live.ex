@@ -447,7 +447,12 @@ defmodule ConfluencePhxMirrorWeb.SearchLive do
 
   defp updated_chip(value) do
     Map.get(
-      %{"7d" => "Past 7 days", "30d" => "Past 30 days", "90d" => "Past 90 days", "365d" => "Past year"},
+      %{
+        "7d" => "Past 7 days",
+        "30d" => "Past 30 days",
+        "90d" => "Past 90 days",
+        "365d" => "Past year"
+      },
       value
     ) || "Updated: #{value}"
   end

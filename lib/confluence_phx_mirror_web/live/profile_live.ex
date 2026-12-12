@@ -38,7 +38,25 @@ defmodule ConfluencePhxMirrorWeb.ProfileLive do
   defp assign_tab(socket, _tab), do: assign(socket, :tab, "profile")
 
   @impl true
-  def handle_event("create_token", %{"name" => name}, socket) do
+  # Two areas — the tokens this person holds, and the one thing on the page that
+  # leaves the mirror — each with its own table and each clause's conditions in
+  # its own function.
+  @token_events ~w(create_token revoke_token dismiss_token)
+
+  def handle_event(event, params, socket) when event in @token_events,
+    do: token_event(event, params, socket)
+
+  def handle_event("send_test_mail", _params, socket), do: send_test_mail(socket)
+
+  defp token_event("create_token", %{"name" => name}, socket), do: create_token(socket, name)
+
+  defp token_event("revoke_token", %{"token_id" => token_id}, socket),
+    do: revoke_token(socket, token_id)
+
+  defp token_event("dismiss_token", _params, socket),
+    do: {:noreply, assign(socket, :new_token, nil)}
+
+  defp create_token(socket, name) do
     user = socket.assigns.current_user
 
     case Accounts.create_api_token(user, String.trim(name), {:user, user}) do
@@ -54,7 +72,7 @@ defmodule ConfluencePhxMirrorWeb.ProfileLive do
     end
   end
 
-  def handle_event("revoke_token", %{"token_id" => token_id}, socket) do
+  defp revoke_token(socket, token_id) do
     user = socket.assigns.current_user
 
     case Accounts.revoke_api_token(user, String.to_integer(token_id), {:user, user}) do
@@ -63,13 +81,9 @@ defmodule ConfluencePhxMirrorWeb.ProfileLive do
     end
   end
 
-  def handle_event("dismiss_token", _params, socket) do
-    {:noreply, assign(socket, :new_token, nil)}
-  end
-
   # The one thing on this page that leaves the mirror, and the only way a reader
   # can find out that mail from here does not reach them.
-  def handle_event("send_test_mail", _params, socket) do
+  defp send_test_mail(socket) do
     case Mail.send_test(socket.assigns.current_user) do
       :ok ->
         {:noreply,

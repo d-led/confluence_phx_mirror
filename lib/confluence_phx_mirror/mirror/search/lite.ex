@@ -291,8 +291,7 @@ defmodule ConfluencePhxMirror.Mirror.Search.Lite do
   end
 
   defp content_filter("title", title, {sql, values}) do
-    {sql ++ ["lower(coalesce(p.title, '')) LIKE lower(?)"],
-     values ++ ["%#{escape_like(title)}%"]}
+    {sql ++ ["lower(coalesce(p.title, '')) LIKE lower(?)"], values ++ ["%#{escape_like(title)}%"]}
   end
 
   defp date_filter("updated", value, acc), do: after_date(acc, value)
