@@ -135,4 +135,55 @@ defmodule ConfluencePhxMirrorWeb.Admin.AuditLiveTest do
     # printing its name with nothing after it.
     refute line =~ "missing"
   end
+
+  test "picking an actor keeps the words and the action", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/audit?q=role&action=user.role_changed")
+
+    view |> element("#audit-actor > button") |> render_click()
+    assert has_element?(view, "#audit-actor-menu[role='listbox']")
+
+    view
+    |> element("button[phx-click='set_actor'][phx-value-value='user']")
+    |> render_click()
+
+    assert_patch(view, ~p"/admin/audit?action=user.role_changed&actor=user&q=role")
+    refute has_element?(view, "#audit-actor-menu")
+    assert has_element?(view, "#audit-actor > button", "user")
+  end
+
+  # The page grows from the top while it is open, because that is what an audit
+  # log is for: the thing that just happened, without a refresh.
+  test "a new event arrives at the top while the log is open", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/audit")
+
+    event = Audit.log({:system, "test"}, Entry.new("job.finished", "job", 21, %{"count" => 1}))
+
+    assert has_element?(view, "#audit-#{event.id}")
+  end
+
+  # The opposite rule is the same rule: a reader who asked for one account is
+  # not shown the events of another because they happened while they watched.
+  test "a filtered log does not grow under the reader", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/admin/audit?q=nobody@example.com")
+
+    event = Audit.log({:system, "test"}, Entry.new("job.finished", "job", 22, %{"count" => 2}))
+
+    refute has_element?(view, "#audit-#{event.id}")
+  end
+
+  test "older events are loaded on request, not with the page", %{conn: conn} do
+    oldest = Audit.log({:system, "test"}, Entry.new("job.finished", "job", 100, %{"count" => 1}))
+
+    for n <- 2..60 do
+      Audit.log({:system, "test"}, Entry.new("job.finished", "job", 100 + n, %{"count" => n}))
+    end
+
+    {:ok, view, _html} = live(conn, ~p"/admin/audit")
+
+    refute has_element?(view, "#audit-#{oldest.id}")
+
+    view |> element("button", "Load older events") |> render_click()
+
+    assert has_element?(view, "#audit-#{oldest.id}")
+  end
 end
