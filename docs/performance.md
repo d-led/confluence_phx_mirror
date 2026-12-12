@@ -809,10 +809,10 @@ Three things to read off it.
 under 200 rps served, and at 300 rps asked it serves *less* than it did at 200 —
 the signature of an offered rate past capacity, where the queue grows until
 arrivals are dropped rather than answered. The same build as a release answers
-200 rps with a 16 ms p95: a factor of two in rate and two orders of magnitude in
-tail latency, which is the `debug_heex_annotations` + reloader + request-line
-tax measured below (the same page is 58 653 bytes from the release and 118 893
-from the dev server). No dev-server number here is a capacity number.
+200 rps with a 16 ms p95: twice the rate and sixty times the tail, which is the
+`debug_heex_annotations` + reloader + request-line tax measured below (the same
+page is 58 653 bytes from the release and 118 893 from the dev server). No
+dev-server number here is a capacity number.
 
 **On the release the knee is between 350 and 400 rps.** The median stays in
 single-digit milliseconds all the way to 500 — the requests themselves are not
