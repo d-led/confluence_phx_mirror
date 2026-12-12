@@ -61,12 +61,8 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.Renderers.NativeEmbed do
   end
 
   # A whiteboard is drawn; anything else is named and linked.
-  defp contents(%{"macro" => "native-embed:whiteboard"} = attrs, url, context) do
-    case board(context, url) do
-      {:ok, document} -> drawn(document, attrs, url)
-      :error -> sorry(attrs, url)
-    end
-  end
+  defp contents(%{"macro" => "native-embed:whiteboard"} = attrs, url, context),
+    do: whiteboard_embed(attrs, url, context)
 
   # A database's columns and rows are readable, so the embed is drawn as a still
   # of the whole table. It is not the view a page embeds: the API withholds a
@@ -75,7 +71,30 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.Renderers.NativeEmbed do
   # drawn — a restricted database, or one that could not be read — and then the
   # embed is named and linked, never left as an empty table that pretends the
   # database holds nothing.
-  defp contents(%{"macro" => "native-embed:database"} = attrs, url, context) do
+  defp contents(%{"macro" => "native-embed:database"} = attrs, url, context),
+    do: database_embed(attrs, url, context)
+
+  # A deck is drawn as what the site actually publishes for it: the record. A
+  # deck is a canvas Confluence paints in its own app — the graph's
+  # `ConfluenceSlide` node has a title, a version and links and no body, and no
+  # export endpoint returns one — so the card carries the deck's name and
+  # version, says why there is no picture, and links the deck. A record that
+  # cannot be read is named and linked like a database's.
+  defp contents(%{"macro" => "native-embed:slide"} = attrs, url, context),
+    do: slide_embed(attrs, url, context)
+
+  defp contents(attrs, url, _context) do
+    [Nodes.notice("#{kind(attrs)} — drawn in Confluence; open it there."), address(attrs, url)]
+  end
+
+  defp whiteboard_embed(attrs, url, context) do
+    case board(context, url) do
+      {:ok, document} -> drawn(document, attrs, url)
+      :error -> sorry(attrs, url)
+    end
+  end
+
+  defp database_embed(attrs, url, context) do
     case lookup(context, url, :database) do
       {:ok, %{"fields" => [_ | _]} = table} ->
         [table_figure(table, attrs, url, context)]
@@ -88,13 +107,7 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.Renderers.NativeEmbed do
     end
   end
 
-  # A deck is drawn as what the site actually publishes for it: the record. A
-  # deck is a canvas Confluence paints in its own app — the graph's
-  # `ConfluenceSlide` node has a title, a version and links and no body, and no
-  # export endpoint returns one — so the card carries the deck's name and
-  # version, says why there is no picture, and links the deck. A record that
-  # cannot be read is named and linked like a database's.
-  defp contents(%{"macro" => "native-embed:slide"} = attrs, url, context) do
+  defp slide_embed(attrs, url, context) do
     case lookup(context, url, :slide) do
       {:ok, %{"title" => title} = record} when is_binary(title) and title != "" ->
         [deck_card(record, attrs, url)]
@@ -102,10 +115,6 @@ defmodule ConfluencePhxMirror.Sync.DynamicContent.Renderers.NativeEmbed do
       _unreadable ->
         [plain("Slides"), address(attrs, url)]
     end
-  end
-
-  defp contents(attrs, url, _context) do
-    [Nodes.notice("#{kind(attrs)} — drawn in Confluence; open it there."), address(attrs, url)]
   end
 
   # A deck's card: what the site publishes, drawn as a card rather than as an

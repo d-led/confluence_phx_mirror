@@ -57,26 +57,19 @@ defmodule ConfluencePhxMirrorWeb.PageController do
     )
   end
 
-  def show(conn, %{"space_key" => space_key, "id" => id, "slug" => slug}) do
-    with {id, ""} <- Integer.parse(id),
-         {:ok, page} <- Authorization.find_page(scope(conn), space_key, id) do
-      if Page.slug_match?(page, slug) do
-        render_page(conn, page)
-      else
-        redirect(conn, to: URLs.page_path(page.space.key, page.confluence_id, page.slug))
-      end
-    else
-      _ -> NotFound.call(conn, "That page is not mirrored.")
-    end
-  end
+  def show(conn, %{"space_key" => space_key, "id" => id, "slug" => slug}),
+    do: serve(conn, space_key, id, slug)
 
   # A page whose title has nothing slug-worthy — a Cyrillic or CJK title — is
   # served by id alone, exactly as Confluence serves it. It must render here
   # rather than redirect to itself.
-  def show(conn, %{"space_key" => space_key, "id" => id}) do
+  def show(conn, %{"space_key" => space_key, "id" => id}),
+    do: serve(conn, space_key, id, "")
+
+  defp serve(conn, space_key, id, slug) do
     with {id, ""} <- Integer.parse(id),
          {:ok, page} <- Authorization.find_page(scope(conn), space_key, id) do
-      if Page.slug_match?(page, "") do
+      if Page.slug_match?(page, slug) do
         render_page(conn, page)
       else
         redirect(conn, to: URLs.page_path(page.space.key, page.confluence_id, page.slug))
