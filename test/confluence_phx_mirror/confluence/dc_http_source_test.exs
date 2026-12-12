@@ -1022,6 +1022,55 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSourceTest do
       assert {:error, {:unexpected_container, "whiteboard"}} =
                DcHttpSource.touched_since(nil, [])
     end
+
+    # The thread's page is the one thing that makes a comment a page's change.
+    # A site that answers with something else has left the run without an
+    # owner, and that is said here rather than guessed at.
+    test "a comment whose thread names no page refuses the run" do
+      stub(fn conn ->
+        case conn.request_path do
+          "/rest/api/content/search" ->
+            Req.Test.json(conn, %{
+              "results" => [
+                %{
+                  "type" => "attachment",
+                  "id" => "5006",
+                  "container" => %{"type" => "comment", "id" => "5010"}
+                }
+              ]
+            })
+
+          "/rest/api/content/5010" ->
+            Req.Test.json(conn, %{"container" => %{"type" => "folder", "id" => "3"}})
+        end
+      end)
+
+      assert {:error, {:comment_container, %{"type" => "folder", "id" => "3"}}} =
+               DcHttpSource.touched_since(nil, [])
+    end
+
+    test "a thread the site cannot be asked about stops the run with that reason" do
+      stub(fn conn ->
+        case conn.request_path do
+          "/rest/api/content/search" ->
+            Req.Test.json(conn, %{
+              "results" => [
+                %{
+                  "type" => "attachment",
+                  "id" => "5007",
+                  "container" => %{"type" => "comment", "id" => "5011"}
+                }
+              ]
+            })
+
+          "/rest/api/content/5011" ->
+            Req.Test.transport_error(conn, :timeout)
+        end
+      end)
+
+      assert {:error, {:transport, %Req.TransportError{reason: :timeout}}} =
+               DcHttpSource.touched_since(nil, [])
+    end
   end
 
   defp read_by(subject) do

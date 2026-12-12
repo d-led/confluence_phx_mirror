@@ -500,31 +500,38 @@ defmodule ConfluencePhxMirror.Confluence.DcHttpSource do
     do: {:ok, %{acc | pages: acc.pages |> Enum.reverse() |> Enum.uniq()}}
 
   defp resolve_owners([result | rest], acc) do
-    case HttpSource.owner_of(result) do
-      {:page, page_id} ->
-        resolve_owners(rest, %{acc | pages: [page_id | acc.pages]})
-
-      :space ->
-        resolve_owners(rest, %{acc | space_attachments: acc.space_attachments + 1})
-
-      {:comment, comment_id} ->
-        case Map.fetch(acc.comments, to_string(comment_id)) do
-          {:ok, page_id} -> resolve_owners(rest, %{acc | pages: [page_id | acc.pages]})
-          :error -> resolve_comment_owner(rest, acc, comment_id)
-        end
-
-      {:unexpected, type} ->
-        {:error, {:unexpected_container, type}}
-
-      :no_container ->
-        {:error, :no_container}
+    case owner_step(result, acc) do
+      {:ok, acc} -> resolve_owners(rest, acc)
+      error -> error
     end
   end
 
-  defp resolve_comment_owner(rest, acc, comment_id) do
+  # What one changed thing contributes: the page it belongs to, the space it
+  # hangs in, or the page the comment it belongs to sits under.
+  defp owner_step(result, acc) do
+    case HttpSource.owner_of(result) do
+      {:page, page_id} -> {:ok, add_page(acc, page_id)}
+      :space -> {:ok, %{acc | space_attachments: acc.space_attachments + 1}}
+      {:comment, comment_id} -> comment_owner_step(acc, comment_id)
+      {:unexpected, type} -> {:error, {:unexpected_container, type}}
+      :no_container -> {:error, :no_container}
+    end
+  end
+
+  defp comment_owner_step(acc, comment_id) do
+    case Map.fetch(acc.comments, to_string(comment_id)) do
+      {:ok, page_id} -> {:ok, add_page(acc, page_id)}
+      :error -> resolve_comment_owner(acc, comment_id)
+    end
+  end
+
+  defp add_page(acc, page_id), do: %{acc | pages: [page_id | acc.pages]}
+
+  # A comment outside the page it was read with is asked for by itself, once.
+  defp resolve_comment_owner(acc, comment_id) do
     case request_json("/content/#{comment_id}", %{"expand" => "container"}) do
       {:ok, %{"container" => %{"type" => type, "id" => id}}} when type in @page_types ->
-        resolve_owners(rest, %{acc | pages: [parse_id(id) | acc.pages]})
+        {:ok, add_page(acc, parse_id(id))}
 
       {:ok, body} ->
         {:error, {:comment_container, body["container"]}}
