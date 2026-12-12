@@ -109,27 +109,27 @@ defmodule ConfluencePhxMirror.Notifications do
       watched =
         from(s in Subscription,
           join: u in assoc(s, :user),
-          where:
-            (s.target_type == "page" and s.target_id in ^page_ids) or
-              (s.target_type == "space" and s.target_id in ^space_ids),
           preload: [user: u]
         )
+        |> where([s], s.target_type == "page" and s.target_id in ^page_ids)
+        |> or_where([s], s.target_type == "space" and s.target_id in ^space_ids)
         |> Repo.all()
 
       # A page is watched through itself or through its space; the two sets are
       # merged here so the notifier does not have to know which it is asking.
       pages
       |> Map.new(fn page ->
-        {page.id,
-         Enum.filter(watched, fn subscription ->
-           (subscription.target_type == "page" and subscription.target_id == page.id) or
-             (subscription.target_type == "space" and subscription.target_id == page.space_id)
-         end)}
+        {page.id, Enum.filter(watched, &watches?(&1, page))}
       end)
     else
       %{}
     end
   end
+
+  # A page is watched through itself or through its space.
+  defp watches?(%{target_type: "page", target_id: id}, page), do: id == page.id
+  defp watches?(%{target_type: "space", target_id: id}, page), do: id == page.space_id
+  defp watches?(_subscription, _page), do: false
 
   # A subscription is what the reader asked for; whether they may read the page
   # is still decided here, from the permissions as they stand at delivery time.

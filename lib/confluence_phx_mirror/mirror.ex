@@ -614,42 +614,41 @@ defmodule ConfluencePhxMirror.Mirror do
   defp granted_by_id(_actor), do: nil
 
   # The site's own row, at either level: neither overlay marker is set.
-  defp find_synced_row(SpacePermission, :space_id, id, subject_type, subject_key) do
-    Repo.one(
-      from c in SpacePermission,
-        where:
-          c.space_id == ^id and c.operation == "read" and c.subject_type == ^subject_type and
-            c.subject_key == ^subject_key and is_nil(c.granted_by_id) and
-            is_nil(c.revoked_by_id)
-    )
+  defp find_synced_row(SpacePermission, :space_id, id, subject_type, subject_key),
+    do:
+      granted_row(from(c in SpacePermission, where: c.space_id == ^id), subject_type, subject_key)
+
+  defp find_synced_row(PageRestriction, :page_id, id, subject_type, subject_key),
+    do:
+      granted_row(from(r in PageRestriction, where: r.page_id == ^id), subject_type, subject_key)
+
+  # The row the site wrote: a read grant nobody in the mirror has marked.
+  defp granted_row(query, subject_type, subject_key) do
+    query
+    |> where([r], r.operation == "read")
+    |> where([r], r.subject_type == ^subject_type)
+    |> where([r], r.subject_key == ^subject_key)
+    |> where([r], is_nil(r.granted_by_id))
+    |> where([r], is_nil(r.revoked_by_id))
+    |> Repo.one()
   end
 
-  defp find_synced_row(PageRestriction, :page_id, id, subject_type, subject_key) do
-    Repo.one(
-      from r in PageRestriction,
-        where:
-          r.page_id == ^id and r.operation == "read" and r.subject_type == ^subject_type and
-            r.subject_key == ^subject_key and is_nil(r.granted_by_id) and
-            is_nil(r.revoked_by_id)
-    )
-  end
+  defp find_removal(SpacePermission, :space_id, id, subject_type, subject_key),
+    do:
+      removed_row(from(c in SpacePermission, where: c.space_id == ^id), subject_type, subject_key)
 
-  defp find_removal(SpacePermission, :space_id, id, subject_type, subject_key) do
-    Repo.one(
-      from c in SpacePermission,
-        where:
-          c.space_id == ^id and c.operation == "read" and c.subject_type == ^subject_type and
-            c.subject_key == ^subject_key and not is_nil(c.revoked_by_id)
-    )
-  end
+  defp find_removal(PageRestriction, :page_id, id, subject_type, subject_key),
+    do:
+      removed_row(from(r in PageRestriction, where: r.page_id == ^id), subject_type, subject_key)
 
-  defp find_removal(PageRestriction, :page_id, id, subject_type, subject_key) do
-    Repo.one(
-      from r in PageRestriction,
-        where:
-          r.page_id == ^id and r.operation == "read" and r.subject_type == ^subject_type and
-            r.subject_key == ^subject_key and not is_nil(r.revoked_by_id)
-    )
+  # The row the mirror already marked as removed.
+  defp removed_row(query, subject_type, subject_key) do
+    query
+    |> where([r], r.operation == "read")
+    |> where([r], r.subject_type == ^subject_type)
+    |> where([r], r.subject_key == ^subject_key)
+    |> where([r], not is_nil(r.revoked_by_id))
+    |> Repo.one()
   end
 
   # The row becomes the mirror's own: still the subject the site names, now with
