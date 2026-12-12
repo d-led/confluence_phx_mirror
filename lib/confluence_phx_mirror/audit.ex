@@ -156,11 +156,14 @@ defmodule ConfluencePhxMirror.Audit do
   defp user_sentence("created", %{metadata: meta}),
     do: "Created the account #{meta["email"]} as #{meta["role"] || "member"}"
 
-  defp user_sentence("role_changed", %{metadata: meta}),
-    do: "Changed #{meta["email"]} from #{meta["from"] || "?"} to #{meta["to"] || meta["role"]}"
+  defp user_sentence("role_changed", %{metadata: meta}) do
+    from = meta["from"] || "?"
+    to = Enum.find_value(["to", "role"], &meta[&1])
+    "Changed #{meta["email"]} from #{from} to #{to}"
+  end
 
   defp user_sentence("groups_changed", %{metadata: meta}) do
-    groups = List.wrap(meta["to"] || meta["groups"]) |> Enum.join(", ")
+    groups = List.wrap(Enum.find_value(["to", "groups"], &meta[&1])) |> Enum.join(", ")
     "Changed the groups of #{meta["email"]} to #{groups}"
   end
 
@@ -168,12 +171,14 @@ defmodule ConfluencePhxMirror.Audit do
     do: "Sent a sign-in link to #{meta["email"]}"
 
   defp user_sentence("signed_in", %{metadata: meta}),
-    do: "#{meta["email"] || "Someone"} signed in"
+    do: "#{someone(meta)} signed in"
 
   defp user_sentence("signed_out", %{metadata: meta}),
-    do: "#{meta["email"] || "Someone"} signed out"
+    do: "#{someone(meta)} signed out"
 
   defp user_sentence(_kind, %{action: action}), do: action
+
+  defp someone(meta), do: meta["email"] || "Someone"
 
   defp sync_sentence("started", %{metadata: meta}),
     do:
@@ -392,14 +397,15 @@ defmodule ConfluencePhxMirror.Audit do
 
   # Nested metadata (a sync run's counters, a list of groups) stays readable in
   # the row and in the JSON API, so it is encoded rather than printed.
-  defp encode(map) when is_map(map),
-    do: Map.new(map, fn {key, value} -> {to_string(key), encode(value)} end)
-
+  defp encode(map) when is_map(map), do: Map.new(map, &encode_pair/1)
   defp encode(list) when is_list(list), do: Enum.map(list, &encode/1)
+  defp encode(value), do: scalar(value)
 
-  defp encode(value)
+  defp encode_pair({key, value}), do: {to_string(key), encode(value)}
+
+  defp scalar(value)
        when is_atom(value) or is_number(value) or is_binary(value) or is_boolean(value),
        do: value
 
-  defp encode(value), do: inspect(value)
+  defp scalar(value), do: inspect(value)
 end
