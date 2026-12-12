@@ -48,6 +48,36 @@ defmodule ConfluencePhxMirrorWeb.ApiUserTest do
     assert %{"role" => "member"} = json_response(conn, 201)
   end
 
+  # A script that creates accounts reads this field to know whether a welcome
+  # went out; "nothing was sent" is an answer, not a failure of the request.
+  test "says no welcome was sent when mail is switched off", %{conn: conn} do
+    {:ok, _} =
+      ConfluencePhxMirror.Settings.update(
+        %{"notifications.enabled" => "false"},
+        {:system, "a test"}
+      )
+
+    conn =
+      conn
+      |> api_admin_token()
+      |> post(~p"/api/v1/users", %{"email" => "quiet@example.com"})
+
+    assert %{"welcome" => "not_configured"} = json_response(conn, 201)
+    refute_email_sent()
+  end
+
+  test "says no welcome was sent when the day's allowance is spent", %{conn: conn} do
+    {:ok, _} = ConfluencePhxMirror.Settings.update(%{"mail.per_day" => "1"}, {:system, "a test"})
+    {:ok, _} = ConfluencePhxMirror.Mail.Budget.claim("the day's digest, already sent")
+
+    conn =
+      conn
+      |> api_admin_token()
+      |> post(~p"/api/v1/users", %{"email" => "spent@example.com"})
+
+    assert %{"welcome" => "over_budget"} = json_response(conn, 201)
+  end
+
   test "it exists before anybody signs in, and no sync claims it", %{conn: conn} do
     conn =
       conn

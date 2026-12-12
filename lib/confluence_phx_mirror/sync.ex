@@ -1379,7 +1379,7 @@ defmodule ConfluencePhxMirror.Sync do
   # of round trips with the site's latency multiplied into it.
   defp fetch_pages(source, ids, opts) do
     ids
-    |> Task.async_stream(fn id -> {id, source.page(id, opts)} end,
+    |> Task.async_stream(fn id -> read_page(source, id, opts) end,
       max_concurrency: concurrency(),
       timeout: :infinity,
       ordered: true
@@ -1393,11 +1393,17 @@ defmodule ConfluencePhxMirror.Sync do
 
       {:ok, {id, {:error, reason}}}, {dtos, errors} ->
         {dtos, [error("page", id, reason) | errors]}
-
-      {:exit, reason}, {dtos, errors} ->
-        {dtos, [error("page", :unknown, reason) | errors]}
     end)
     |> then(fn {dtos, errors} -> {Enum.reverse(dtos), errors} end)
+  end
+
+  # A read that dies is this one page's trouble: `async_stream` links its tasks
+  # to the caller, so an exception inside one would take the whole run down
+  # instead of being the line the operator reads.
+  defp read_page(source, id, opts) do
+    {id, source.page(id, opts)}
+  rescue
+    error -> {id, {:error, error}}
   end
 
   # A run that says "1 listed, 1 unchanged" and stops leaves the reader asking

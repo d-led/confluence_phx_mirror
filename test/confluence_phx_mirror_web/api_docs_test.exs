@@ -12,6 +12,14 @@ defmodule ConfluencePhxMirrorWeb.ApiDocsTest do
     assert OpenApi.undocumented() == []
   end
 
+  # A route added to the router before its entry is written still appears, in
+  # the section its path belongs to — that is what the reader would look under.
+  test "a path is filed under the section it belongs to" do
+    assert OpenApi.tag_for("/api/v1/spaces") == "Pages"
+    assert OpenApi.tag_for("/wiki/rest/api/content") == "Confluence-compatible"
+    assert OpenApi.tag_for("/health/ready") == "Health"
+  end
+
   test "the document is OpenAPI 3.1 and lists every route the router serves", %{conn: conn} do
     document = conn |> get("/api/openapi.json") |> json_response(200)
 

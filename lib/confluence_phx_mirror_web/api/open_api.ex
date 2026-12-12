@@ -246,9 +246,17 @@ defmodule ConfluencePhxMirrorWeb.Api.OpenApi do
     |> then(&(verb <> &1))
   end
 
-  defp tag_for("/api/v1" <> _), do: "Pages"
-  defp tag_for("/wiki/rest/api" <> _), do: "Confluence-compatible"
-  defp tag_for(_path), do: "Health"
+  @doc """
+  The section of the document a path is filed under.
+
+  Public because it is the fallback for a route that has been added to the
+  router but not yet described: `undocumented/0` names such a route in the
+  suite, and this says where it would appear until somebody writes its entry.
+  """
+  @spec tag_for(String.t()) :: String.t()
+  def tag_for("/api/v1" <> _), do: "Pages"
+  def tag_for("/wiki/rest/api" <> _), do: "Confluence-compatible"
+  def tag_for(_path), do: "Health"
 
   # ---------------------------------------------------------------------------
   # The description table

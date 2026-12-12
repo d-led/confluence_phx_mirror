@@ -268,6 +268,29 @@ defmodule ConfluencePhxMirrorWeb.ApiTest do
       assert body["error"] == "invalid_cql"
       assert body["message"] != ""
     end
+
+    # The client that speaks this route sends `start` and `limit` as text, and a
+    # limit it cannot read is the default page rather than a refusal: the query
+    # is what it came for.
+    test "paging that cannot be read is the default page", %{conn: conn} do
+      body =
+        conn
+        |> get(~p"/wiki/rest/api/content/search?cql=type = blogpost&limit=lots")
+        |> json_response(200)
+
+      assert body["limit"] == 25
+      assert body["start"] == 0
+    end
+
+    test "a larger page than served is capped, and the start is honoured", %{conn: conn} do
+      body =
+        conn
+        |> get(~p"/wiki/rest/api/content/search?cql=type = page&start=2&limit=500")
+        |> json_response(200)
+
+      assert body["limit"] == 100
+      assert body["start"] == 2
+    end
   end
 
   describe "authentication" do

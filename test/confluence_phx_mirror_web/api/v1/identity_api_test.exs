@@ -146,6 +146,20 @@ defmodule ConfluencePhxMirrorWeb.Api.V1.IdentityApiTest do
     assert body["error"] == "not_linked"
   end
 
+  # An address that is only whitespace names nobody, and saying which identity
+  # was meant beats writing a link nothing stands on.
+  test "a blank identity is refused before anything is written", %{conn: conn} do
+    reader = user_fixture()
+
+    body =
+      conn
+      |> json_post("/api/v1/identities/%20/link", %{"user_id" => reader.id})
+      |> json_response(422)
+
+    assert body["error"] == "missing_identity"
+    assert Accounts.get_user(reader.id).identity_account_ids == []
+  end
+
   test "reading and writing are an administrator's: a reader's own token is refused", %{
     conn: conn
   } do
