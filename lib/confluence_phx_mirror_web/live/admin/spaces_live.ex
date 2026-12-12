@@ -47,14 +47,29 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
      |> load()}
   end
 
-  def handle_event("filter", %{"q" => q}, socket) do
+  # The list's own events and the sync's are two areas of the screen, and each
+  # lives in its own function: a clause written inside this one is counted
+  # against it, and every condition inside a clause with it.
+  @listing_events ~w(filter add remove suggest pick_space)
+  @syncing_events ~w(sync ask_sync_forced dismiss_confirm sync_forced)
+
+  @impl true
+  def handle_event(event, params, socket) when event in @listing_events,
+    do: listing(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @syncing_events,
+    do: syncing(event, params, socket)
+
+  # One line, because the decision it makes is the site's and not this screen's.
+  def handle_event("refresh", _params, socket), do: refresh_the_site(socket)
+
+  defp listing("filter", %{"q" => q}, socket) do
     # The filter is typed into, not navigated to: a patch per keystroke that
     # pushed would put every keystroke on the back button.
     {:noreply, push_patch(socket, to: ~p"/admin/spaces?#{[q: q, page: 1]}", replace: true)}
   end
 
-  @impl true
-  def handle_event("add", params, socket) do
+  defp listing("add", params, socket) do
     key = params["key"] || ""
 
     if SpaceScope.wanted() == :all do
@@ -64,7 +79,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
     end
   end
 
-  def handle_event("remove", %{"key" => key}, socket) do
+  defp listing("remove", %{"key" => key}, socket) do
     # Removing a space is a decision about the mirror, not only about the next
     # run: what is already here goes to the trash, where the holding period and
     # the trash screen still apply. Without that, narrowing the set left content
@@ -77,11 +92,11 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
 
   # Typing narrows what the site lists; picking one adds it. The list comes from
   # `SpaceDirectory`, so a keystroke costs no request to Confluence.
-  def handle_event("suggest", %{"key" => typed}, socket) do
+  defp listing("suggest", %{"key" => typed}, socket) do
     {:noreply, assign(socket, add_key: typed, space_suggestions: suggestions(typed))}
   end
 
-  def handle_event("pick_space", %{"key" => key}, socket) do
+  defp listing("pick_space", %{"key" => key}, socket) do
     if SpaceScope.wanted() == :all do
       {:noreply, put_flash(socket, :error, narrowing_refusal())}
     else
@@ -95,7 +110,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
   # A row's own refresh: the job the overview's "Sync one space" queues, reached
   # from the list an administrator is already reading rather than through a find
   # box that has to be told which space they mean.
-  def handle_event("sync", %{"key" => key}, socket) do
+  defp syncing("sync", %{"key" => key}, socket) do
     case Sync.enqueue(SpaceWorker, %{"space_key" => key, "trigger" => requested_by(socket)}) do
       {:ok, _job} ->
         {:noreply, put_flash(socket, :info, "A refresh of #{key} is queued.")}
@@ -110,7 +125,7 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
   # in its arguments, which is what makes the run re-read a page whose version
   # stood still — and it is behind a caret with its cost on the confirm, because
   # it spends a request per page.
-  def handle_event("ask_sync_forced", %{"key" => key}, socket) do
+  defp syncing("ask_sync_forced", %{"key" => key}, socket) do
     {:noreply,
      assign(socket, :confirm, %{
        title: "Read every page of #{key} again, changed or not?",
@@ -120,10 +135,10 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
      })}
   end
 
-  def handle_event("dismiss_confirm", _params, socket),
+  defp syncing("dismiss_confirm", _params, socket),
     do: {:noreply, assign(socket, :confirm, nil)}
 
-  def handle_event("sync_forced", %{"key" => key}, socket) do
+  defp syncing("sync_forced", %{"key" => key}, socket) do
     args = %{
       "space_key" => key,
       "force" => true,
@@ -141,11 +156,6 @@ defmodule ConfluencePhxMirrorWeb.Admin.SpacesLive do
          put_flash(socket, :error, "Could not queue a re-read of #{key}: #{inspect(reason)}")}
     end
   end
-
-  # One line, because the decision it makes is the site's and not this screen's:
-  # `handle_event/3` is already the widest function in the module, and every
-  # condition written inside a clause is counted against it.
-  def handle_event("refresh", _params, socket), do: refresh_the_site(socket)
 
   defp refresh_the_site(socket) do
     if socket.assigns.paused? do

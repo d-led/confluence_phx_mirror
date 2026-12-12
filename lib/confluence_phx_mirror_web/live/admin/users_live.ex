@@ -44,34 +44,46 @@ defmodule ConfluencePhxMirrorWeb.Admin.UsersLive do
      |> load()}
   end
 
-  # Every event is a name and a handler: the clauses are one line each, so this
-  # function reads as the table of what the page can be asked to do.
-  @impl true
-  def handle_event("filter", params, socket), do: filter(params, socket)
-  def handle_event("set_disabled", params, socket), do: set_disabled(params, socket)
-  def handle_event("change_role", params, socket), do: change_role(params, socket)
-  def handle_event("add_group", params, socket), do: add_group(params, socket)
-  def handle_event("remove_group", params, socket), do: remove_group(params, socket)
-  def handle_event("unban", params, socket), do: unban(params, socket)
-  def handle_event("ban", params, socket), do: ban(params, socket)
-  def handle_event("delete_user", params, socket), do: delete_user(params, socket)
+  # Every event is a name and a handler. The clauses are grouped by the area of
+  # the screen they touch, and each area's table is its own function: the score
+  # of this one is the number of questions the page can be asked, so it stays a
+  # list of areas rather than of questions.
+  @account_events ~w(set_disabled change_role add_group remove_group unban ban delete_user create_user)
+  @token_events ~w(create_service_token revoke_service_token revoke_token dismiss_token)
 
-  def handle_event("create_service_token", params, socket),
+  @impl true
+  def handle_event(event, params, socket) when event in @account_events,
+    do: account_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @token_events,
+    do: token_event(event, params, socket)
+
+  def handle_event("filter", params, socket), do: filter(params, socket)
+  def handle_event("sync_people", _params, socket), do: sync_people(socket)
+
+  defp account_event("set_disabled", params, socket), do: set_disabled(params, socket)
+  defp account_event("change_role", params, socket), do: change_role(params, socket)
+  defp account_event("add_group", params, socket), do: add_group(params, socket)
+  defp account_event("remove_group", params, socket), do: remove_group(params, socket)
+  defp account_event("unban", params, socket), do: unban(params, socket)
+  defp account_event("ban", params, socket), do: ban(params, socket)
+  defp account_event("delete_user", params, socket), do: delete_user(params, socket)
+  defp account_event("create_user", params, socket), do: create_user(params, socket)
+
+  defp token_event("create_service_token", params, socket),
     do: create_service_token(params, socket)
 
-  def handle_event("create_user", params, socket), do: create_user(params, socket)
-
-  def handle_event("revoke_service_token", params, socket),
+  defp token_event("revoke_service_token", params, socket),
     do: revoke_service_token(params, socket)
 
-  def handle_event("revoke_token", params, socket), do: revoke_token(params, socket)
-  def handle_event("dismiss_token", params, socket), do: dismiss_token(params, socket)
+  defp token_event("revoke_token", params, socket), do: revoke_token(params, socket)
+  defp token_event("dismiss_token", params, socket), do: dismiss_token(params, socket)
 
   # This screen's own sync: which group each identity is in, and whether the
   # site still has the account at all — no page is listed and no body is read.
   # Queued, not awaited: the answer is a handful of requests away, and the list
   # follows when the run writes what it found.
-  def handle_event("sync_people", _params, socket) do
+  defp sync_people(socket) do
     case Sync.request_people("the users screen, by #{socket.assigns.current_user.email}") do
       {:ok, job} ->
         {:noreply,

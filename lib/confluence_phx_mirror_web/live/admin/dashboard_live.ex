@@ -143,24 +143,45 @@ defmodule ConfluencePhxMirrorWeb.Admin.DashboardLive do
     end
   end
 
-  # Every event is a name and a handler: the clauses are one line each, so this
-  # function reads as the table of what the dashboard can be asked to do.
+  # Every event is a name and a handler. The clauses are grouped by the card
+  # they touch, and each group is its own function: the score of this one is the
+  # number of areas on the dashboard, not the number of buttons.
+  @menu_events ~w(toggle_menu close_menu space_query)
+  @sync_events ~w(snapshot sync_content toggle_pause)
+  @costly_events ~w(ask_full_sync full_sync sync_space ask_cancel_sync cancel_sync cancel_queued dismiss_confirm)
+  @export_events ~w(prepare_export start_download)
+
   @impl true
-  def handle_event("toggle_menu", params, socket), do: toggle_menu(params, socket)
-  def handle_event("close_menu", params, socket), do: close_menu(params, socket)
-  def handle_event("space_query", params, socket), do: space_query(params, socket)
-  def handle_event("snapshot", params, socket), do: snapshot(params, socket)
-  def handle_event("sync_content", params, socket), do: sync_content(params, socket)
-  def handle_event("toggle_pause", params, socket), do: toggle_pause(params, socket)
-  def handle_event("ask_full_sync", params, socket), do: ask_full_sync(params, socket)
-  def handle_event("full_sync", params, socket), do: full_sync(params, socket)
-  def handle_event("sync_space", params, socket), do: sync_space(params, socket)
-  def handle_event("ask_cancel_sync", params, socket), do: ask_cancel_sync(params, socket)
-  def handle_event("cancel_sync", params, socket), do: cancel_sync(params, socket)
-  def handle_event("cancel_queued", params, socket), do: cancel_queued(params, socket)
-  def handle_event("dismiss_confirm", params, socket), do: dismiss_confirm(params, socket)
-  def handle_event("prepare_export", params, socket), do: prepare_export(params, socket)
-  def handle_event("start_download", params, socket), do: start_download(params, socket)
+  def handle_event(event, params, socket) when event in @menu_events,
+    do: menu_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @sync_events,
+    do: sync_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @costly_events,
+    do: costly_event(event, params, socket)
+
+  def handle_event(event, params, socket) when event in @export_events,
+    do: export_event(event, params, socket)
+
+  defp menu_event("toggle_menu", params, socket), do: toggle_menu(params, socket)
+  defp menu_event("close_menu", params, socket), do: close_menu(params, socket)
+  defp menu_event("space_query", params, socket), do: space_query(params, socket)
+
+  defp sync_event("snapshot", params, socket), do: snapshot(params, socket)
+  defp sync_event("sync_content", params, socket), do: sync_content(params, socket)
+  defp sync_event("toggle_pause", params, socket), do: toggle_pause(params, socket)
+
+  defp costly_event("ask_full_sync", params, socket), do: ask_full_sync(params, socket)
+  defp costly_event("full_sync", params, socket), do: full_sync(params, socket)
+  defp costly_event("sync_space", params, socket), do: sync_space(params, socket)
+  defp costly_event("ask_cancel_sync", params, socket), do: ask_cancel_sync(params, socket)
+  defp costly_event("cancel_sync", params, socket), do: cancel_sync(params, socket)
+  defp costly_event("cancel_queued", params, socket), do: cancel_queued(params, socket)
+  defp costly_event("dismiss_confirm", params, socket), do: dismiss_confirm(params, socket)
+
+  defp export_event("prepare_export", params, socket), do: prepare_export(params, socket)
+  defp export_event("start_download", params, socket), do: start_download(params, socket)
 
   # One dropdown, so a single name: opening it twice closes it, Escape closes
   # it, and a click anywhere else does too.
